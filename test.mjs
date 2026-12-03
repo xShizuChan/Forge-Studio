@@ -3,20 +3,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix } from './server.mjs';
+import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget } from './server.mjs';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
 import { dilate, buildMask, sketchGrow } from './public/inpaint.js';
 import { BUILTIN_POSES, POSE_CATS, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
-import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff } from './public/pnginfo.js';
+import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize } from './public/pnginfo.js';
 import { allowedUrl, safeName, inside, sdVersion, isMature } from './civitai.mjs';
 import { explainError } from './public/errors.js';
 import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
-import { findLoras, setLoraWeight, removeLora, tagWord, tagInsert } from './public/prompttools.js';
+import { findLoras, setLoraWeight, removeLora, tagWord, tagInsert, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
 import * as GF from './public/galfilter.js';
-import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells } from './public/cards.js';
+import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells, whoIn } from './public/cards.js';
 import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
 import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, isForge, forgePython, killList, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
 import zlib from 'node:zlib';
@@ -78,6 +78,18 @@ assert.deepEqual(calls, []);
 assert.ok(insideModelDirs(path.join(lora, 'a.png'), [lora], spy) && calls.length > 0);
 assert.ok(localPath('C:\\x\\a.png') && localPath('c:/x/a.png') && !localPath('\\\\h\\s') && !localPath('//h/s') && !localPath('\\\\?\\C:\\x') && !localPath('C:x') && !localPath(undefined));
 fs.rmSync(tmp, { recursive: true });
+// Use as preview: the preview Browse shows now, and the file to write (name.png when that is the one shown)
+assert.deepEqual(previewPlan([], 'a'), { now: '', to: 'a.preview.png' });
+assert.deepEqual(previewPlan(['a.safetensors', 'a.preview.jpg'], 'a'), { now: 'a.preview.jpg', to: 'a.preview.png' });
+assert.deepEqual(previewPlan(['A.PNG', 'a.safetensors'], 'a'), { now: 'A.PNG', to: 'A.PNG' });
+assert.deepEqual(previewPlan(['a.preview.png', 'a.jpg'], 'a'), { now: 'a.preview.png', to: 'a.preview.png' });
+assert.deepEqual(previewPlan(['ab.png', 'a.b.png'], 'a'), { now: '', to: 'a.preview.png' });
+{ // ...written only inside the model folders once links are resolved (a stub stands in for the disk: J is a junction to D:\Elsewhere)
+  const L = 'C:\\F\\models\\Lora', real = p => { const r = path.win32.resolve(p); if (/^c:\\f\\models\\lora\\j(\\|$)/i.test(r)) return 'D:\\Elsewhere' + r.slice(L.length + 2); return r; };
+  assert.ok(modelDirTarget(L + '\\sub\\a.preview.png', [L], real)); assert.ok(modelDirTarget(L + '\\a.preview.png', [L], real));
+  assert.ok(!modelDirTarget(L + '\\..\\x.preview.png', [L], real)); assert.ok(!modelDirTarget(L + '\\J\\a.preview.png', [L], real));
+  assert.ok(!modelDirTarget('\\\\host\\share\\Lora\\a.preview.png', ['\\\\host\\share\\Lora'], real)); assert.ok(!modelDirTarget(L + '\\a.png', [L], () => { throw new Error('gone'); }));
+}
 
 // Forge's options: Studio's own override must not stick. A folder inside Studio is put back to the known-good one; the
 // known-good folders are learned at start (and never from a value inside Studio, nor from relative paths Forge resolves).
@@ -246,6 +258,8 @@ assert.equal(lo({ 'lora_unet_blocks_0_cross_attn_k_proj.alpha': [] }, { 'modelsp
 assert.equal(lo({ 'diffusion_model.blocks.0.cross_attn.k.lora_A.weight': [64, 5120] }, null, 'wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors').sub, 'I2V');
 assert.equal(lo({ 'diffusion_model.layers.0.attention.to_q.lora_A.weight': [32, 3840] }, null, 'detail.safetensors', { 'sd version': 'SDXL' }).arch, 'zit'); // sidecar says SDXL, the tensors don't
 assert.equal(lo({ 'lora_unet_double_blocks_0_img_attn_qkv.lora_down.weight': [16, 3072] }).arch, 'flux');
+assert.deepEqual(lo({ 'lora_unet_double_blocks_0_img_attn_qkv.lora_down.weight': [16, 3072] }).cands, ['flux', 'klein']); // the tensors leave it open
+assert.ok(!('cands' in lo({ 'lora_unet_blocks_0_cross_attn_k_proj.alpha': [] })));
 assert.equal(lo({ 'lora_unet_down_blocks_1_attentions_0_proj_in.lora_down.weight': [8, 640] }, null, 'x.safetensors', { 'sd version': 'SD1' }).arch, 'sd');   // layout unclear: the sidecar decides
 assert.equal(lo({ 'weird.alpha': [] }, null, 'Krea2 skin.safetensors').arch, 'krea');                                                                  // only the name is left
 assert.equal(lo({ 'weird.alpha': [] }, { ss_base_model_version: 'sdxl_base_v1-0', ss_sd_model_name: 'noobaiXLNAIXL_epsilonPred11Version.safetensors' }).sub, 'NoobAI');
@@ -316,6 +330,11 @@ const cb = cleanBackground({ kind: 'image', file: '../studio-data.json', color: 
 assert.deepEqual(cb, { kind: 'image', color: '#f4d9e6', c1: '#aabbcc', c2: '#cfe3ff', angle: 360, fit: 'cover', blur: 0, dim: 0.9, glass: false, file: 'bg-1.png' });
 assert.equal(cleanBackground({ kind: 'image', file: 'bg-1.png' }).kind, 'default'); // no picture on the server: no picture
 assert.equal(cleanBackground({ kind: 'script' }).kind, 'default'); assert.equal(cleanBackground(null).dim, 0.35); assert.equal(cleanBackground({ kind: 'gradient', glass: true }).glass, true);
+// A draft's form as the page sends it: plain values only, never the prompt, negative or seed, never too big
+for (const bad of ['x', ['hr'], null, 5]) assert.equal(cleanDraft(bad), null);
+assert.deepEqual(cleanDraft(JSON.parse('{"hr":true,"hrScale":2,"sampler":"Euler a","modules":["ae.safetensors"],"prompt":"no","negative":"no","seed":5,"big":{"a":1},"__proto__":{"x":1},"long":"' + 'x'.repeat(5001) + '","nan":null,"list":[1],"bad key":1}')),
+  { hr: true, hrScale: 2, sampler: 'Euler a', modules: ['ae.safetensors'] });
+assert.equal(cleanDraft(Object.fromEntries([...Array(8)].map((_, i) => ['k' + i, 'x'.repeat(4000)]))), null); // 32 KB
 // LoRA chips: only the weight of the one tag changes; extra :parts, slots and the text around stay as typed
 const lp = 'a {red|blue} hat, <lora:one:0.5>, <lora:Some Name:0.7>, <lora:x:0.8:0.6>, <lora:bare>, cat';
 assert.deepEqual(findLoras(lp).map(t => [t.name, t.weight, t.rest]), [['one', '0.5', ''], ['Some Name', '0.7', ''], ['x', '0.8', ':0.6'], ['bare', undefined, '']]);
@@ -328,6 +347,23 @@ assert.equal(removeLora('cat, <lora:a:1>', 0), 'cat, ');
 assert.equal(removeLora('x {<lora:a:1>|<lora:b:0.8>} y', 0), 'x {|<lora:b:0.8>} y'); // the slot stays a slot
 assert.equal(setLoraWeight('x {<lora:a:1>|<lora:b:0.8>} y', 1, 0.5), 'x {<lora:a:1>|<lora:b:0.5>} y');
 assert.equal(removeLora('__colors__, (smile:1.2), <lora:a:1>,\n<lora:b>', 1), '__colors__, (smile:1.2), <lora:a:1>,\n');
+// Does it fit the model: only a type read from the tensors (not left open) or the user's own tag counts
+const K = (arch, more) => ({ arch, how: 'keys', ...more });
+assert.equal(sureType(K('xl')), 'xl'); assert.equal(sureType({ arch: 'flux', how: 'name' }), ''); assert.equal(sureType({ arch: 'flux', how: 'name' }, 'flux'), 'flux');
+assert.equal(sureType({ arch: 'flux', how: 'name' }, 'xl'), ''); assert.equal(sureType(K('anima', { tag: 'anima' })), 'anima'); assert.equal(sureType({ arch: '', how: 'keys', tag: 'skip' }), '');
+assert.equal(sureType(undefined), ''); assert.equal(sureType(K('flux', { cands: ['flux', 'klein'] })), ''); assert.equal(sureType({ arch: 'xl', how: 'sidecar' }, 'xl'), 'xl');
+assert.deepEqual(loraClash(K('anima'), 'xl'), ['anima']); assert.equal(loraClash(K('xl'), 'xl'), null); assert.equal(loraClash({ arch: 'anima', how: 'name' }, 'xl'), null);
+assert.equal(loraClash({ arch: 'xl', how: 'sidecar' }, 'flux'), null); assert.equal(loraClash(K('anima'), ''), null); assert.equal(loraClash(undefined, 'xl'), null);
+assert.deepEqual(loraClash(K('flux', { cands: ['flux', 'klein'] }), 'xl'), ['flux', 'klein']); assert.equal(loraClash(K('flux', { cands: ['flux', 'klein'] }), 'klein'), null);
+assert.deepEqual(loraClash({ arch: 'flux', how: 'name', cands: ['flux', 'klein'] }, 'anima'), ['flux', 'klein']); // the name picked one of them: only the tensors count
+assert.equal(loraClash(K('xl', { tag: 'xl', cands: ['flux', 'klein'] }), 'xl'), null); assert.deepEqual(loraClash(K('flux', { tag: 'flux' }), 'xl'), ['flux']); // your tag wins
+assert.equal(loraClash({ arch: '', how: 'keys', tag: 'skip', cands: ['flux', 'klein'] }, 'xl'), null);
+const tags10 = '1girl, solo, long hair, blue eyes, smile, school uniform, outdoors, cherry blossoms, looking at viewer, upper body';
+const prose = 'A young woman with long silver hair stands on a quiet beach at sunset, the warm light falling across her face while gentle waves roll in behind her. She wears a light summer dress that moves in the breeze, and she smiles softly as she looks toward the horizon where the sky slowly turns orange and pink above the calm sea.';
+assert.equal(promptStyle(tags10), 'tags'); assert.equal(promptStyle('<lora:Mika:0.8>, ' + prose), 'sentences'); assert.equal(promptStyle('1girl, smile'), '');
+assert.equal(styleClash(tags10, 'flux', ''), 'tags'); assert.equal(styleClash(tags10, 'anima', ''), ''); assert.equal(styleClash('1girl, smile', 'flux', ''), '');
+assert.equal(styleClash(prose, 'xl', 'Illustrious'), 'sentences'); assert.equal(styleClash(prose, 'xl', ''), ''); assert.equal(styleClash(prose, 'flux', ''), '');
+for (const p of JSON.parse(fs.readFileSync(new URL('./default-data.json', import.meta.url), 'utf8')).presets) assert.equal(styleClash(p.prompt, p.arch, ''), '', p.name); // the starter presets fit their type
 // Tag suggestions: the word at the caret, where no list belongs, and what goes in
 assert.deepEqual(tagWord('1girl, long h', 13), { start: 7, word: 'long h' });
 assert.deepEqual(tagWord('{red h|blue}', 6), { start: 1, word: 'red h' });
@@ -442,6 +478,11 @@ assert.deepEqual(sheetCells([0, 1], [0]), [{ o: 0, e: 0 }, { o: 1, e: 0 }]); ass
   assert.deepEqual(e.rows[1].values, ['20', '30', undefined]);
   assert.deepEqual(infoDiff(['x\nSteps: 1, Seed: 1, Size: 1x1', '']).rows, []);
 }
+// Vary: the first-pass size when it has the picture's shape, else the picture's size within 2 megapixels, in steps of 16
+assert.deepEqual(varySize('x\nSteps: 20, Seed: 1, Size: 832x1216', 1664, 2432), [832, 1216]);
+assert.deepEqual(varySize('x\nSteps: 20, Seed: 1, Size: 832x1216', 1024, 1024), [1024, 1024]);
+{ const [w, h] = varySize('', 3000, 2000); assert.ok(w % 16 === 0 && h % 16 === 0 && w * h <= 2 ** 21 && w > 1700, `${w} × ${h}`); }
+assert.deepEqual(varySize('x\nSteps: 20, Seed: 1, Size: 64x48', 64, 48), [64, 48]);
 // update check versions, Forge's folder checks
 assert.equal(newerVersion('v1.2.0', '1.10.0'), false); assert.equal(newerVersion('1.10.0', 'v1.2.0'), true);
 assert.equal(newerVersion('1.0.0', '1.0.0'), false); assert.equal(newerVersion('v1.0', '1.0.0'), false); assert.equal(newerVersion('1.0.1', '1.0'), true);
@@ -712,6 +753,31 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual([...t.lora].map(([k, x]) => [k, x.label, x.n]), [['mika', 'Mika', 1], ['glow v2', 'Glow v2', 2]]);
   assert.deepEqual([...t.mode].map(([k, x]) => [k, x.n]), [['txt2img', 2], ['img2img', 1], ['video', 1]]);
   assert.deepEqual([...t.shape].map(([k, x]) => [k, x.n]), [['portrait', 1], ['landscape', 1], ['square', 1]]);
+  // by character: the cards a picture shows (h.chars, or what the page worked out), outfit and expression of that character
+  const who = [[{ id: 'm', name: 'Mika', outfit: 'School' }], [{ id: 'm', name: 'Mika', expression: 'Smile' }, { id: 'g', name: 'Glow' }], [], []];
+  const wid = f => hs.map((h, i) => GF.match(h, { ...GF.BLANK, ...f }, sizeOf(h), now, who[i]) ? i : -1).filter(i => i >= 0);
+  assert.deepEqual(wid({ char: 'm' }), [0, 1]); assert.deepEqual(wid({ char: 'm', outfit: 'School' }), [0]); assert.deepEqual(wid({ char: 'm', expr: 'Smile' }), [1]);
+  assert.deepEqual(wid({ char: 'g', outfit: 'School' }), []); assert.deepEqual(wid({ char: 'x' }), []);
+  assert.ok(GF.match({ ...hs[3], chars: [{ id: 'm', name: 'Mika' }] }, { ...GF.BLANK, char: 'm' }, null, now)); assert.ok(!GF.match(hs[3], { ...GF.BLANK, char: 'm' }, null, now)); // default: h.chars
+  const tc = GF.tally(hs, sizeOf, h => who[hs.indexOf(h)], 'm');
+  assert.deepEqual([...tc.char].map(([k, x]) => [k, x.label, x.n]), [['m', 'Mika', 2], ['g', 'Glow', 1]]);
+  assert.deepEqual([...tc.outfit].map(([k, x]) => [k, x.n]), [['School', 1]]); assert.deepEqual([...tc.expr].map(([k, x]) => [k, x.n]), [['Smile', 1]]);
+  assert.equal(GF.tally(hs, sizeOf).char.size, 0); assert.equal(GF.active(GF.BLANK), 0);
+}
+{ // which character cards a prompt shows
+  const mika = { id: 'm', name: 'Mika', trigger: 'mika', types: { anima: { lora: 'Mika Anima', weight: 1 }, xl: { lora: 'Mika XL', weight: 0.8 } },
+    outfits: [{ name: 'School', text: 'school uniform', alt: { anima: 'She wears a school uniform.' } }, { name: '', text: 'red dress', alt: {} }],
+    expressions: [{ name: 'Smile', text: 'smile', alt: {} }, { name: 'Light', text: 'light smile', alt: {} }] };
+  const twin = { id: 't', name: 'Twin', trigger: 'twin', types: { xl: { lora: 'Mika XL', weight: 1 } }, outfits: [], expressions: [] };
+  const plain = { id: 'p', name: 'Plain', trigger: 'plain girl, freckles', types: { xl: { lora: '', weight: 1 } }, outfits: [], expressions: [] };
+  const none = { id: 'n', name: 'None', trigger: '', types: {}, outfits: [], expressions: [] }, cards = [mika, twin, plain, none];
+  assert.deepEqual(whoIn('<lora:mika anima:0.8>, 1girl, school uniform, smile', cards), [{ id: 'm', name: 'Mika', outfit: 'School', expression: 'Smile' }]); // a LoRA of any type, any case
+  assert.deepEqual(whoIn('<lora:Mika XL:1>, She wears a school uniform., light smile', cards).map(c => [c.id, c.outfit, c.expression]), [['m', 'School', 'Light'], ['t', undefined, undefined]]); // shared LoRA, no trigger: both
+  assert.deepEqual(whoIn('<lora:Mika XL:1>, twin, red dress', cards), [{ id: 't', name: 'Twin' }]); // shared LoRA: the trigger settles it
+  assert.deepEqual(whoIn('<lora:Mika XL:1>, mika, red dress', cards), [{ id: 'm', name: 'Mika', outfit: 'red dress' }]); // no name: the wording
+  assert.deepEqual(whoIn('1girl, plain girl, freckles, light smile', cards), [{ id: 'p', name: 'Plain' }]); // no LoRA: the trigger
+  assert.deepEqual(whoIn('mika, smile', cards), []); // a card with a LoRA needs its tag
+  assert.deepEqual(whoIn('1girl', cards), []); assert.deepEqual(whoIn('', null), []);
 }
 // The page: ids are unique, every Settings id that code and links use is still there, each Settings tab has its panel
 {

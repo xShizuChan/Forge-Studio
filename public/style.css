@@ -480,6 +480,8 @@ span.row { margin-top: 0; }
 .undobtns { gap: 2px; }
 [data-palette="coded"] .undobtns .icon { color: var(--accent-ink); }
 .autosave { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; margin-left: auto; }
+.autosave + .autosave { margin-left: 0; } /* Draft and Auto-save sit together on the right */
+.autosave:has(#draft:disabled) { cursor: default; opacity: .6; }
 .progress { position: absolute; inset: 0 0 auto 0; height: 3px; }
 #bar { height: 100%; width: 0; background: var(--busy); border-radius: 0 3px 3px 0; transition: width .4s ease; }
 .busy #bar { background-image: linear-gradient(90deg, transparent 30%, rgba(255, 255, 255, .7), transparent 70%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
@@ -877,6 +879,7 @@ button.chip:hover { border-color: var(--accent); background: var(--soft); }
 .lchip .mini { padding: 3px 6px; border-radius: 99px; }
 .lchip.miss { background: transparent; border-color: var(--bad); }
 .lchip.miss > b { color: var(--bad); text-decoration: line-through; }
+.lchip.warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-text); } /* the same colours as a .note: readable in every theme */
 @media (max-width: 640px) { .lchip { flex-wrap: wrap; border-radius: 14px; } .lchip > b { flex: 1 1 100%; max-width: none; padding-top: 4px; } .lchip input[type=range] { flex: 1; } }
 
 /* ---------- CivitAI (civitai.js) ---------- */

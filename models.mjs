@@ -8,7 +8,7 @@ import path from 'node:path';
 
 export const ARCHES = ['sd', 'xl', 'flux', 'klein', 'qwen', 'lumina', 'zit', 'wan', 'anima', 'pid', 'krea', 'qwen21', 'moss'];
 const MAX_HEADER = 100 * 1024 * 1024; // a real header is a few MB at most
-const VERSION = 1;                    // bump when the rules change, so cached answers are worked out again
+const VERSION = 2;                   // bump when the rules change, so cached answers are worked out again
 
 // ---------- words in names, metadata and sidecars, most specific first (krea before qwen: "qwenImageVAESharpKrea2") ----------
 const WORDS = [['anima', /anima/], ['krea', /krea/], ['klein', /klein|flux[ ._-]?2/], ['qwen21', /qwen[ ._-]?(image)?[ ._-]?2\.1/], ['zit', /z[ ._-]?image|(^|[^a-z])zit([^a-z]|$)/],
@@ -99,7 +99,7 @@ export function classify({ kind, name, header, sidecar }) {
   if (!arch && (arch = archFromText(name, only))) how = 'name';
   if (!arch && k?.cands) [arch, how] = [k.cands[0], 'keys'];
   const sub = subFrom(arch, k?.sub, meta.ss_sd_model_name, meta['modelspec.architecture'], side.civitai?.baseModel, side['sd version'], name);
-  return { arch, sub, how };
+  return { arch, sub, how, ...(k?.cands && { cands: k.cands }) };
 }
 
 // ---------- the model folders ----------

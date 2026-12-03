@@ -191,6 +191,7 @@
         <textarea id="prompt" data-k="prompt" data-tint="prompt" data-tags rows="10" spellcheck="false" placeholder="Describe the picture…"></textarea>
         <!-- one chip per <lora:…> tag in the prompt (prompttools.js): weight and remove change only that tag -->
         <div id="loraChips" class="chips lchips" data-tint="prompt" aria-label="LoRAs in the prompt" hidden></div>
+        <p class="note" id="loraWhy" hidden></p><p class="note" id="styleWhy" hidden></p>
         <div class="row between">
           <span class="row tight"><button class="ghost sm" id="loraBtn" title="Browse your LoRAs and insert one  ( L )"><svg class="i"><use href="#i-search"/></svg>Add a LoRA…</button>
             <button class="ghost sm" id="poseBtn" title="Pick poses, make a random pose slot, or copy a pose from a picture"><svg class="i"><use href="#i-pose"/></svg>Poses…</button></span>
@@ -210,9 +211,11 @@
         <div class="row between previewbar">
           <span class="hint" id="previewInfo"></span>
           <span class="row tight sendto" id="pvSend"><span class="hint">Use in</span><button class="ghost sm" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost sm" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost sm" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost sm" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost sm" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost sm vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></span>
+          <span class="row tight sendto" id="pvVaryRow" hidden><span class="hint">Vary</span><button class="ghost sm" data-vary="subtle" title="A close copy with small changes: this picture redrawn lightly, same prompt and settings">Subtle</button><button class="ghost sm" data-vary="strong" title="The same idea redrawn freely: new pose and details, same prompt and settings">Strong</button><button class="ghost sm" data-vary="remix" title="Opens Image → Image with this picture and its settings, ready for a new prompt">Remix</button></span>
           <span class="row tight">
             <button class="primary sm" id="pvRedraw" hidden title="Your own settings and prompt come back, with this picture as the start image"></button>
             <button class="ghost sm" id="pvVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
+            <button class="ghost sm" id="pvFinish" hidden title="Makes this draft again in full: same seed and settings, with the Hires fix and ADetailer it left out">Finish</button>
             <button class="ghost sm" id="pvUp" hidden title="A copy twice as big, made by Forge's upscaler (the one chosen in Hires fix). The picture stays the same, only bigger.">Upscale ×2</button>
             <button class="ghost sm" id="pvSaveAll" hidden></button>
             <button class="primary sm" id="pvSave" hidden><svg class="i"><use href="#i-save"/></svg>Save</button>
@@ -234,6 +237,7 @@
         <button class="ghost sm phoneonly" id="sheetSet" title="The picture settings panel">Picture settings</button>
         <span id="progText" class="hint" aria-live="polite"></span>
         <button class="mini" id="errMore" hidden title="What went wrong, in full">Details</button>
+        <label class="autosave" title="Quick look first: Hires fix and ADetailer are left out. Press Finish on a draft you like to make it in full with the same seed. Text → Image only.">Draft<input type="checkbox" class="switch" id="draft"></label>
         <label class="autosave" title="On: every image is saved to your folder. Off: images are kept until you close Studio; click Save to keep one.">Auto-save<input type="checkbox" class="switch" id="autoSave" checked></label>
       </div>
     </div>
@@ -589,7 +593,7 @@
   <!-- GALLERY -->
   <section id="gallery" class="view" data-tint="gallery">
     <div class="gtools">
-      <div class="seg"><button data-filter="all" class="on">All</button><button data-filter="fav">♥ Favorites</button><button data-filter="video">Videos</button><button data-filter="unsaved" id="gUnsaved" hidden>Unsaved</button></div>
+      <div class="seg"><button data-filter="all" class="on">All</button><button data-filter="fav">♥ Favorites</button><button data-filter="video">Videos</button><button data-filter="unsaved" id="gUnsaved" hidden>Unsaved</button><button data-filter="draft" id="gDrafts" hidden>Drafts</button></div>
       <select id="gAlbum" aria-label="Album" title="Show one album"></select>
       <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="gSearch" type="search" placeholder="Search prompts and presets…" aria-label="Search the gallery"></label>
       <button class="ghost" id="gFilterBtn" aria-expanded="false" aria-controls="gFilters" title="Narrow the pictures down by model, LoRA, mode, shape or date"><svg class="i"><use href="#i-sliders"/></svg><span>Filters</span></button>
@@ -603,6 +607,7 @@
     <div class="gtools gfilters" id="gFilters" hidden>
       <select data-f="model" aria-label="Model"></select><select data-f="lora" aria-label="LoRA"></select><select data-f="mode" aria-label="Mode"></select>
       <select data-f="shape" aria-label="Shape"></select><select data-f="date" aria-label="Date"></select>
+      <select data-f="char" aria-label="Character"></select><select data-f="outfit" aria-label="Outfit" hidden></select><select data-f="expr" aria-label="Expression" hidden></select>
       <button class="ghost sm" id="gfClear">Clear filters</button>
     </div>
     <div id="grid"></div>
@@ -616,6 +621,7 @@
       <button class="ghost sm" id="selFav"></button>
       <button class="ghost sm" id="selAlbum">Album…</button>
       <button class="ghost sm" id="selCmp" title="2 to 4 pictures, no videos">Compare</button>
+      <button class="ghost sm" id="selFinish" title="Makes each picked draft again in full, one job each: same seed and settings, with the Hires fix and ADetailer it left out">Finish drafts</button>
       <button class="ghost sm" id="selExport" title="Copy the files into a folder">Export…</button>
       <button class="ghost sm" id="selForget" title="The files stay in your folder">Remove from gallery</button>
       <button class="ghost sm danger" id="selDelete" title="Delete the picked pictures: saved ones go to the Recycle Bin, unsaved ones are gone for good">Delete…</button>
@@ -688,6 +694,7 @@
       <details class="card narrow sset" data-tint="prompt" data-sec="s-prompt" open>
         <summary><h2>Prompt box</h2></summary>
         <label class="switchrow"><span><b>Tag suggestions while typing</b><span class="hint">Danbooru tags from Forge's tag-autocomplete list. Tab or Enter after ↓ takes one, Esc closes the list. Off by itself for sentences (more than three words).</span></span><input type="checkbox" class="switch" id="sTags" checked></label>
+        <label class="switchrow"><span><b>Warn when something doesn't fit the model</b><span class="hint">A LoRA made for another model type, or a tag list on a model that reads sentences. A note only: nothing is blocked.</span></span><input type="checkbox" class="switch" id="sFit" checked></label>
       </details>
       <details class="card narrow sset" data-sec="s-notify" open>
         <summary><h2>Notifications</h2></summary>
@@ -1120,8 +1127,10 @@
         <button class="ghost" id="lbAll" title="Model, sampler, steps, CFG, seed, size, hires fix, ADetailer and the prompt">Use all settings</button>
         <button class="ghost" id="lbVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
         <button class="ghost" id="lbUp" hidden title="A copy twice as big, made by Forge's upscaler (the one chosen in Hires fix). The picture stays the same, only bigger.">Upscale ×2</button>
+        <button class="ghost" id="lbFinish" hidden title="Makes this draft again in full: same seed and settings, with the Hires fix and ADetailer it left out">Finish</button>
       </div>
       <div class="row sendto"><span class="hint">Use in</span><button class="ghost" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></div>
+      <div class="row sendto" id="lbVaryRow" hidden><span class="hint">Vary</span><button class="ghost" data-vary="subtle" title="A close copy with small changes: this picture redrawn lightly, same prompt and settings">Subtle</button><button class="ghost" data-vary="strong" title="The same idea redrawn freely: new pose and details, same prompt and settings">Strong</button><button class="ghost" data-vary="remix" title="Opens Image → Image with this picture and its settings, ready for a new prompt">Remix</button></div>
       <!-- a video's exports (video.js): saved next to it and listed here -->
       <div class="lbvideo" id="lbVideo" data-tint="video" hidden>
         <div class="fieldhead"><span>Export</span><span class="hint">saved next to the video</span></div>
@@ -1141,11 +1150,14 @@
       <div class="row">
         <button class="ghost" id="lbOpen"><svg class="i"><use href="#i-folder"/></svg>Show in folder</button>
         <button class="ghost" id="lbBg" title="Settings → Appearance: this picture behind the page"><svg class="i"><use href="#i-image"/></svg>Use as background</button>
+        <button class="ghost" id="lbPv" title="Shows this picture on the card of a checkpoint or LoRA it was made with, in Browse">Use as preview…</button>
         <button class="ghost danger" id="lbForget" title="Removes it from this gallery only.">Remove from gallery</button>
       </div>
       <p class="hint" id="lbFile"></p>
     </div>
   </div>
+  <!-- Use as preview: the models this picture was made with (app.js); inside the dialog, so it is not behind it -->
+  <div class="card libmenu" id="pvMenu" popover data-tint="gallery" aria-label="Models in this picture"></div>
 </dialog>
 
 <!-- CivitAI model details (civitai.js) -->

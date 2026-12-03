@@ -35,6 +35,23 @@ export function findPart(text, piece) {
   }
   return -1;
 }
+// Which cards a prompt shows (Gallery → Filters; server.mjs keeps the answer with each new picture) → [{ id, name, outfit?, expression? }].
+// A card with a LoRA (any model type's) counts when that LoRA is a <lora:…> tag in the prompt; cards that share it are settled by
+// their trigger words (the ones whose trigger is in the prompt win). A card without a LoRA counts by its trigger words alone.
+// outfit / expression: the name of the first one with any of its wordings in the prompt.
+// ponytail: names as they were then; an outfit renamed later lists its old pictures under the old name.
+export function whoIn(prompt, cards) {
+  const text = String(prompt ?? ''), tags = new Set(findLoras(text).map(t => t.name.trim().toLowerCase()));
+  const loras = c => Object.values(c.types || {}).map(t => t?.lora?.trim().toLowerCase()).filter(Boolean);
+  const said = c => allTriggers(c).some(w => findPart(text, w) >= 0);
+  const hit = (Array.isArray(cards) ? cards : []).filter(c => c?.id && (loras(c).length ? loras(c).some(n => tags.has(n)) : said(c)));
+  const rivals = c => hit.filter(x => x !== c && loras(x).some(n => tags.has(n) && loras(c).includes(n)));
+  const label = list => { const b = (list || []).find(b => [b.text, ...Object.values(b.alt || {})].some(w => w && findPart(text, w) >= 0)); return b ? b.name || String(b.text || '').slice(0, 40) : ''; };
+  return hit.filter(c => said(c) || !rivals(c).some(said)).map(c => {
+    const o = label(c.outfits), e = label(c.expressions);
+    return { id: c.id, name: c.name, ...(o && { outfit: o }), ...(e && { expression: e }) };
+  });
+}
 // text with piece put in at `at`, with ", " where a separator is missing on either side
 function joinAt(text, at, piece) {
   const before = text.slice(0, at), after = text.slice(at);
@@ -235,12 +252,13 @@ function setup() {
   function openPop(id, at) { popFor = id; drawPop(); try { pop.showPopover(); } catch {} placePop(pop, at); }
   function drawPop() {
     const c = byId(popFor); if (!c) { try { pop.hidePopover(); } catch {} return; }
-    const a = formArch(), t = c.types[a];
+    const a = formArch(), t = c.types[a], nPics = D.history.filter(h => whoOf(h).some(x => x.id === c.id)).length;
     const chips = kind => c[kind].map((b, i) => `<button type="button" class="chip" data-kind="${kind}" data-i="${i}" title="${esc(blockText(b, a))}">${esc(blockName(b, a))}</button>`).join('');
     pop.innerHTML = `<h3>${esc(c.name)}</h3><span class="hint">For: ${esc(archLabel(a) || 'no model type picked')}${t?.lora ? ` · ${esc(t.lora)} at ${esc(t.weight)}` : ''}</span>` +
       (t?.lora ? '' : `<p class="note">${a ? `No LoRA set for ${esc(archLabel(a))}: only the words go in.` : 'Pick a model type in Model to use its LoRA.'} <button type="button" class="mini" data-act="edit">Edit the card</button></p>`) +
       `<div class="row tight"><button type="button" class="primary sm" data-act="insert" title="LoRA, trigger words and negative for ${esc(archLabel(a) || 'this model')}">Insert</button>` +
-      `<button type="button" class="ghost sm" data-act="edit">Edit</button><button type="button" class="ghost sm" data-act="sheet">Make a sheet…</button></div>` +
+      `<button type="button" class="ghost sm" data-act="edit">Edit</button><button type="button" class="ghost sm" data-act="sheet">Make a sheet…</button>` +
+      `<button type="button" class="ghost sm" data-act="pics"${nPics ? "" : " disabled"} title="The gallery's pictures of ${esc(c.name)}">Pictures (${nPics})</button></div>` +
       (c.outfits.length ? `<span class="lbl">Outfits</span><div class="chips">${chips('outfits')}</div>` : '') +
       (c.expressions.length ? `<span class="lbl">Expressions</span><div class="chips">${chips('expressions')}</div>` : '') +
       `<p class="hint">An outfit or expression replaces the card's other one in the prompt, or goes in where the cursor was. Ctrl+Z takes it back.</p>`;
@@ -250,6 +268,7 @@ function setup() {
     const b = e.target.closest('button'), c = byId(popFor); if (!b || !c) return;
     if (b.dataset.act === 'edit') { pop.hidePopover(); return editCard(c); }
     if (b.dataset.act === 'sheet') { pop.hidePopover(); return sheetDialog(c); }
+    if (b.dataset.act === 'pics') { pop.hidePopover(); if (drawerIs('lib')) setDrawer(''); return showCharacter(c.id); } // app.js
     const kind = b.dataset.kind, i = +b.dataset.i, a = formArch();
     if (!kind && b.dataset.act !== 'insert') return;
     const box = $('#prompt'), neg = $('#negative');
@@ -429,7 +448,7 @@ function setup() {
       const imgs = await Promise.all(s.cells.map(x => load(stillUrl(x.entry))));
       const head = (kind, list) => list.filter(i => i != null).map(i => s.name(kind, i)).join(', ');
       const title = `${s.card.name} sheet: ${[head('outfits', s.rows), head('expressions', s.cols)].filter(Boolean).join(' × ')}`.slice(0, 500);
-      const en = await api('/studio/sheet', { method: 'POST', body: { png: drawSheet(s, imgs), title, seed: s.seed, model: s.cells[0].entry.model, priv: incog || s.cells.some(x => x.entry.incog) } });
+      const en = await api('/studio/sheet', { method: 'POST', body: { png: drawSheet(s, imgs), title, card: s.card.id, seed: s.seed, model: s.cells[0].entry.model, priv: incog || s.cells.some(x => x.entry.incog) } });
       D.history.unshift(en); showResult(en);
       toast(en.error || `Sheet of ${s.card.name} ready ✓`, en.error ? 'bad' : '');
     } catch (e) { fail(e, 'Sheet'); }
@@ -521,6 +540,6 @@ function setup() {
     catch (e) { toast('Could not save: ' + e.message, 'bad'); }
   }
 
-  window.Cards = { render, tick, importLibrary };
+  window.Cards = { render, tick, importLibrary, whoIn };
   render();
 }

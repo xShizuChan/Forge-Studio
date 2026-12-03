@@ -25,7 +25,7 @@ let selPreset = null, selPrompt = null, lastSeed = -1, busy = false, stopReq = f
 let gFilter = 'all', lbIndex = -1, lbItems = [];
 // Gallery: the album on show ('' = all pictures); Select mode and the picked entry objects (Save moves a file: read h.file when acting)
 let gAlbum = '', gSelMode = false, gSel = new Set(), gAnchor = null, selNote = '';
-let gF = { model: '', lora: '', mode: '', shape: '', date: '' }; // the Filters row (galfilter.js): '' = any
+let gF = { model: '', lora: '', mode: '', shape: '', date: '', char: '', outfit: '', expr: '' }; // the Filters row (galfilter.js): '' = any
 let shown = null, stripItems = [], justSaved = ''; // preview: the entry on show, the recent strip, the last file the Save button wrote
 // Mode: txt2img, img2img, inpaint or video. Per browser (not in presets). <html data-mode> switches the layout (style.css).
 const MODES = { txt2img: 'Text → Image', img2img: 'Image → Image', inpaint: 'Inpaint', video: 'Video' };
@@ -233,8 +233,9 @@ function syncUI() {
   $('#i2iOut').textContent = i2iSize(f) ? `Result ${i2iSize(f)}` : 'Add a start image to see the result size.';
   for (const el of $$('.sec[data-sec]')) { const fn = SECTION_SUMMARY[el.dataset.sec]; if (fn) el.querySelector('.sum').textContent = fn(f); }
   window.extSync?.(f); // extensions.js: Forge Couple's model check and region preview
+  $('#draft').disabled = mode !== 'txt2img';
   window.Video?.sync(f); // video.js: length, size, what's missing
-  window.PromptTools?.drawChips(); // prompttools.js: a chip per <lora:…> tag in the prompt
+  window.PromptTools?.drawChips(f); // prompttools.js: a chip per <lora:…> tag in the prompt, and what doesn't fit the model
   for (const r of $$('#create input[data-for]')) { const v = $(`[data-k="${r.dataset.for}"]`).value; if (v !== '') r.value = v; } // sliders follow their box
   drawAlsoOn();
 }
@@ -914,9 +915,9 @@ function trainingTags(meta) { // a LoRA's most frequent training tags, shown whe
 function netItems() {
   const words = $('#netSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
   const items = netTab === 'lora'
-    ? lists.loras.map(l => { const m = netMeta(l.path), j = m.json || {}; return { name: l.name, preview: m.preview, version: j['sd version'], trig: j['activation text'] || '',
+    ? lists.loras.map(l => { const m = netMeta(l.path), j = m.json || {}; return { name: l.name, preview: m.preview, pv: m.pv, version: j['sd version'], trig: j['activation text'] || '',
         neg: j['negative text'] || '', weight: +j['preferred weight'] || 0, desc: j.description || '', tags: j['activation text'] ? [] : trainingTags(l.metadata), cat: modelCat(l.path) }; })
-    : lists.models.map(c => { const m = netMeta(c.filename), j = m.json || {}; return { name: c.model_name, value: c.title.replace(/ \[[0-9a-f]+\]$/, ''), preview: m.preview,
+    : lists.models.map(c => { const m = netMeta(c.filename), j = m.json || {}; return { name: c.model_name, value: c.title.replace(/ \[[0-9a-f]+\]$/, ''), preview: m.preview, pv: m.pv,
         version: j['sd version'], desc: j.description || '', vaeTe: j.vae_te, trig: '', tags: [], cat: modelCat(c.filename) }; });
   return items.filter(it => { const hay = [it.name, it.trig, it.desc, it.version, catHead(it.cat), ...it.tags].join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
 }
@@ -937,7 +938,7 @@ function renderNet() {
   const groups = netCat === 'all' && catsKnown() ? catGroups(shown.map(it => ({ ...it, label: it.name }))) : [['', shown]];
   netShown = groups.flatMap(g => g[1]); let i = 0;
   const card = it => `<div class="netitem"><button class="netcard${it.value && it.value === cur ? ' on' : ''}" data-i="${i++}">` +
-    `<span class="netthumb" style="--h:${hue(it.name)}"><b>${esc(initials(it.name))}</b>${it.preview ? `<img loading="lazy" src="/studio/thumb?path=${encodeURIComponent(it.preview)}" alt="">` : ''}</span>` +
+    `<span class="netthumb" style="--h:${hue(it.name)}"><b>${esc(initials(it.name))}</b>${it.preview ? `<img loading="lazy" src="/studio/thumb?path=${encodeURIComponent(it.preview)}&v=${it.pv || 0}" alt="">` : ''}</span>` +
     `<span class="netbody"><b>${esc(it.name)}</b>` +
     `<span class="hint">${esc([it.cat.sub, it.weight && `suggested weight ${it.weight}`].filter(Boolean).join(' · '))}</span>` +
     (it.trig ? `<span class="trig">${esc(it.trig)}</span>` : it.tags.length ? `<span class="hint" title="Most common tags in its training pictures">trained on: ${esc(it.tags.join(', '))}</span>` : '') +
@@ -982,7 +983,7 @@ $('#netGrid').onclick = e => {
 // ---------- generate ----------
 const opt = v => v === '' ? undefined : v; // empty box: leave it to Forge's own setting
 const modPaths = names => names.map(n => lists.modules.find(m => m.model_name === n)?.filename).filter(Boolean);
-function payload(f, seed) {
+function payload(f, seed, src) { // src: a one-off start image (Vary), instead of the Image → Image editor's
   const paths = modPaths(f.modules);
   const body = {
     prompt: f.prompt, negative_prompt: f.negative, styles: f.styles, // sent untouched: Dynamic Prompts resolves {a|b} inside Forge
@@ -1012,7 +1013,7 @@ function payload(f, seed) {
   }
   if (mode !== 'txt2img') { // img2img / inpaint: no hires fix; the start image, mask and their settings come from inpaint.js
     for (const k of Object.keys(body)) if (/^(enable_hr|hr_)/.test(k)) delete body[k];
-    Object.assign(body, window.Inpaint.fields(f, mode));
+    Object.assign(body, window.Inpaint.fields(f, mode, src));
   }
   extPayload(f, body); // extensions.js: alwayson_scripts (ADetailer, ControlNet…) and script_name / script_args
   return body;
@@ -1024,16 +1025,17 @@ let curJob = '', tImg = 0, curWhat = 'Image';
 // Job: { id, kind, url, body: { payload, preset, mode, vmode }, count, per, seed, what, vjob, label, thumb, form, done, onDone? }
 let queue = [], running = null, qPaused = false, qid = 0;
 const Q_MAX = 30;
-// over: fields to use instead of the form's (4 variations); n: rounds instead of the × box.
-function snapshot(over, n) {
+let tests = []; // LoRA weight tests waiting for their pictures (testWeights): { name, cells: [{ w, job, entry }] }
+// over: fields to use instead of the form's (4 variations); n: rounds instead of the × box; src: a one-off start image (Vary).
+function snapshot(over, n, src) {
   const f = { ...readForm(), ...over }, count = n || Math.max(1, +$('#count').value || 1);
   if (!f.prompt.trim()) { toast('Write a prompt first'); $('#prompt').focus(); return null; }
   if (mode === 'video') { const why = window.Video.check(f); if (why) { toast(why, 'bad'); return null; } }
-  else if (mode !== 'txt2img' && !window.Inpaint?.has()) { toast('Add a start image first: drop, paste or choose one'); return null; }
+  else if (mode !== 'txt2img' && !(src || window.Inpaint?.has())) { toast('Add a start image first: drop, paste or choose one'); return null; }
   const preset = selPreset != null && D.presets[selPreset] ? D.presets[selPreset].name : 'custom';
   const was = window.Video.getJob(); // Video.fields() sets video.js's own record of the clip: it goes into the job
   let body, vjob = null;
-  try { body = { payload: payload(f, -1), preset, mode, vmode: f.vMode, priv: incog }; if (mode === 'video') vjob = window.Video.getJob(); } // priv: queued in incognito stays incognito
+  try { body = { payload: payload(f, -1, src), preset, mode, vmode: f.vMode, priv: incog }; if (mode === 'video') vjob = window.Video.getJob(); } // priv: queued in incognito stays incognito
   catch (e) { fail(e); return null; } // inpaint without a mask, X/Y/Z without values…
   finally { window.Video.setJob(was); }
   const p = body.payload, start = p.init_images?.[0];
@@ -1042,6 +1044,19 @@ function snapshot(over, n) {
     what: mode === 'video' ? 'Clip' : 'Image', vjob, form: f, done: 0, early: !listed, // early: made before Forge's lists came (see run)
     label: [MODES[mode], `${p.width} × ${p.height}`, count > 1 && `× ${count}`, f.prompt.slice(0, 60)].filter(Boolean).join(' · '),
     thumb: typeof start === 'string' && start.startsWith('data:image/') ? start : '' }; // the request's own string: no copy
+}
+// Draft (the dock's switch, Text → Image only): a quick look without Hires fix and ADetailer. The form goes with the picture
+// (body.draft, kept by server.mjs) as a change from the page's defaults, so Finish can make it in full with the same seed.
+// ponytail: a change from BASE, so a default changed in a later version changes what an old draft's Finish uses; store the whole form if that bites.
+const draftOf = f => { const b = noMode(BASE), o = {}; for (const [k, v] of Object.entries(noMode(f))) if (!['prompt', 'negative', 'seed'].includes(k) && JSON.stringify(v) !== JSON.stringify(b[k])) o[k] = v; return o; };
+let draftTold = false; // "nothing to leave out": once per page
+function shot(over, n) {
+  const f = { ...readForm(), ...over };
+  if (!$('#draft').checked || mode !== 'txt2img' || f.script) return snapshot(over, n);
+  if (!f.hr && !f.ad) { if (!draftTold) { draftTold = true; toast('Draft has nothing to leave out: Hires fix and ADetailer are both off'); } return snapshot(over, n); }
+  const job = snapshot({ ...over, hr: false, ad: false }, n); if (!job) return null;
+  job.body.draft = draftOf(f); job.label = 'Draft · ' + job.label; job.form = f; // Load settings brings back the full form
+  return job;
 }
 function queueJob(job) {
   if (queue.length >= Q_MAX) return toast(`The queue holds ${Q_MAX} waiting jobs at most. Let some finish, or clear it.`, 'bad');
@@ -1058,7 +1073,7 @@ function start(job) {
   if (!running && forgeUp) return run(job);
   queueJob(job);
 }
-const generate = () => start(snapshot());
+const generate = () => start(shot());
 async function run(job) {
   running = job; busy = true; stopReq = false; addRecentPrompt(job.form, job.body.priv);
   const p = job.body.payload; // what needed Forge's lists: VAE / text encoder paths, and Video's speed LoRA and Wan LoRAs (none for an upscale)
@@ -1111,6 +1126,7 @@ function syncDock() {
   qb.hidden = !n && !running; qb.textContent = `Queue (${n})${qPaused && n ? ' · paused' : ''}`;
   if ($('#queuePop').matches(':popover-open')) { drawQueue(); placePop($('#queuePop'), qb, true); }
   window.Cards?.tick(); // cards.js: a sheet whose cells are all done is put together; one with a lost cell is dropped
+  tickTests(); // a LoRA weight test that is done opens in Compare
 }
 function drawQueue() {
   const rows = [...(running ? [running] : []), ...queue];
@@ -1139,7 +1155,7 @@ $('#queuePop').onclick = e => {
   else if (act === 'load') { window.Undo?.mark('Loaded a queued job’s settings'); writeForm(j.form); toast('Settings loaded from the queue'); }
   syncDock();
 };
-$('#queueAdd').onclick = () => { const job = snapshot(); if (job) queueJob(job); };
+$('#queueAdd').onclick = () => { const job = shot(); if (job) queueJob(job); };
 // ---------- 4 variations and Upscale ×2 (preview bar and lightbox): queue jobs made from a gallery picture ----------
 // payload() and extensions.js read the global mode: set it only while the request is built, with nothing asynchronous inside.
 function withMode(m, fn) { const was = mode; mode = m; try { return fn(); } finally { mode = was; } }
@@ -1168,6 +1184,91 @@ function upscaleJob(h) {
     count: 1, per: 0, seed: -1, what: 'Upscale', done: 0, thumb: stillUrl(h), label: `Upscale ×2 · ${w * 2} × ${hh * 2} · ${upscaler}` };
   start(job); if (running === job) toast(`Upscaling with ${upscaler}…`);
 }
+// ---------- Vary (subtle / strong) and Remix: a picture redrawn in Image → Image with its own settings and prompt ----------
+// Vary is a queue job with the picture as a one-off start image: the Image → Image editor's own picture and mask stay as they are.
+// Settings as "Use all settings" (pnginfo.js), the prompt as Dynamic Prompts picked it (styles are in it already).
+const VARY = { subtle: [0.35, 0.5], strong: [0.7, 0.75] }; // denoise: [SD 1.5 / SDXL / unknown type, every other type]
+const canRedo = h => !!h && !isVid(h) && !h.grid;
+async function vary(h, kind) {
+  if (!canRedo(h)) return;
+  if (mode === 'video' && kind !== 'remix') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
+  let src; try { src = await window.Inpaint.read(stillUrl(h)); } catch { return toast('Could not read that picture', 'bad'); }
+  const r = window.PngInfo.formOf(h.infotext || ''), [width, height] = window.PngInfo.varySize(h.infotext || '', src.w, src.h);
+  const fam = family({ ...readForm(), ...r.form }), i2iDenoise = VARY[kind === 'subtle' ? 'subtle' : 'strong'][['sd', 'xl', ''].includes(fam) ? 0 : 1];
+  const over = { ...r.form, prompt: h.prompt, negative: h.negative ?? '', seed: -1, subseed: -1, subseedStrength: 0, styles: [], i2iSizeMode: 'size', width, height, i2iResize: '0', i2iDenoise };
+  const notes = r.empty ? ['This picture has no settings stored: yours are used'] : r.notes;
+  if (kind === 'remix') {
+    show('create'); setMode('img2img');
+    window.Undo?.mark('Remix of a gallery picture'); writeForm(over); selPreset = null; renderPresets();
+    await window.Inpaint.setImage(stillUrl(h)); $('#prompt').focus();
+    return toast(['Remix: change the prompt, then press Generate', ...notes].join('. '), notes.length ? 'bad' : '');
+  }
+  const job = withMode('img2img', () => snapshot({ ...over, batch: 1, script: '', cn: false, fc: false, ld: false }, undefined, src));
+  if (!job) return;
+  job.body.priv = incog || !!h.incog; // as variations()
+  job.label = `Vary ${kind} · ${width} × ${height} · ${h.prompt.slice(0, 60)}`;
+  start(job);
+  if (notes.length) toast(notes.join('. '), 'bad');
+}
+// Finish: a draft made again in full: the form it was made with (h.draft over the page's defaults), its seed and its prompt as
+// Dynamic Prompts picked it (styles are in it already), one picture. → the job, or null (toast says why).
+const canFinish = h => !!h?.draft && !isVid(h) && !h.grid;
+function finishJob(h) {
+  const ck = { ...noMode(BASE), ...h.draft }.checkpoint;
+  if (listed && !lists.models.some(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === ck)) { toast(`This draft's checkpoint is not installed any more: ${ck}`, 'bad'); return null; }
+  const r = window.PngInfo.formOf(h.infotext || '').form;
+  const job = withMode('txt2img', () => snapshot({ ...noMode(BASE), ...h.draft, prompt: h.prompt, negative: h.negative ?? '', seed: h.seed,
+    subseed: r.subseed ?? -1, subseedStrength: r.subseedStrength ?? 0, styles: [], batch: 1, script: '' }, 1));
+  if (!job) return null;
+  job.body.priv = incog || !!h.incog;
+  Object.assign(job, { per: 0, thumb: stillUrl(h), label: `Finish · seed ${h.seed} · ${h.prompt.slice(0, 60)}` });
+  if (h.draft.cn) toast('This draft used ControlNet: Finish uses the control picture in the form now');
+  return job;
+}
+function finish(hs) {
+  const jobs = hs.filter(canFinish).map(finishJob).filter(Boolean);
+  if (jobs.length < 2) return start(jobs[0]);
+  if (queue.length + jobs.length > Q_MAX) return toast(`The queue holds ${Q_MAX} waiting jobs at most: ${plural(jobs.length, 'draft')} don't fit now`, 'bad');
+  queue.push(...jobs); pump();
+  toast(`Finishing ${plural(jobs.length, 'draft')}${!forgeUp ? '. It starts when Forge is back' : qPaused ? ' (paused: press Resume in Queue)' : ''}`);
+}
+$('#pvFinish').onclick = () => finish([shown]);
+$('#lbFinish').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); finish([h]); };
+$('#selFinish').onclick = () => finish(selected());
+// LoRA weight test (a chip's Test button, prompttools.js): four pictures with one seed and the LoRA at each weight, made with the
+// form as it is (Draft too), kept unsaved; when they are done they open side by side in Compare, with a Use button each.
+const TEST_WEIGHTS = [0.4, 0.6, 0.8, 1];
+function testWeights(i) {
+  if (mode === 'video') return toast('Leave Video first: a weight test is made of pictures', 'bad');
+  const f = readForm(), P = window.PromptTools, t = P.findLoras(f.prompt)[i]; if (!t) return;
+  const name = t.name.trim();
+  if ($(`#loraChips .lchip[data-i="${i}"]`)?.classList.contains('miss')) return toast(`${name} is not installed: there is nothing to test`, 'bad');
+  if (queue.length + TEST_WEIGHTS.length > Q_MAX) return toast(`The queue holds ${Q_MAX} waiting jobs at most: a weight test needs ${TEST_WEIGHTS.length} places`, 'bad');
+  const seed = typeof f.seed === 'number' && f.seed >= 0 ? f.seed : Math.floor(Math.random() * 2 ** 32), test = { name, cells: [] };
+  for (const w of TEST_WEIGHTS) {
+    const job = shot({ prompt: P.setLoraWeight(f.prompt, i, w), seed, batch: 1, script: '' }, 1); if (!job) return;
+    const cell = { w, job };
+    job.body.autoSave = false; // kept unsaved, like a sheet's cells
+    Object.assign(job, { per: 0, label: `${job.body.draft ? 'Draft · ' : ''}Weight test · ${name} ${w} · seed ${seed}`, onDone: en => { cell.entry = en.find(x => !x.grid) || en[0]; } });
+    test.cells.push(cell);
+  }
+  tests.push(test); queue.push(...test.cells.map(c => c.job)); pump();
+  toast(`Weight test of ${name}: ${plural(test.cells.length, 'picture')} in the queue${!forgeUp ? '. It starts when Forge is back' : qPaused ? ' (paused: press Resume in Queue)' : ''}`);
+  if (/\{[^{}]*\|[^{}]*\}/.test(f.prompt)) toast('This prompt has random {a|b} slots: the pictures may differ in more than the weight', 'bad');
+}
+// From syncDock() and when a dialog closes: a test whose jobs are all done (or stopped, skipped, removed) opens in Compare.
+function tickTests() {
+  for (const t of [...tests]) {
+    if ($('dialog[open]') || !t.cells.every(c => c.entry || (c.job !== running && !queue.includes(c.job)))) continue;
+    tests.splice(tests.indexOf(t), 1);
+    const made = t.cells.filter(c => c.entry);
+    if (made.length >= 2) openCompare(made.map(c => c.entry), { name: t.name, weights: made.map(c => c.w) });
+    else toast(`Weight test of ${t.name} stopped: ${plural(made.length, 'picture')} made`, 'bad');
+  }
+}
+addEventListener('close', () => setTimeout(tickTests), true);
+$('#draft').checked = store.get('draft') === '1';
+$('#draft').onchange = e => store.set('draft', e.target.checked ? '1' : '0');
 $('#pvVary').onclick = () => variations(shown);
 $('#pvUp').onclick = () => upscaleJob(shown);
 $('#lbVary').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); variations(h); };
@@ -1249,10 +1350,10 @@ function drawPreview() {
   if (isVid(en) && vid.dataset.file !== en.file) { vid.dataset.file = en.file; vid.poster = stillUrl(en); vid.src = imgUrl(en.file, en.time); }
   img.hidden = isVid(en); vid.hidden = !isVid(en); if (!isVid(en) && vid.dataset.file) { vid.dataset.file = ''; vid.removeAttribute('src'); vid.load(); }
   $('#previewBadge').hidden = !uns && !en?.incog; $('#previewBadge').textContent = en?.incog ? 'Incognito' : 'Unsaved'; $('#previewBadge').classList.toggle('incog', !!en?.incog);
-  $('#pvSave').hidden = !uns; $('#pvSend').hidden = !en; $('#pvVary').hidden = !canVary(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en);
+  $('#pvSave').hidden = !uns; $('#pvSend').hidden = !en; $('#pvVaryRow').hidden = !canRedo(en); $('#pvVary').hidden = !canVary(en); $('#pvFinish').hidden = !canFinish(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en);
   $('#pvSaveAll').hidden = n < (uns ? 2 : 1); $('#pvSaveAll').textContent = `Save all unsaved (${n})`;
   $('#previewInfo').textContent = !en ? '' : uns ? (en.incog ? 'Incognito: not saved. Deleted when Studio closes.' : 'Not saved yet. It disappears when Studio closes.')
-    : [(en.file === justSaved ? 'Saved ✓ ' : '') + fileName(en.file), `seed ${en.seed}`, isVid(en) && `${en.frames} frames, ${(en.frames - 1) / en.fps} s`, en.secs && `made in ${dur(en.secs * 1000)}`].filter(Boolean).join(' · ');
+    : [(en.file === justSaved ? 'Saved ✓ ' : '') + fileName(en.file), en.draft && 'Draft', `seed ${en.seed}`, isVid(en) && `${en.frames} frames, ${(en.frames - 1) / en.fps} s`, en.secs && `made in ${dur(en.secs * 1000)}`].filter(Boolean).join(' · ');
   $('#strip').innerHTML = stripItems.map((h, i) =>
     `<button class="thumb${h.saved === false ? ' unsaved' : ''}${h.incog ? ' incog' : ''}${isVid(h) ? ' vid' : ''}" data-i="${i}" title="${isVid(h) ? 'Video · ' : ''}Seed ${esc(h.seed)}${h.incog ? ' · incognito' : h.saved === false ? ' · not saved yet' : ''}"><img loading="lazy" src="${stillUrl(h)}" alt="Recent ${isVid(h) ? 'video' : 'image'}"></button>`).join('');
   window.Poses?.drawPreview(); // poses.js: the "Redraw in …" button of the two-step pose route
@@ -1305,6 +1406,13 @@ document.addEventListener('click', async e => {
   $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   toast(chain ? 'Last frame set as the start image: Generate makes the next clip' : `Start image set: ${MODES[mode]}`);
 });
+// Vary / Remix under the preview and in an open image
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-vary]'); if (!b) return;
+  const h = b.closest('#lightbox') ? lbItems[lbIndex] : shown; if (!h) return;
+  if ($('#lightbox').open) $('#lightbox').close();
+  vary(h, b.dataset.vary);
+});
 $('#pvSaveAll').onclick = saveAll;
 $('#previewImg').onclick = $('#previewVid').onclick = () => { if (shown) openLb(shown, D.history); };
 $('#previewImg').onerror = e => { e.target.removeAttribute('src'); $('#previewEmpty').hidden = false; };
@@ -1324,8 +1432,25 @@ $('#autoSave').onchange = $('#sAutoSave').onchange = async e => {
 function galleryItems() {
   const q = $('#gSearch').value.toLowerCase();
   const fl = window.GalFilter, on = fl.active(gF), now = new Date();
-  return D.history.filter(h => (gFilter === 'all' || (gFilter === 'fav' ? h.fav : gFilter === 'video' ? isVid(h) : h.saved === false)) && (!gAlbum || h.albums?.includes(gAlbum))
-    && (!q || (h.prompt + ' ' + h.preset + ' ' + modeName(h)).toLowerCase().includes(q)) && (!on || fl.match(h, gF, sizeOf(h), now)));
+  return D.history.filter(h => (gFilter === 'all' || (gFilter === 'fav' ? h.fav : gFilter === 'video' ? isVid(h) : gFilter === 'draft' ? !!h.draft : h.saved === false)) && (!gAlbum || h.albums?.includes(gAlbum))
+    && (!q || (h.prompt + ' ' + h.preset + ' ' + modeName(h)).toLowerCase().includes(q)) && (!on || fl.match(h, gF, sizeOf(h), now, whoOf(h))));
+}
+// The character cards a picture shows: kept with it (server.mjs), else worked out from its prompt (cards.js whoIn) for older
+// pictures, once per change of the cards; never written back.
+let whoMemo = new WeakMap(), whoRev = null;
+function whoOf(h) {
+  if (h.chars) return h.chars;
+  if (!window.Cards) return [];
+  const rev = `${D.rev?.characters}`; if (rev !== whoRev) { whoRev = rev; whoMemo = new WeakMap(); }
+  if (!whoMemo.has(h)) whoMemo.set(h, window.Cards.whoIn(h.prompt, D.characters));
+  return whoMemo.get(h);
+}
+const charName = c => D.characters?.find(x => x.id === c.id)?.name || c.name; // the card's name now, else the one stored (a deleted card)
+// A card's Pictures button (cards.js): the gallery with only that character's pictures.
+function showCharacter(id) {
+  gF = { ...window.GalFilter.BLANK, char: id }; gAlbum = ''; $('#gSearch').value = ''; setGFilter('all');
+  $('#gFilters').hidden = false; $('#gFilterBtn').setAttribute('aria-expanded', true);
+  show('gallery');
 }
 const modeName = h => h.mode && h.mode !== 'txt2img' ? MODES[h.mode] || '' : ''; // older entries have no mode: text to image
 const sizeOf = h => h.w || /Size: \d+x\d+/.test(h.infotext || '') ? dims(h) : null; // null: no size stored
@@ -1341,13 +1466,14 @@ function renderGallery() {
   if (!n && gFilter === 'unsaved') { setGFilter('all'); if (selNote) { gSel.clear(); selNote = ''; } } // "Delete unsaved…" picks that got saved meanwhile: not picked any more
   $('#gUnsaved').hidden = $('#gSaveAll').hidden = $('#gClearUnsaved').hidden = !n; $('#gUnsaved').textContent = `Unsaved (${n})`; $('#gSaveAll').textContent = `Save all unsaved (${n})`;
   $('#gClearUnsaved').textContent = `Delete unsaved (${n})…`;
+  const drafts = D.history.some(h => h.draft); $('#gDrafts').hidden = !drafts; if (!drafts && gFilter === 'draft') setGFilter('all');
   drawFilters();
   const all = galleryItems(), items = all.slice(0, 400), days = new Map(), q = $('#gSearch').value;
   items.forEach((h, i) => { const d = dayOf(h.time); if (!days.has(d)) days.set(d, []); days.get(d).push([h, i]); });
   $('#grid').innerHTML = [...days].map(([day, list]) => `<h3 class="day">${esc(day)}<span>${list.length}</span></h3><div class="grid">` + list.map(([h, i]) => { const [w, hh] = dims(h); return (
     `<figure data-i="${i}" tabindex="0" data-tint="${MODES[h.mode] ? h.mode : 'txt2img'}" class="${isVid(h) ? 'vid' : ''}${gSel.has(h) ? ' sel' : ''}"${isVid(h) ? ` data-file="${esc(h.file)}"` : ''}` +
     `${gSelMode ? ` role="checkbox" aria-checked="${gSel.has(h)}"` : ''} style="--r:${(w / hh).toFixed(3)}"><img loading="lazy" src="${stillUrl(h)}" alt="">` +
-    `<span class="tag mode">${MODES[h.mode] || MODES.txt2img}</span>` +
+    `<span class="tag mode">${MODES[h.mode] || MODES.txt2img}${h.draft ? ' · Draft' : ''}</span>` +
     (isVid(h) ? `<span class="vbadge" data-tint="video">${icon('play')}Video · ${(h.frames - 1) / h.fps} s</span>` : '') +
     (h.incog ? '<span class="badge incog">Incognito</span>' : h.saved === false ? '<span class="badge">Unsaved</span>' : '') +
     `<button class="heart" aria-pressed="${!!h.fav}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>` +
@@ -1365,16 +1491,19 @@ function renderGallery() {
 const SHAPES = { portrait: 'Portrait', landscape: 'Landscape', square: 'Square' }, DATES = { today: 'Today', week: 'Last 7 days', month: 'Last 30 days' };
 function setGFilter(f) { gFilter = f; $$('[data-filter]').forEach(x => x.classList.toggle('on', x.dataset.filter === f)); }
 function drawFilters() {
-  const t = window.GalFilter.tally(D.history, sizeOf), top = m => [...m].sort((a, b) => b[1].n - a[1].n || a[1].label.localeCompare(b[1].label)).map(([v, x]) => [v, `${x.label} (${x.n})`]);
+  const t = window.GalFilter.tally(D.history, sizeOf, whoOf, gF.char), top = m => [...m].sort((a, b) => b[1].n - a[1].n || a[1].label.localeCompare(b[1].label)).map(([v, x]) => [v, `${x.label} (${x.n})`]);
   const fixed = (m, names) => Object.entries(names).map(([v, l]) => [v, `${l} (${m.get(v)?.n || 0})`]);
   const lists = { model: ['Any model', top(t.model).map(([v, l]) => [v, l.replace(/^.*[\\/]/, '')])], lora: ['Any LoRA', top(t.lora)], mode: ['Any mode', fixed(t.mode, MODES)],
-    shape: ['Any shape', fixed(t.shape, SHAPES)], date: ['Any date', Object.entries(DATES)] };
+    shape: ['Any shape', fixed(t.shape, SHAPES)], date: ['Any date', Object.entries(DATES)],
+    char: ['Any character', top(new Map([...t.char].map(([v, x]) => [v, { ...x, label: charName({ id: v, name: x.label }) }])))], outfit: ['Any outfit', top(t.outfit)], expr: ['Any expression', top(t.expr)] };
   for (const [k, [any, list]] of Object.entries(lists)) {
     if (gF[k] && !list.some(([v]) => v === gF[k])) gF[k] = ''; // its pictures are gone
     const sel = $(`#gFilters [data-f="${k}"]`), html = `<option value="">${any}</option>` + list.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
     if (sel.dataset.sig !== html) { sel.dataset.sig = html; sel.innerHTML = html; }
     sel.value = gF[k]; sel.classList.toggle('on', !!gF[k]);
   }
+  if (!gF.char) gF.outfit = gF.expr = ''; // outfits and expressions are a character's
+  $('#gFilters [data-f="outfit"]').hidden = $('#gFilters [data-f="expr"]').hidden = !gF.char;
   const n = window.GalFilter.active(gF);
   $('#gFilterBtn span').textContent = n ? `Filters (${n})` : 'Filters'; $('#gFilterBtn').classList.toggle('on', n > 0); $('#gfClear').disabled = !n;
 }
@@ -1449,6 +1578,7 @@ function drawSel() {
   for (const b of ['#selNone', '#selFav', '#selAlbum', '#selExport', '#selForget', '#selDelete']) $(b).disabled = !n;
   $('#selFav').innerHTML = icon('heart') + (n && hs.every(h => h.fav) ? 'Unfavorite' : 'Favorite');
   $('#selCmp').disabled = n < 2 || n > 4 || hs.some(isVid);
+  const nd = hs.filter(canFinish).length; $('#selFinish').textContent = `Finish drafts (${nd})`; $('#selFinish').disabled = !nd;
 }
 function markSel(items = galleryItems()) {
   for (const fg of $$('#grid figure')) { const on = gSel.has(items[+fg.dataset.i]); fg.classList.toggle('sel', on); fg.setAttribute('aria-checked', on); }
@@ -1527,11 +1657,13 @@ $('#selDelete').onclick = async () => {
   if (r.failed.length) toast(`Not deleted: ${someNames(r.failed)}${r.why ? ` (${r.why})` : ''}`, 'bad');
 };
 // Compare: 2-4 pictures in equal boxes, two also with a slider; under them the settings that differ (pnginfo.js infoDiff).
-$('#selCmp').onclick = () => {
-  const hs = selected(), two = hs.length === 2;
-  const cap = (h, i) => `<b>${i + 1}</b> ${esc([h.preset || 'custom', `seed ${h.seed}`, (h.w || /Size: \d/.test(h.infotext || '')) && dims(h).join(' × ')].filter(Boolean).join(' · '))}`;
+// pick: a weight test's { name, weights } (one per picture): each gets a Use button that sets that weight in the prompt.
+function openCompare(hs, pick) {
+  const two = hs.length === 2;
+  const cap = (h, i) => `<b>${i + 1}</b> ${esc([pick && `weight ${pick.weights[i]}`, h.preset || 'custom', `seed ${h.seed}`, (h.w || /Size: \d/.test(h.infotext || '')) && dims(h).join(' × ')].filter(Boolean).join(' · '))}`;
+  $('#cmpTitle').textContent = pick ? `Weight test · ${pick.name}` : 'Compare'; $('#cmpGrid').dataset.name = pick?.name || '';
   $('#cmpGrid').style.setProperty('--n', hs.length);
-  $('#cmpGrid').innerHTML = hs.map((h, i) => `<figure><img src="${stillUrl(h)}" alt="Picture ${i + 1}"><figcaption>${cap(h, i)}</figcaption></figure>`).join('');
+  $('#cmpGrid').innerHTML = hs.map((h, i) => `<figure><img src="${stillUrl(h)}" alt="Picture ${i + 1}"><figcaption>${cap(h, i)}${pick ? ` <button class="ghost sm" data-w="${pick.weights[i]}">Use ${pick.weights[i]}</button>` : ''}</figcaption></figure>`).join('');
   $('#cmpMode').hidden = !two; setCmp('side');
   if (two) { $('#cmpA').src = stillUrl(hs[0]); $('#cmpB').src = stillUrl(hs[1]); $('#cmpCaps').innerHTML = `<span>${cap(hs[0], 0)}</span><span>${cap(hs[1], 1)}</span>`; }
   const { rows, compared } = window.PngInfo.infoDiff(hs.map(h => h.infotext || ''));
@@ -1541,7 +1673,20 @@ $('#selCmp').onclick = () => {
     : `<div class="cmpwrap"><table class="cmptable"><thead><tr><th></th>${hs.map((_, i) => `<th>${i + 1}</th>`).join('')}</tr></thead><tbody>` +
       rows.map(r => `<tr><th>${esc(r.key)}</th>${hs.map((_, i) => cell(r, i)).join('')}</tr>`).join('') + '</tbody></table></div>';
   $('#cmpDlg').showModal();
-};
+}
+$('#selCmp').onclick = () => openCompare(selected());
+// A weight test's Use button: the first tag of that LoRA in the prompt gets the weight.
+// ponytail: the first tag only; a prompt with the same LoRA twice gets the other one by hand.
+$('#cmpGrid').addEventListener('click', e => {
+  const b = e.target.closest('[data-w]'); if (!b) return;
+  const name = $('#cmpGrid').dataset.name, box = $('#prompt'), P = window.PromptTools;
+  const i = P.findLoras(box.value).findIndex(t => t.name.trim().toLowerCase() === name.toLowerCase());
+  $('#cmpDlg').close();
+  if (i < 0) return toast(`${name} is not in the prompt any more`, 'bad');
+  const ed = P.weightEdit(box.value, i, b.dataset.w);
+  window.Undo?.mark(`Set LoRA ${name} to ${b.dataset.w}`); box.setRangeText(ed[2], ed[0], ed[1], 'preserve'); remember(); syncUI();
+  toast(`${name} set to ${b.dataset.w}`);
+});
 function setCmp(m) {
   $$('#cmpMode button').forEach(b => { b.classList.toggle('on', b.dataset.v === m); b.setAttribute('aria-pressed', b.dataset.v === m); });
   $('#cmpGrid').hidden = m === 'slide'; $('#cmpSlide').hidden = m !== 'slide';
@@ -1587,12 +1732,12 @@ function drawLb() {
   if (!isVid(h)) stopLbVid();
   img.hidden = isVid(h); vid.hidden = !isVid(h); $('#lightbox [data-send="chain"]').hidden = !isVid(h);
   $('#lbTitle').textContent = h.preset || 'custom';
-  $('#lbMeta').textContent = [modeName(h), h.upscaled && `upscaled ×${h.upscaled.by} with ${h.upscaled.with}`, new Date(h.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), `seed ${h.seed}`, h.secs && `made in ${dur(h.secs * 1000)}`,
+  $('#lbMeta').textContent = [modeName(h), whoOf(h).map(charName).join(', '), h.draft && 'Draft', h.upscaled && `upscaled ×${h.upscaled.by} with ${h.upscaled.with}`, new Date(h.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), `seed ${h.seed}`, h.secs && `made in ${dur(h.secs * 1000)}`,
     isVid(h) ? `${h.w} × ${h.h} · ${h.frames} frames, ${(h.frames - 1) / h.fps} s at ${h.fps} fps`
       : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
   window.Video?.drawExports(h);
   $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);
-  $('#lbSave').hidden = !uns; $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns;
+  $('#lbSave').hidden = !uns; $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h);
   $('#lbUnsaved').textContent = !h.incog ? 'Not saved yet. It disappears when Studio closes.' : uns ? 'Incognito: not saved. Deleted when Studio closes.' : 'Incognito: the file stays in your folder; the gallery forgets it when Studio closes.';
   $('#lbPrompt').textContent = h.prompt; $('#lbInfo').textContent = h.infotext || h.prompt;
   $('#lbFile').textContent = uns ? '' : (h.file === justSaved ? 'Saved ✓ ' : '') + h.file;
@@ -1700,7 +1845,7 @@ function renderSettings() {
   $('#sFolder').value = D.settings.saveFolder; $('#sName').value = D.settings.filenamePattern; sReplace = D.settings.replaceAction;
   $$('#sReplace button').forEach(b => b.classList.toggle('on', b.dataset.v === sReplace)); example(); syncAutoSave();
   $$('#sStartup button').forEach(b => b.classList.toggle('on', b.dataset.v === (D.settings.startup || 'continue')));
-  $('#sChime').checked = store.get('chime', '1') === '1'; $('#sTags').checked = store.get('tags', '1') === '1';
+  $('#sChime').checked = store.get('chime', '1') === '1'; $('#sTags').checked = store.get('tags', '1') === '1'; $('#sFit').checked = store.get('fit', '1') === '1';
   $('#sNotify').checked = store.get('notify') === '1' && window.Notification?.permission === 'granted';
   window.Civitai?.keyState(); // civitai.js: whether an API key is saved
   renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeUpdates(); drawForgeRun(); pollForgeLog();
@@ -1727,6 +1872,7 @@ $('#sStartup').onclick = async e => { // saved right away, like the auto-save sw
 };
 $('#sChime').onchange = e => store.set('chime', e.target.checked ? '1' : '0');
 $('#sTags').onchange = e => store.set('tags', e.target.checked ? '1' : '0'); // prompttools.js reads it at every key
+$('#sFit').onchange = e => { store.set('fit', e.target.checked ? '1' : '0'); syncUI(); }; // prompttools.js: LoRA and prompt style notes
 $('#sChimeTest').onclick = e => { e.preventDefault(); chime(); };
 $('#sNotify').onchange = async e => {
   const box = e.target;
@@ -1839,7 +1985,7 @@ async function openUpdate() {
   const pull = !!(upd.newer && upd.canPull);
   $('#updTitle').textContent = upd.newer ? `Update available: ${l.tag}` : `Newest release: ${l.tag}`;
   $('#updWhat').textContent = [l.name !== l.tag && l.name, l.published && new Date(l.published).toLocaleDateString(), `You have ${upd.current}`].filter(Boolean).join(' · ');
-  $('#updNotes').textContent = l.notes.trim() || 'No release notes.'; // plain text, never HTML
+  $('#updNotes').textContent = l.notes.replace(/\*\*|__|`/g, '').trim() || 'No release notes.'; // plain text, never HTML (GitHub's **bold** and `code` marks dropped)
   $('#updPull').hidden = !pull; $('#updLink').hidden = pull;
   $('#updHow').textContent = pull ? 'Update now runs “git pull” in Studio’s folder. Your settings, presets and pictures stay as they are.' : '';
   $('#updHow').hidden = !pull;
@@ -1968,6 +2114,37 @@ document.addEventListener('paste', e => { // only on Settings (inpaint.js takes 
 });
 $('#sBgReset').onclick = () => setBg({ reset: true });
 $('#lbBg').onclick = () => { const h = lbItems[lbIndex]; setBg({ from: h.poster || h.file, time: h.time }); };
+// Use as preview: the checkpoint and LoRAs a picture was made with that are installed now → [{ label, rel }] (rel: server.mjs looks it up)
+function previewTargets(h) {
+  const G = window.GalFilter, ck = G.modelOf(h), m = ck && lists.models.find(x => x.title.replace(/ \[[0-9a-f]+\]$/, '') === ck), out = [];
+  if (m && modelCat(m.filename).rel) out.push({ label: `Checkpoint · ${m.model_name}`, rel: modelCat(m.filename).rel });
+  for (const n of G.loraNames(h)) {
+    const l = lists.loras.find(l => [l.name, l.alias].some(x => x?.trim().toLowerCase() === n.toLowerCase())), rel = l && modelCat(l.path).rel;
+    if (rel && !out.some(t => t.rel === rel)) out.push({ label: `LoRA · ${l.name}`, rel });
+  }
+  return out;
+}
+$('#lbPv').onclick = e => {
+  const h = lbItems[lbIndex], pop = $('#pvMenu');
+  if (incog || h.incog) return toast('Model previews are off while incognito: the picture would be kept', 'bad');
+  if (!listed) return toast('Wait until Forge is connected: the model list is not loaded yet');
+  const ts = previewTargets(h); if (!ts.length) return toast('None of the models this picture was made with are installed now', 'bad');
+  pop.innerHTML = '<h3>Preview of</h3>' + ts.map((t, i) => `<button data-i="${i}">${esc(t.label)}</button>`).join('');
+  pop.targets = ts; pop.pic = h;
+  try { pop.showPopover(); } catch {}
+  placePop(pop, e.currentTarget, true);
+};
+$('#pvMenu').onclick = async e => {
+  const b = e.target.closest('[data-i]'), pop = $('#pvMenu'); if (!b) return;
+  const t = pop.targets[+b.dataset.i], h = pop.pic; pop.hidePopover();
+  const send = replace => api('/studio/model-preview', { method: 'POST', body: { file: h.file, time: h.time, rel: t.rel, replace } });
+  try {
+    let r = await send(false);
+    if (r.exists) { if (!await ask(`${r.exists} is this model's preview now. Replace it with this picture?`, { ok: 'Replace' })) return; r = await send(true); }
+    lists.net = await api('/studio/netinfo').catch(() => lists.net); if ($('#netDlg').open) renderNet();
+    toast(`Preview set: ${t.label}`);
+  } catch (err) { toast(err.message, 'bad'); }
+};
 
 // ---------- layout: collapsible sections + the Customize menu ----------
 // Anything with data-sec can be hidden from Customize; <details data-sec> also remembers open/closed. Hiding is visual only.

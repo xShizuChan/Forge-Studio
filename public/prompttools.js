@@ -20,6 +20,23 @@ const apply = (text, e) => e ? text.slice(0, e[0]) + e[2] + text.slice(e[1]) : t
 export const setLoraWeight = (text, i, w) => apply(text, weightEdit(text, i, w));
 export const removeLora = (text, i) => apply(text, removeEdit(text, i));
 
+// ---------- does it fit the model? Only on evidence: a type read from the file's tensors, or the user's own type tag ----------
+// c: app.js modelCat() of a file ({ arch, how, tag, cands }). A file the tensors leave open (cands) or named by its file name proves nothing.
+const exact = c => !!c?.arch && (!!c.tag || (c.how === 'keys' && !c.cands));
+// The checkpoint's type when sure: read from it, or its guess agrees with the Model type picked. '' = not sure.
+export const sureType = (ckpt, picked = '') => exact(ckpt) || (ckpt?.arch && ckpt.arch === picked) ? ckpt.arch : '';
+// The types a LoRA is made for when none of them is the checkpoint's (base), else null.
+export const loraClash = (lora, base) => { const can = exact(lora) ? [lora.arch] : !lora?.tag && lora?.cands?.length ? lora.cands : null; return base && can && !can.includes(base) ? can : null; };
+const SENT = ['flux', 'krea', 'klein', 'qwen', 'qwen21', 'zit'], TAGGY = ['Illustrious', 'NoobAI', 'Pony'];
+// 'tags' (mostly short comma parts), 'sentences' (long parts, enough words) or '' (can't tell). <lora:…> tags left out.
+export function promptStyle(text) {
+  const parts = String(text || '').replace(/<lora:[^>]*>/gi, '').split(/[,\n]/).map(s => s.trim()).filter(Boolean);
+  const words = parts.map(p => p.split(/\s+/).length), all = words.reduce((a, b) => a + b, 0);
+  return parts.length >= 8 && words.filter(n => n <= 3).length >= parts.length * .8 ? 'tags' : all >= 40 && all / parts.length > 7 ? 'sentences' : '';
+}
+// A tag list on a model that reads sentences, or sentences on an SDXL family trained on tags: that style, else ''.
+export const styleClash = (text, arch, sub) => { const s = promptStyle(text); return s === 'tags' && SENT.includes(arch) ? s : s === 'sentences' && arch === 'xl' && TAGGY.includes(sub) ? s : ''; };
+
 // ---------- tag suggestions ----------
 // The word being typed: from the caret back to the nearest , { | } < > ( ) : or line break. null where no list belongs:
 // shorter than 2, more than 3 words (sentence prompts), inside a <lora:…> tag or a __wildcard__.
@@ -43,25 +60,37 @@ function setup() {
   // ---------- chips: box → chips from syncUI() (every change, writeForm, undo); chips → box through the edits above ----------
   const box = $('#prompt'), el = $('#loraChips');
   let sig = null, held = null; // held: the slider being dragged
-  function drawChips() {
+  function drawChips(f = readForm()) {
     const tags = findLoras(box.value);
     const known = forgeUp && listed ? new Set(lists.loras.flatMap(l => [l.name, l.alias]).filter(Boolean).map(n => n.trim().toLowerCase())) : null;
+    // Settings → "Warn when something doesn't fit the model": a LoRA for another type, a prompt style the model doesn't read well
+    const fit = !!known && store.get('fit', '1') === '1' && mode !== 'video';
+    const ck = fit ? modelCat(lists.models.find(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === f.checkpoint)?.filename) : {}, base = sureType(ck, f.arch), clash = new Set();
     const s = JSON.stringify(tags.map(t => t.name));
     if (s !== sig) { // only when the names change: rebuilding while a slider is dragged would end the drag
       sig = s;
       el.innerHTML = tags.map((t, i) => `<span class="lchip" data-i="${i}"><b>${esc(t.name.trim())}</b>` +
         `<input type="range" min="0" max="2" step="0.05" aria-label="Weight of ${esc(t.name)}">` +
         `<input type="number" step="0.05" placeholder="1" aria-label="Weight of ${esc(t.name)}">` +
+        `<button type="button" class="mini" data-test title="Four pictures with the same seed at weights 0.4, 0.6, 0.8 and 1, to compare">Test</button>` +
         `<button type="button" class="mini" data-rm title="Remove from the prompt" aria-label="Remove ${esc(t.name)} from the prompt">${icon('x')}</button></span>`).join('');
     }
     el.hidden = !tags.length;
     tags.forEach((t, i) => {
       const c = el.children[i], [r, n] = c.querySelectorAll('input'), w = t.weight ?? '', num = w.trim() !== '' && Number.isFinite(+w);
-      const miss = !!known && !known.has(t.name.trim().toLowerCase());
-      c.classList.toggle('miss', miss); c.title = miss ? `Not installed: Forge will ignore it\n${t.name}` : t.name;
+      const key = t.name.trim().toLowerCase(), miss = !!known && !known.has(key);
+      const l = fit && !miss && base && lists.loras.find(l => [l.name, l.alias].some(x => x?.trim().toLowerCase() === key));
+      const bad = l ? loraClash(modelCat(l.path), base) : null, types = bad?.map(archLabel).join(' or ');
+      if (bad) clash.add(`${t.name.trim()} (${types})`);
+      c.classList.toggle('miss', miss); c.classList.toggle('warn', !!bad);
+      c.title = miss ? `Not installed: Forge will ignore it\n${t.name}` : bad ? `Made for ${types}, not ${archLabel(base)}: Forge will most likely ignore it\n${t.name}` : t.name;
       if (held !== r) r.value = num ? w : 1; // the slider in your hand and the box you type in keep what you are doing
       if (document.activeElement !== n && !(n.value !== '' && num && +n.value === +w)) n.value = num ? w : '';
     });
+    const why = (id, msg) => { $(id).hidden = !msg; $(id).textContent = msg || ''; }, style = fit ? styleClash(f.prompt, base || f.arch, ck.sub) : '';
+    why('#loraWhy', clash.size && `Made for another model type than this checkpoint (${archLabel(base)}): ${[...clash].join(', ')}. Forge will most likely ignore ${clash.size > 1 ? 'them' : 'it'}.`);
+    why('#styleWhy', style === 'tags' ? `This prompt reads like a tag list. ${archLabel(base || f.arch)} models follow full sentences better.`
+      : style && `This prompt reads like sentences. ${ck.sub} models were trained on tags (1girl, long hair, …) and follow those better.`);
   }
   el.addEventListener('pointerdown', e => { held = e.target.closest('input[type=range]'); });
   addEventListener('pointerup', () => { held = null; }, true); addEventListener('pointercancel', () => { held = null; }, true);
@@ -72,6 +101,7 @@ function setup() {
     edit(weightEdit(box.value, +c.dataset.i, e.target.value));
   });
   el.addEventListener('click', e => {
+    const tb = e.target.closest('[data-test]'); if (tb) return testWeights(+tb.closest('.lchip').dataset.i); // app.js
     const b = e.target.closest('[data-rm]'); if (!b) return;
     const i = +b.closest('.lchip').dataset.i, t = findLoras(box.value)[i]; if (!t) return;
     window.Undo?.mark(`Removed LoRA ${t.name.trim()}`);
@@ -154,6 +184,6 @@ function setup() {
   addEventListener('scroll', () => { if (at && isOpen()) place(); }, true);
   addEventListener('resize', () => { if (at && isOpen()) place(); });
 
-  window.PromptTools = { drawChips };
+  window.PromptTools = { drawChips, findLoras, weightEdit, setLoraWeight };
   drawChips();
 }

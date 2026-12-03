@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { setup as civitaiSetup } from './civitai.mjs';
 import { scan as scanModels, planRename, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
+import { whoIn } from './public/cards.js';
 import { loadTags, searchTags, tagQuery } from './tags.mjs';
 import { makeForge, extraProblem, pageOpen, closeDue } from './forge-proc.mjs';
 import { installState, installExtension } from './extinstall.mjs';
@@ -27,7 +28,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
-export const VERSION = '1.2.1';
+export const VERSION = '1.3.0';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
 // Forge's folder (read: models, tags, wildcards; written: CivitAI downloads into its model folders, and a model file renamed in Settings → Models). The FORGE_DIR environment
@@ -39,7 +40,7 @@ let foundForge = null; // the folders findForgeDirs found, looked up once (again
 const foundOne = () => { foundForge ??= findForgeDirs(FORGE_BASES); return foundForge.length === 1 ? foundForge[0] : ''; };
 const forgeDir = () => process.env.FORGE_DIR || data.settings.forgeDir || foundOne() || STD_FORGE_DIR;
 const modelDirs = () => ['Lora', 'Stable-diffusion'].map(d => path.join(forgeDir(), 'models', d));
-// Started by "Forge Studio.vbs" (the desktop shortcut): no console window, so closing Studio's page is what ends Studio.
+// Started by the desktop shortcut ("Start Forge Studio.bat" min): a minimized window that is easy to forget, so closing Studio's page is what ends Studio.
 const HIDDEN = process.env.STUDIO_HIDDEN === '1';
 
 // ---------- data file (settings, presets, prompt library, gallery history) ----------
@@ -272,10 +273,19 @@ function ffmpeg(args, frames) {
 // as an extra picture. Video: Forge also writes its own mp4 of every clip (no API flag stops that), into tmp.
 export const overridesFor = (mode, tmp) => mode === 'video' ? { outdir_videos: tmp }
   : mode === 'img2img' || mode === 'inpaint' ? { return_mask: false, return_mask_composite: false } : {};
+// Draft (the page's Draft switch): the form fields a draft left out or kept, so Finish can make it in full. Plain values only,
+// never the prompt, negative or seed (the entry has those); null when it is not a plain object or too big.
+export function cleanDraft(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+  const ok = v => typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length <= 5000)
+    || (Array.isArray(v) && v.length <= 50 && v.every(x => typeof x === 'string' && x.length <= 500));
+  const out = Object.fromEntries(Object.entries(d).filter(([k, v]) => /^\w{1,60}$/.test(k) && !['__proto__', 'prompt', 'negative', 'seed'].includes(k) && ok(v)));
+  return JSON.stringify(out).length > 20000 ? null : out;
+}
 let generating = 0; // Studio jobs running: Forge's settings are not saved meanwhile (they hold the override above)
 let upscaling = 0; // upscales running (no override): with generating, what Stop / Restart / Quit and "Studio was closed" wait for
 const making = () => generating + upscaling;
-async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: want }) {
+async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: want, draft }) {
   if (!['img2img', 'inpaint', 'video'].includes(mode)) mode = 'txt2img';
   const video = mode === 'video', route = mode === 'txt2img' || (video && !payload.init_images) ? 'txt2img' : 'img2img';
   // judged once, when the request starts; asked: the job was queued in incognito (or by a tab that still thinks it is on)
@@ -292,7 +302,7 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
     // on unless turned off; never in incognito. Switched on while this ran: the auto-save from before it counts.
     // want: false for a job that keeps its pictures unsaved (a sheet's cells)
     const autoSave = !priv && want !== false && (incog?.settings || data.settings).autoSave !== false;
-    const keep = keepIndexes(res.images.length, info, !!payload.script_name);
+    const keep = keepIndexes(res.images.length, info, !!payload.script_name), dr = mode === 'txt2img' ? cleanDraft(draft) : null;
     if (video && keep.length > 1) return [await saveVideo(keep.map(i => res.images[i]), info.infotexts?.[keep[0]] || '', { payload, preset, vmode, autoSave, tmp, priv, seed: info.all_seeds?.[0] ?? info.seed })];
     const entries = [];
     fs.mkdirSync(dir, { recursive: true });
@@ -303,13 +313,12 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
       const model = payload.override_settings?.sd_model_checkpoint;
       const file = path.join(dir, `${date.getTime()}-${i}.png`);
       fs.writeFileSync(file, buf); // PNG already carries Forge's metadata. Kept here first: a failed save still keeps it
-      const png = buf.toString('latin1', 1, 4) === 'PNG';
+      const png = buf.toString('latin1', 1, 4) === 'PNG', prompt = infotext ? it.prompt : payload.prompt; // the actual prompt after Dynamic Prompts picked
       const entry = {
-        file, time: date.toISOString(), mode, preset, seed, model, saved: false, fav: false,
-        prompt: infotext ? it.prompt : payload.prompt, // the actual prompt after Dynamic Prompts picked
+        file, time: date.toISOString(), mode, preset, seed, model, saved: false, fav: false, prompt, ...charsOf(prompt),
         negative: infotext ? it.negative : payload.negative_prompt,
         infotext, ...(png && { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) }),
-        ...(i < first && { grid: true }),
+        ...(i < first && { grid: true }), ...(dr && i >= first && { draft: dr }),
       };
       addEntry(entry, priv);
       entries.push(autoSave ? trySave(entry) : entry);
@@ -343,7 +352,7 @@ async function upscale({ file, time, scale, upscaler, priv: asked }) {
   fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(out, buf);
   const entry = {
     file: out, time: date.toISOString(), ...(src.mode && { mode: src.mode }), preset: src.preset, seed: src.seed, model: src.model, saved: false, fav: false,
-    prompt: src.prompt, negative: src.negative, infotext: src.infotext, ...(size && { w: size[0], h: size[1] }), upscaled: { by: scale, with: upscaler }, ...(src.grid && { grid: true }), ...(src.sheet && { sheet: true }),
+    prompt: src.prompt, ...(src.chars && { chars: src.chars }), negative: src.negative, infotext: src.infotext, ...(size && { w: size[0], h: size[1] }), upscaled: { by: scale, with: upscaler }, ...(src.grid && { grid: true }), ...(src.sheet && { sheet: true }),
   };
   addEntry(entry, priv);
   const autoSave = !priv && (incog?.settings || data.settings).autoSave !== false; // as in generate()
@@ -362,13 +371,13 @@ export function sheetPng(png) {
   return buf;
 }
 async function sheet(req) {
-  const { png, title, seed, model, priv: asked } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The sheet is too big: 40 MB at most')); // base64 is a third bigger
+  const { png, title, card, seed, model, priv: asked } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The sheet is too big: 40 MB at most')); // base64 is a third bigger
   const buf = sheetPng(png), [w, h] = pngSize(buf), priv = !!incog || asked === true, dir = priv ? INCOG : UNSAVED;
-  const date = new Date(), file = path.join(dir, `${date.getTime()}-sheet.png`);
+  const date = new Date(), file = path.join(dir, `${date.getTime()}-sheet.png`), c = typeof card === 'string' && data.characters?.find(x => x.id === card);
   fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, buf);
   const entry = { file, time: date.toISOString(), mode: 'txt2img', preset: 'sheet', seed: Number.isFinite(seed) ? seed : -1,
     model: typeof model === 'string' ? model.slice(0, 300) : '', saved: false, fav: false, prompt: typeof title === 'string' ? title.slice(0, 500) : 'Sheet',
-    negative: '', infotext: '', w, h, grid: true, sheet: true };
+    negative: '', infotext: '', w, h, grid: true, sheet: true, ...(c && { chars: [{ id: c.id, name: c.name }] }) };
   addEntry(entry, priv);
   const done = !priv && (incog?.settings || data.settings).autoSave !== false ? trySave(entry) : entry; // as in generate()
   saveData();
@@ -383,6 +392,8 @@ function tags() {
   return tagIndex;
 }
 
+// The character cards a new picture's prompt shows (cards.js whoIn): { chars } for the entry, or nothing.
+const charsOf = p => { const who = whoIn(p, data.characters); return who.length ? { chars: who } : {}; };
 // Every new gallery entry. priv: made in incognito (memory only: saveData() leaves it out, its files are wiped at exit).
 function addEntry(entry, priv = !!incog) { if (priv) entry.incog = true; data.history.unshift(entry); return entry; }
 // Auto-save: on failure the picture stays unsaved (it can still be saved from the gallery) and the page is told why.
@@ -412,7 +423,7 @@ async function saveVideo(frames, infotext, { payload, preset, vmode, autoSave, t
     file, poster: posterOf(file), kind: 'video', vmode, frames: frames.length, fps: 16, exports: [],
     time: date.toISOString(), mode: 'video', preset, seed, model, saved: false, fav: false,
     prompt: infotext ? it.prompt : payload.prompt, negative: infotext ? it.negative : payload.negative_prompt, infotext,
-    ...(png && { w: frames[0].readUInt32BE(16), h: frames[0].readUInt32BE(20) }),
+    ...(png && { w: frames[0].readUInt32BE(16), h: frames[0].readUInt32BE(20) }), ...charsOf(infotext ? it.prompt : payload.prompt),
   };
   addEntry(entry, priv);
   saveData();
@@ -566,12 +577,50 @@ function netInfo() { // { "<model path without extension, lower case>": { json, 
       const stem = m[1], e = {};
       if (files.has(stem.toLowerCase() + '.json')) try { e.json = JSON.parse(fs.readFileSync(path.join(dir, stem + '.json'), 'utf8')); } catch {}
       const pv = PREVIEW_EXTS.flatMap(x => [stem + x, stem + '.preview' + x]).find(f => files.has(f.toLowerCase()));
-      if (pv) e.preview = path.join(dir, pv);
+      if (pv) { e.preview = path.join(dir, pv); try { e.pv = Math.round(fs.statSync(e.preview).mtimeMs); } catch {} } // pv: a new picture, a new thumbnail URL
       out[path.join(dir, stem).toLowerCase()] = e;
     }
   };
   modelDirs().forEach(walk);
   return out;
+}
+// Use as preview (the lightbox): the preview Browse shows for a model now (netInfo's order: name.png, name.preview.png, name.jpg, …)
+// and the file to write: name.png when that is one (it is the one shown), else name.preview.png. names: its folder's files.
+export function previewPlan(names, stem) {
+  const has = n => names.find(x => x.toLowerCase() === n.toLowerCase()) || '';
+  return { now: PREVIEW_EXTS.flatMap(x => [stem + x, stem + '.preview' + x]).map(has).find(Boolean) || '', to: has(stem + '.png') || has(stem + '.preview.png') || stem + '.preview.png' };
+}
+// A preview file may be written only inside Forge's Lora / Stable-diffusion folders once links and junctions are resolved (its
+// folder is resolved: the file itself may not be there yet). A model in a linked folder elsewhere is left alone.
+export function modelDirTarget(to, dirs = modelDirs(), real = fs.realpathSync) {
+  if (!localPath(to)) return false;
+  try {
+    const rp = path.win32.join(real(path.win32.dirname(to)), path.win32.basename(to));
+    return localPath(rp) && dirs.some(d => { try { return within(real(d), rp); } catch { return false; } });
+  } catch { return false; }
+}
+// POST /studio/model-preview { file, time, rel, replace }: a gallery picture becomes a checkpoint's or LoRA's preview. Nothing from
+// the request is a path: the picture is a gallery entry's, the model one a fresh scan found by rel. A preview that is there
+// already is replaced only with replace: true (else → { exists: its name }). The bytes checked are the bytes written.
+async function modelPreview({ file, time, rel, replace }) {
+  const no = (msg, code) => { throw Object.assign(new Error(msg), { code }); };
+  const en = entryOf(file, time);
+  if (!en || en.kind === 'video' || !fs.existsSync(file)) no('not in gallery', 404);
+  if (incog || en.incog) no('Model previews are off while incognito: the picture would be kept', 409);
+  if (renaming) no('A model file is being renamed: try again in a moment', 409);
+  if (fs.statSync(file).size > BG_MAX) no('That picture is too big: 15 MB at most', 413);
+  const buf = fs.readFileSync(file);
+  if (imageType(buf) !== 'png') no('Only a PNG picture can be a preview', 400);
+  const models = path.join(forgeDir(), 'models');
+  const c = typeof rel === 'string' && Object.values(scanModels(models, path.join(ROOT, 'model-cache.json'))).find(x => x.rel === rel && (x.kind === 'ckpt' || x.kind === 'lora'));
+  if (!c) no('That model is not in Forge’s model folders any more', 404);
+  const from = path.join(models, ...c.rel.split('/')), dir = path.dirname(from), p = previewPlan(fs.readdirSync(dir), path.basename(from, path.extname(from))), to = path.join(dir, p.to);
+  if (!modelDirTarget(to)) no('That model sits in a linked folder outside Forge’s model folders: put the preview there yourself', 400);
+  if (p.now && replace !== true) return { exists: p.now };
+  let st = null; try { st = fs.lstatSync(to); } catch {}
+  if (st && !st.isFile()) no(`${p.to} is not a plain file, so it is left alone`, 409);
+  fs.writeFileSync(to, buf, { flag: st ? 'w' : 'wx' });
+  return { name: p.to };
 }
 // Only image files that really sit inside Forge's Lora / Stable-diffusion folders. Checked as strings first (no file call
 // for anything else, UNC paths above all), then again after resolving links and junctions.
@@ -1182,6 +1231,7 @@ export const server = http.createServer(async (req, res) => {
     // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path
     if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json')));
     if (url.pathname === '/studio/rename-model' && req.method === 'POST') return send(res, 200, await renameModel(JSON.parse(await readBody(req)))); // { rel, name }: rel is looked up in a fresh scan
+    if (url.pathname === '/studio/model-preview' && req.method === 'POST') return send(res, 200, await modelPreview(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/thumb') { // model preview images, only from Forge's model folders
       const f = url.searchParams.get('path');
       if (!insideModelDirs(f)) return send(res, 404, { error: 'not found' });
@@ -1237,5 +1287,8 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Forge: take over or note a running one, else start it. Only here, in the one Studio that owns the port: never a second Forge.
     forgeCtl.init(process.env.STUDIO_FORGE_AUTOSTART !== '0' && data.settings.forgeAutoStart !== false).catch(e => console.error('Could not start Forge:', e.message));
     if (HIDDEN) setInterval(watchPages, 2000);
+    // Started from the desktop shortcut: one made before v1.3 ran "Forge Studio.vbs" (hidden), so point it at the .bat (minimized).
+    if (HIDDEN && process.platform === 'win32') spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SHORTCUT_PS, '-IfOld'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
   });
 }

@@ -51,12 +51,14 @@ function setup() {
 
   // ---------- the start image ----------
   const readUrl = blob => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(blob); });
-  async function setImage(src) { // a data URL, File/Blob, or a same-origin URL (gallery image)
-    try {
-      const url = typeof src === 'string' && !src.startsWith('data:') ? await readUrl(await (await fetch(src)).blob()) : typeof src === 'string' ? src : await readUrl(src);
-      const im = new Image(); im.src = url; await im.decode();
-      img = { url, w: im.naturalWidth, h: im.naturalHeight };
-    } catch { return toast('Could not read that image', 'bad'); }
+  // a data URL, File/Blob, or a same-origin URL (gallery image) → { url (data URL), w, h }; throws when it can't be read
+  async function read(src) {
+    const url = typeof src === 'string' && !src.startsWith('data:') ? await readUrl(await (await fetch(src)).blob()) : typeof src === 'string' ? src : await readUrl(src);
+    const im = new Image(); im.src = url; await im.decode();
+    return { url, w: im.naturalWidth, h: im.naturalHeight };
+  }
+  async function setImage(src) {
+    try { img = await read(src); } catch { return toast('Could not read that image', 'bad'); }
     for (const c of [cvM, cvS]) { c.width = img.w; c.height = img.h; }
     stack.style.width = img.w + 'px'; stack.style.height = img.h + 'px'; base.src = img.url;
     hist = []; fut = []; changed(); card.classList.add('has');
@@ -222,7 +224,8 @@ function setup() {
   // ---------- what goes to Forge ----------
   const r16 = v => Math.max(64, Math.round(v / 16) * 16);
   // Size Forge works at: the start image × scale (rounded to 16), or the Size section's width × height.
-  const workSize = f => !img ? null : f.i2iSizeMode === 'size' ? [f.width, f.height] : [r16(img.w * (+f.i2iScale || 1)), r16(img.h * (+f.i2iScale || 1))];
+  // src: a one-off start image ({ url, w, h } from read(): Vary), else the editor's own picture.
+  const workSize = (f, src = img) => !src ? null : f.i2iSizeMode === 'size' ? [f.width, f.height] : [r16(src.w * (+f.i2iScale || 1)), r16(src.h * (+f.i2iScale || 1))];
   function encode() {
     if (enc) return enc;
     const { mask, any, sketched } = buildMask(ctxM.getImageData(0, 0, img.w, img.h).data, ctxS.getImageData(0, 0, img.w, img.h).data, img.w, img.h, sketchGrow(img.w, img.h));
@@ -234,10 +237,10 @@ function setup() {
     x.putImageData(d, 0, 0);
     return enc = { init, mask: any ? c.toDataURL('image/png') : null };
   }
-  function fields(f, m) {
-    if (!img) throw new Error('Add a start image first: drop, paste or choose one');
-    const [width, height] = workSize(f);
-    const out = { init_images: [img.url], denoising_strength: m === 'inpaint' ? f.ipDenoise : f.i2iDenoise, resize_mode: +f.i2iResize || 0, width, height };
+  function fields(f, m, src = img) {
+    if (!src) throw new Error('Add a start image first: drop, paste or choose one');
+    const [width, height] = workSize(f, src);
+    const out = { init_images: [src.url], denoising_strength: m === 'inpaint' ? f.ipDenoise : f.i2iDenoise, resize_mode: +f.i2iResize || 0, width, height };
     if (m !== 'inpaint') return out;
     const e = encode();
     if (!e.mask) throw new Error('Paint over the part to redo first (mask brush or color brush)');
@@ -247,5 +250,5 @@ function setup() {
   // The picture's size afterwards: Only masked pastes the redrawn part back into the start image.
   const resultSize = (f, m) => !img ? null : m === 'inpaint' && f.ipArea === 'masked' ? [img.w, img.h] : workSize(f);
 
-  window.Inpaint = { has: () => !!img, image: () => img, setImage, fields, workSize, resultSize, fit: () => requestAnimationFrame(fit) };
+  window.Inpaint = { has: () => !!img, image: () => img, read, setImage, fields, workSize, resultSize, fit: () => requestAnimationFrame(fit) };
 }

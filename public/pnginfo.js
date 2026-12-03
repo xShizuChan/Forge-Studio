@@ -122,6 +122,14 @@ export function infotextToForm(text, ctx = {}) {
   }
   return { form: f, notes, loras: loraList(prompt, p, ctx), checkpoint, empty: false };
 }
+// Vary (app.js): the size to redraw a w × h picture at. Its first-pass size (Size in its settings) when that has the picture's
+// shape within 2% (a hires or upscaled copy), else the picture's own size, made smaller to 2 megapixels at most, in steps of 16.
+export function varySize(text, w, h) {
+  const s = /^(\d+)\s*x\s*(\d+)$/.exec(parseInfo(text).params.Size || '');
+  if (s && Math.abs(s[1] / s[2] / (w / h) - 1) <= .02) return [+s[1], +s[2]];
+  const k = Math.min(1, Math.sqrt(2 ** 21 / (w * h))), r = v => Math.max(64, Math.floor(v * k / 16) * 16);
+  return [r(w), r(h)];
+}
 const ARCH_WORDS = [['anima', /anima/i], ['krea', /krea/i], ['klein', /klein/i], ['zit', /z-?image|\bzit\b/i], ['wan', /\bwan/i], ['qwen', /qwen/i],
   ['flux', /flux/i], ['xl', /illustrious|illust|pony|noob|sdxl|\bxl\b/i], ['lumina', /lumina/i]];
 export function guessArch(ckpt, modules = [], ctx = {}) {
@@ -252,5 +260,5 @@ function setup() {
   $('#lbAll').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); useAll(h.infotext || h.prompt); };
   $('#lbInfoOpen').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); show('pnginfo'); read(stillUrl(h)); };
   draw();
-  window.PngInfo = { read, parseInfo, infoDiff };
+  window.PngInfo = { read, parseInfo, infoDiff, formOf: t => infotextToForm(t, ctx()), varySize };
 }

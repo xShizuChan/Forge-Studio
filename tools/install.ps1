@@ -104,4 +104,4 @@ Say 'The first time Forge starts it downloads its packages (about 5 GB) and can 
 Say 'Studio shows "waiting for Forge" meanwhile; Settings -> Forge -> Show log shows the progress.'
 if ($Check) { exit 0 }
 $go = Read-Host 'Start Forge Studio now? (Y/n)'
-if ($go -notmatch '^[nN]') { Start-Process (Join-Path $env:SystemRoot 'System32\wscript.exe') ('"' + (Join-Path $studio 'Forge Studio.vbs') + '"') }
+if ($go -notmatch '^[nN]') { Start-Process -FilePath (Join-Path $studio 'Start Forge Studio.bat') -ArgumentList 'min' -WorkingDirectory $studio -WindowStyle Minimized }

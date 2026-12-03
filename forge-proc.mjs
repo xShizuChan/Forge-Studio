@@ -207,6 +207,7 @@ export function makeForge({ root, dir, url, opts }) {
     },
     start, stop, restart,
     managed: () => !!pid,
+    busy: () => !!job, // a start / stop / restart is under way
     // On the way out (Studio closing): synchronous, so it also works from a signal handler.
     stopSync() {
       const list = pid ? listPythons() : null;

@@ -26,7 +26,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
 // Forge's folder (read only: models, tags, wildcards, CivitAI downloads go into its model folders). The FORGE_DIR environment
@@ -720,7 +720,8 @@ async function checkUpdate() {
   return r;
 }
 // One-click update only for a git copy of Studio without local changes (.gitignore keeps Studio's own files out of git status).
-const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0' }; // git never waits for a password nobody can type
+// git never waits for a password nobody can type; GIT_DIR & co. from outside would point every git call at another copy
+const GIT_ENV = Object.fromEntries(Object.entries({ ...process.env, GIT_TERMINAL_PROMPT: '0' }).filter(([k]) => !/^GIT_(DIR|WORK_TREE|INDEX_FILE)$/i.test(k)));
 function gitClean() {
   if (!fs.existsSync(path.join(ROOT, '.git'))) return false;
   const r = spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, windowsHide: true, timeout: 10000, encoding: 'utf8', env: GIT_ENV });
@@ -750,10 +751,93 @@ async function pullUpdate() {
   });
 }
 
+// ---------- Forge updates: git fetch in Forge's folder (a git copy only), once a day when the page asks; pull --ff-only on a click.
+// Only fetch, rev-parse, rev-list, log and pull --ff-only: never reset, stash, checkout or clean (Forge's own changes stay) ----------
+// git in dir: { code (null = stopped at timeout, -1 = could not run), out, err, missing: git is not installed }
+const gitIn = (dir, args, timeout = 30e3) => new Promise(ok => {
+  const p = spawn('git', ['-c', 'core.longpaths=true', ...args], { cwd: dir, windowsHide: true, timeout, env: GIT_ENV });
+  let out = '', err = ''; p.stdout.on('data', d => { out = (out + d).slice(-20000); }); p.stderr.on('data', d => { err = (err + d).slice(-4000); });
+  p.on('error', e => ok({ code: -1, out: '', err: e.message, missing: e.code === 'ENOENT' }));
+  p.on('close', (code, sig) => ok({ code, out: out.trim(), err: err.trim() || (sig ? 'git took too long and was stopped' : '') }));
+});
+// A folder of another Windows user: the one git names (forward slashes, as git prints it), else dir. The user allows it once
+// (git config --global --add safe.directory); Studio never does that itself.
+export const ownerDir = (text, dir = '') => /dubious ownership in repository at '([^'\r\n]+)'/i.exec(text)?.[1] || dir.replace(/\\/g, '/');
+// git's answer in plain words for the page.
+export function gitWords(text) {
+  const s = String(text ?? ''), files = (s.match(/^\t.+$/gm) || []).map(f => f.trim()).slice(0, 5).join(', ');
+  if (/dubious ownership/i.test(s)) return `Forge’s folder belongs to another Windows user. Run this once in a command window, then try again: git config --global --add safe.directory "${ownerDir(s)}"`;
+  if (/local changes to the following files would be overwritten/i.test(s)) return `Forge has changes of its own that block the update: ${files}`;
+  if (/untracked working tree files would be (overwritten|removed)/i.test(s)) return `Forge has files of its own that block the update: ${files}`;
+  if (/not possible to fast-forward|have diverged|divergent/i.test(s)) return 'Forge’s copy has commits of its own, so it can’t be updated by itself';
+  if (/could not resolve host|unable to access|could not read from remote|timed out/i.test(s)) return 'Could not reach GitHub. Check the internet connection and try again';
+  if (/not a git repository/i.test(s)) return 'Forge is not a git copy: update it the way you installed it';
+  const lines = s.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  return lines.find(x => /^(fatal|error):/.test(x)) || lines[0] || 'git did not work';
+}
+// forgePulling: the folder being updated ('' = none); Forge's start / stop stay on it meanwhile (forgeCtl below).
+let forgeTry = 0, forgeChecking = null, forgePulling = ''; // a failed daily check: again after an hour; one check / pull at a time
+// Is dir the top of a git copy (not a folder inside one)? null = yes, else { noGit | owner, dir } and why in plain words.
+async function gitTop(dir) {
+  const top = fs.existsSync(dir) ? await gitIn(dir, ['rev-parse', '--show-toplevel']) : {};
+  if (top.missing) return { noGit: true, why: 'Git is not installed, so Studio can’t update Forge' };
+  if (/dubious ownership/i.test(top.err)) return { owner: true, dir: ownerDir(top.err, dir), why: gitWords(top.err) };
+  return top.code === 0 && sameDir(top.out, dir) ? null : { why: 'Forge is not a git copy: update it the way you installed it' };
+}
+async function checkForge(dir, fetch = true) {
+  forgeTry = Date.now();
+  const g = (...a) => gitIn(dir, a), r = { at: new Date().toISOString(), dir, branch: (await g('rev-parse', '--abbrev-ref', 'HEAD')).out, upstream: '', behind: 0, log: '' };
+  if ((await g('rev-parse', '--abbrev-ref', '@{u}')).code === 0) { // no upstream (a local branch): nothing to compare with
+    if (fetch) { const f = await gitIn(dir, ['fetch', '--quiet'], 120e3); if (f.code !== 0) throw new Error(gitWords(f.err)); }
+    r.upstream = (await g('rev-parse', '@{u}')).out;
+    r.behind = parseInt((await g('rev-list', '--count', 'HEAD..@{u}')).out, 10) || 0;
+    r.log = (await g('log', '--format=%h%x09%s', '-n', '30', 'HEAD..@{u}')).out;
+  }
+  console.log(`Forge update check: ${r.behind} new commit(s) on ${r.branch}`);
+  if (incog) data.settings.forgeUpdateCheck = r; // as updateCheck: memory only in incognito
+  else { keep('forgeUpdateCheck', r); saveData(); }
+  return r;
+}
+// GET /studio/forge-update (checks first when the stored answer is older than a day or for another folder) and POST { op: 'check' } (force).
+async function forgeUpdateState(force) {
+  if (!updatesOn()) return { enabled: false };
+  const dir = forgeDir(), t = await gitTop(dir);
+  if (t) return { enabled: true, git: false, ...t };
+  let c = data.settings.forgeUpdateCheck; if (typeof c?.dir !== 'string' || !sameDir(c.dir, dir)) c = null;
+  if (!forgePulling && (force || (!(Date.now() - Date.parse(c?.at) < 864e5) && Date.now() - forgeTry > 36e5)))
+    try { c = await (forgeChecking ||= checkForge(dir).finally(() => { forgeChecking = null; })); } catch (e) { if (force) throw e; console.warn('Forge update check failed:', e.message); }
+  return { enabled: true, git: true, ...(c && { branch: c.branch, upstream: !!c.upstream, hash: c.upstream, behind: c.behind, log: c.log, checked: c.at }) };
+}
+// POST { op: 'pull' }: a Forge that Studio started is stopped, updated and started again (also when the pull fails).
+async function pullForge() {
+  const no = msg => { throw Object.assign(new Error(msg), { code: 409 }); };
+  if (!updatesOn()) no('Update checks are off');
+  if (making()) no('Wait until the picture is finished, then update');
+  if (forgePulling) no('Forge is being updated already');
+  const dir = forgeDir(); forgePulling = dir; // before any await: one pull, one folder (checked, pulled, stopped and started)
+  try {
+    const t = await gitTop(dir); if (t) no(t.why); // also a folder inside another git copy
+    if (forgeCtl.busy()) no('Forge is starting or stopping, try again in a moment');
+    const ours = forgeCtl.managed();
+    if (!ours && (forgeCtl.info().state === 'external' || await forgeUp())) no('Close Forge first, then update');
+    await forgeChecking?.catch(() => {}); // a check's fetch would hold git's lock
+    const again = () => forgeCtl.start().catch(e => console.error('Could not start Forge:', e.message));
+    if (ours) {
+      await forgeCtl.stop();
+      if (forgeCtl.managed() || await forgeUp()) { await again(); no('Forge did not close, so it was not updated. Try again in a moment'); }
+    }
+    const r = await gitIn(dir, ['pull', '--ff-only'], 600e3);
+    if (ours) await again();
+    if (r.code !== 0) no(gitWords(r.err || r.out));
+    await checkForge(dir, false).catch(() => {}); // behind is 0 now
+    return { ok: true, restarted: ours };
+  } finally { forgePulling = ''; }
+}
+
 // ---------- Forge started by Studio (forge-proc.mjs) and "Studio was closed" ----------
 // Settings (read with fallbacks: existing users never got them): forgeAutoStart (true), forgeWebui (false: Forge's API only),
 // forgeArgs (extra options, SERVER_ONLY), onClose ('stop' | 'keep'), openAs ('tab' | 'app').
-const forgeCtl = makeForge({ root: ROOT, dir: forgeDir, url: FORGE, opts: () => ({ extra: data.settings.forgeArgs || '', page: !!data.settings.forgeWebui }) });
+const forgeCtl = makeForge({ root: ROOT, dir: () => forgePulling || forgeDir(), url: FORGE, opts: () => ({ extra: data.settings.forgeArgs || '', page: !!data.settings.forgeWebui }) });
 // Open pages: id → { at, sleep }. hello / ping / sleep from a page, bye when it goes away (pagehide).
 const pages = new Map(), pagesGone = new Set(); // gone: pages that said bye (a closing tab also says sleep, and that may arrive second)
 let hadPage = false, emptySince = 0, quitting = false;
@@ -761,7 +845,7 @@ const BUSY = { error: 'A picture is being made (maybe in another tab). Wait unti
 function watchPages() { // HIDDEN only: no page open for a while → Studio was closed
   const now = Date.now();
   for (const [id, p] of pages) if (!pageOpen(p, now)) pages.delete(id);
-  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() });
+  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() || !!forgePulling });
   emptySince = r.emptySince;
   if (r.due && data.settings.onClose !== 'keep') quit('its page was closed');
 }
@@ -799,8 +883,8 @@ const readBody = req => new Promise((ok, bad) => {
 // What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
 // folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
 const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters'];
-const SERVER_ONLY = ['civitaiKey', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs']; // settings the page never sets (the key is set below; the folders by
-// guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck by the update check; forgeArgs by POST /studio/forge)
+const SERVER_ONLY = ['civitaiKey', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
+// guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
 const SAMPLE = { date: new Date(), seed: '1', preset: 'p', model: 'm' }; // to check a save folder with its [tokens] filled in
 
 export const server = http.createServer(async (req, res) => {
@@ -833,6 +917,7 @@ export const server = http.createServer(async (req, res) => {
       const { op, value, force } = JSON.parse(await readBody(req));
       if (['stop', 'restart'].includes(op) && !forgeCtl.managed()) return send(res, 409, { error: 'Studio did not start this Forge, so it will not stop it' });
       if (['stop', 'restart'].includes(op) && making() && force !== true) return send(res, 409, BUSY); // maybe another tab's picture: the page asks, then sends force
+      if (['start', 'restart'].includes(op) && forgePulling) return send(res, 409, { error: 'Forge is being updated: it starts again by itself' });
       if (op === 'start') await forgeCtl.start();
       else if (op === 'stop') await forgeCtl.stop();
       else if (op === 'restart') await forgeCtl.restart();
@@ -857,7 +942,7 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/studio/quit' && req.method === 'POST') {
       const b = await readBody(req);
-      if (making() && (b.length ? JSON.parse(b) : {}).force !== true) return send(res, 409, BUSY);
+      if ((making() || forgePulling) && (b.length ? JSON.parse(b) : {}).force !== true) return send(res, 409, forgePulling ? { ...BUSY, error: 'Forge is being updated. Wait until it is finished, or confirm to stop it.' } : BUSY);
       send(res, 200, { ok: true }); return void setTimeout(() => quit('Quit was pressed'), 100);
     }
     if (url.pathname === '/studio/shortcut' && req.method === 'POST') return send(res, 200, { path: makeShortcut() });
@@ -898,6 +983,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/forge-dir' && req.method === 'GET') return send(res, 200, await forgeDirInfo());
     if (url.pathname === '/studio/forge-dir' && req.method === 'POST') { // { dir }: checked, then kept (in incognito too: no personal content)
       if (process.env.FORGE_DIR) return send(res, 409, { error: 'The Forge folder is set by the launcher (FORGE_DIR), so it can’t be changed here' });
+      if (forgePulling) return send(res, 409, { error: 'Forge is being updated: wait until it is finished' });
       const { dir } = JSON.parse(await readBody(req)), why = forgeDirProblem(dir);
       if (why) return send(res, 400, { error: why });
       keep('forgeDir', path.win32.resolve(dir)); saveData(); // the tag list and CivitAI's "installed" list follow on their next use
@@ -914,6 +1000,13 @@ export const server = http.createServer(async (req, res) => {
       const { op } = JSON.parse(await readBody(req));
       if (op === 'check') return updatesOn() ? send(res, 200, await updateState(true)) : send(res, 409, { error: 'Update checks are off' });
       if (op === 'pull') return send(res, 200, await pullUpdate());
+      return send(res, 400, { error: 'Unknown action' });
+    }
+    if (url.pathname === '/studio/forge-update' && req.method === 'GET') return send(res, 200, await forgeUpdateState());
+    if (url.pathname === '/studio/forge-update' && req.method === 'POST') { // { op: 'check' | 'pull' }
+      const { op } = JSON.parse(await readBody(req));
+      if (op === 'check') return updatesOn() ? send(res, 200, await forgeUpdateState(true)) : send(res, 409, { error: 'Update checks are off' });
+      if (op === 'pull') return send(res, 200, { ...await pullForge(), ...await forgeUpdateState() });
       return send(res, 400, { error: 'Unknown action' });
     }
     if (url.pathname === '/studio/background' && req.method === 'POST') return send(res, 200, await setBackground(req));

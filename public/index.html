@@ -112,7 +112,7 @@
 <!-- Behind an open drawer (<html data-drawer="lib | set">): the sidebar below 1380 px, both panels as sheets below 1100 px. A click closes it. -->
 <div id="scrim"></div>
 <main>
-  <!-- A newer release (app.js drawUpdates). ✕, or Later in its dialog, hides it until the next version (store 'updateSeen'); Settings → About still offers the update -->
+  <!-- A newer release (app.js drawUpdates), else new Forge commits (drawForgeUpdates). ✕, or Later in its dialog, hides it until the next version (store 'updateSeen' / 'forgeUpdateSeen'); Settings still offers the update -->
   <div class="updbar" id="updNote" data-tint="about" role="status" hidden><span id="updNoteText"></span><button class="mini" id="updOpen">What’s new</button><button class="mini" id="updClose" title="Hide until the next version" aria-label="Hide until the next version"><svg class="i"><use href="#i-x"/></svg></button></div>
   <!-- Shown while Forge (or Studio's own program) is not answering; app.js setForge() fills it -->
   <div class="note" id="forgeBanner" role="status" hidden><span id="forgeBannerText"></span> <button class="primary sm" id="bannerStart" hidden>Start Forge</button><button class="ghost sm" id="bannerLog" hidden>Show log</button></div>
@@ -771,6 +771,7 @@
           <button class="ghost" id="sForgePage" hidden>Open Forge’s page</button></div>
         <label class="switchrow"><span><b>Start Forge with Studio</b><span class="hint">Studio starts Forge in the background (no window) when it opens, unless a Forge is running already.</span></span><input type="checkbox" class="switch" id="sForgeAuto"></label>
         <label class="switchrow"><span><b>Show Forge’s own page too</b><span class="hint">Off: Forge runs without its own web page, which starts faster and uses less memory. On: its page comes back (for styles, extensions and its own settings). Takes effect at the next Start or Restart.</span></span><input type="checkbox" class="switch" id="sForgeWebui"></label>
+        <label class="switchrow"><span><b>Fix broken pictures by itself</b><span class="hint">When a picture comes out black, rainbow-noisy or glittery, Forge’s model got damaged in memory. Studio then restarts Forge and makes that picture again (once per job). Off: Studio asks first.</span></span><input type="checkbox" class="switch" id="sAutoFix" checked></label>
         <label class="lbl" for="sForgeExtra">Extra options for Forge</label>
         <div class="row tight"><input id="sForgeExtra" spellcheck="false" autocomplete="off" maxlength="300" placeholder="for example --pin-shared-memory"><button class="ghost" id="sForgeExtraSet">Save</button></div>
         <p class="hint" id="sForgeArgs"></p>
@@ -784,6 +785,13 @@
         <label class="lbl" for="sForgeDir">Forge’s folder (the one with webui-user.bat)</label>
         <div class="row tight"><input id="sForgeDir" spellcheck="false" autocomplete="off"><button class="primary" id="sForgeSet">Check and use</button></div>
         <p class="hint" id="sForgeState"></p>
+      </details>
+      <!-- app.js drawForgeUpdates (server.mjs forgeUpdateState): git fetch / pull --ff-only in Forge's folder -->
+      <details class="card narrow sset" id="sFupd" data-tint="forge" data-sec="s-forgeupd" open>
+        <summary><h2>Forge updates</h2></summary>
+        <p class="hint" id="sFupdState"></p>
+        <pre class="block" id="sFupdCmd" hidden></pre>
+        <div class="row"><button class="ghost" id="sFupdCheck">Check now</button><button class="ghost" id="sFupdShow" hidden>What’s new</button><button class="primary" id="sFupdPull" hidden>Update Forge</button></div>
       </details>
     </div>
     <div class="stab" data-tab="models" hidden>
@@ -809,7 +817,7 @@
         <summary><h2>About and updates</h2></summary>
         <p><b>Forge Studio <span id="sVersion"></span></b></p>
         <div id="sUpd" hidden>
-          <label class="switchrow"><span><b>Check for updates</b><span class="hint">Once a day Studio asks GitHub (api.github.com) for its newest release. Nothing about you or this PC is sent, and nothing is downloaded by itself.</span></span><input type="checkbox" class="switch" id="sUpdates"></label>
+          <label class="switchrow"><span><b>Check for updates</b><span class="hint">Once a day Studio asks GitHub (api.github.com) for its newest release, and checks Forge’s GitHub for new changes (git fetch). Nothing about you or this PC is sent, and nothing is installed by itself.</span></span><input type="checkbox" class="switch" id="sUpdates"></label>
           <p class="hint" id="sUpdState"></p>
           <div class="row"><button class="ghost" id="sUpdCheck">Check now</button><button class="ghost" id="sUpdShow" hidden>What’s new</button></div>
         </div>

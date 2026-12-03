@@ -1,0 +1,4 @@
+# Windows scripts keep Windows line endings, also in GitHub's zip download
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.vbs text eol=crlf

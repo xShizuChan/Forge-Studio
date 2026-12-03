@@ -529,6 +529,7 @@ function drawForgeRun() {
   $('#sForgeRestart').title = $('#sForgeStop').title = ext ? 'Studio did not start this Forge, so it will not stop it' : '';
   $('#sForgePage').hidden = !(forgeUp && i.managed && i.mode === 'page');
   $('#sForgeAuto').checked = D.settings.forgeAutoStart !== false; $('#sForgeWebui').checked = !!D.settings.forgeWebui;
+  $('#sAutoFix').checked = store.get('autoFix', '1') === '1';
   $$('#sOnClose button').forEach(b => b.classList.toggle('on', b.dataset.v === (D.settings.onClose || 'stop')));
   $$('#sOpenAs button').forEach(b => b.classList.toggle('on', b.dataset.v === (D.settings.openAs || 'tab')));
   if (document.activeElement !== $('#sForgeExtra')) $('#sForgeExtra').value = i.extra || '';
@@ -575,6 +576,7 @@ async function forgeSetting(key, value, done) {
   try { if (await persist('settings')) toast(done); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
 }
 $('#sForgeAuto').onchange = e => forgeSetting('forgeAutoStart', e.target.checked, e.target.checked ? 'Studio starts Forge when it opens' : 'Studio no longer starts Forge by itself');
+$('#sAutoFix').onchange = e => store.set('autoFix', e.target.checked ? '1' : '0');
 $('#sForgeWebui').onchange = e => forgeSetting('forgeWebui', e.target.checked, (e.target.checked ? 'Forge’s own page comes back' : 'Forge runs without its own page') + (forgeInfo.managed ? ' after a Restart' : ' from its next start'));
 $('#sOnClose').onclick = e => { const b = e.target.closest('button'); if (b) forgeSetting('onClose', b.dataset.v, b.dataset.v === 'stop' ? 'Closing Studio stops Forge too' : 'Closing Studio keeps Studio and Forge running'); };
 $('#sOpenAs').onclick = e => { const b = e.target.closest('button'); if (b) forgeSetting('openAs', b.dataset.v, b.dataset.v === 'app' ? 'Studio opens in its own window from next time' : 'Studio opens in a browser tab from next time'); };
@@ -1014,22 +1016,29 @@ async function run(job) {
   if (job.vjob) window.Video.setJob(job.vjob);
   $('#errMore').hidden = true; document.body.classList.add('busy');
   const up = job.kind === 'upscale', poll = !up && setInterval(progress, 800), t0 = Date.now(); // Forge reports no steps for an upscale
-  let made = 0, msg; curWhat = job.what;
+  let made = 0, msg, fix = false; curWhat = job.what;
   try {
-    for (; job.done < job.count && !stopReq; job.done++) {
+    for (; job.done < job.count && !stopReq && !fix; job.done++) {
       curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); status(up ? 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
       const entries = await api(job.url, { method: 'POST', body: job.body });
       for (const en of entries) {
         en.secs = Math.round((Date.now() - tImg) / 100) / 10; D.history.unshift(en); lastSeed = en.seed; made++; showResult(en);
-        if (!isVid(en) && !up && !stopReq) checkBroken(en); // a stopped picture is half-made noise on purpose
+        if (!isVid(en) && !up && !stopReq && await checkBroken(en, job)) fix = true; // a stopped picture is half-made noise on purpose
         if (en.error) toast(en.error, 'bad'); // made, but not saved where it should be: it is kept as unsaved
         if (isVid(en) && !stopReq) window.Video.done(en.secs);
       }
+      if (fix) break; // job.done stays: this picture is made again once Forge is back
       if (!stopReq) job.onDone?.(entries, job); // stopped or skipped: what Forge sent back is a cut-off picture
     }
-    msg = `${stopReq ? 'Stopped' : 'Done'} · ${plural(made, curWhat.toLowerCase())} in ${dur(Date.now() - t0)}`;
-    toast(msg);
+    if (fix) { // the job waits at the front; the queue goes on when Forge is back (setForge → pump)
+      msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);
+      queue.unshift(job); setForge(false, 'starting');
+      if (!await forgeOp('restart', undefined, true)) qPaused = true; else setForge(false, 'starting'); // again: a status poll may have come in meanwhile
+    } else {
+      msg = `${stopReq ? 'Stopped' : 'Done'} · ${plural(made, curWhat.toLowerCase())} in ${dur(Date.now() - t0)}`;
+      toast(msg);
+    }
   } catch (e) {
     const x = fail(e); msg = x.title;
     // Forge went away: the job waits at the front and the queue carries on when Forge is back. Else it is dropped, and
@@ -1161,10 +1170,12 @@ function showResult(en) {
   shown = en; stripItems = [en, ...stripItems.filter(x => x !== en)].slice(0, 30);
   drawImages();
 }
-// A new picture that looks broken (corrupt.js: black, rainbow noise, glitter): Forge's model got damaged in memory. Says so at
-// most once per Forge start (forgeInfo.since changes when Forge restarts); never restarts by itself, never deletes the picture.
+// A new picture that looks broken (corrupt.js: black, rainbow noise, glitter): Forge's model got damaged in memory. At most once
+// per Forge start (forgeInfo.since changes when Forge restarts). With Settings → Forge "Fix broken pictures by itself" (on by default, per browser) and a
+// Forge that Studio started: → true, and run() restarts Forge and makes that picture again, once per job; otherwise it asks.
+// Never deletes the picture.
 let brokenFor = null;
-async function checkBroken(en) {
+async function checkBroken(en, job) {
   const boot = `${forgeInfo.state} ${forgeInfo.since}`;
   if (!window.Corrupt || brokenFor === boot) return;
   try {
@@ -1175,9 +1186,11 @@ async function checkBroken(en) {
     if (!window.Corrupt.brokenLook(s.px, s.w, s.h) || brokenFor === boot || $('#askDlg').open) return;
   } catch { return; }
   brokenFor = boot;
+  if (job && !job.fixed && forgeInfo.managed && store.get('autoFix', '1') === '1') { job.fixed = true; return true; }
   const msg = 'This picture looks broken — Forge’s model probably got corrupted in memory. Restarting Forge fixes it.';
-  if (!forgeInfo.managed) return ask(msg + ' Studio did not start this Forge, so close Forge’s own window and start it again.', { title: 'Forge needs a restart', ok: 'OK' });
-  if (await ask(msg, { title: 'Forge needs a restart', ok: 'Restart Forge' })) $('#sForgeRestart').onclick();
+  if (!forgeInfo.managed) ask(msg + ' Studio did not start this Forge, so close Forge’s own window and start it again.', { title: 'Forge needs a restart', ok: 'OK' });
+  else ask(msg + (job?.fixed ? ' (Studio already restarted it once for this job.)' : ''), { title: 'Forge needs a restart', ok: 'Restart Forge' }).then(y => y && $('#sForgeRestart').onclick());
+  return false;
 }
 function drawPreview() {
   const en = shown, n = unsaved().length, img = $('#previewImg'), vid = $('#previewVid'), uns = en?.saved === false;
@@ -1598,7 +1611,7 @@ function renderSettings() {
   $('#sChime').checked = store.get('chime', '1') === '1'; $('#sTags').checked = store.get('tags', '1') === '1';
   $('#sNotify').checked = store.get('notify') === '1' && window.Notification?.permission === 'granted';
   window.Civitai?.keyState(); // civitai.js: whether an API key is saved
-  renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeRun(); pollForgeLog();
+  renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeUpdates(); drawForgeRun(); pollForgeLog();
 }
 function example() {
   const d = new Date(), p = n => String(n).padStart(2, '0');
@@ -1710,16 +1723,24 @@ async function checkUpdates(op) { // op 'check': now, with the reason when it fa
   if (op) toast(upd.newer ? `Update available: ${upd.latest.tag}` : 'Studio is up to date');
 }
 function drawUpdates() {
-  const l = upd.latest, note = !!(upd.enabled && upd.newer && store.get('updateSeen') !== l.tag); // Later: not again for that version
+  const l = upd.latest;
   $('#sVersion').textContent = upd.current;
   $('#sUpd').hidden = !upd.repo;
   $('#sUpdates').checked = D.settings.updates !== false;
   $('#sUpdCheck').disabled = !upd.enabled; $('#sUpdShow').hidden = !(upd.enabled && l);
   $('#sUpdState').textContent = !upd.enabled ? 'Off: Studio does not ask GitHub.' : !l ? 'Not checked yet.'
     : `${upd.newer ? `Update available: ${l.tag}.` : `Up to date (newest release: ${l.tag}).`} Checked ${new Date(upd.checked).toLocaleString()}.`;
-  $('#updNote').hidden = !note; $('#updNoteText').textContent = note ? `Update available: ${l.tag}` : '';
-  $('nav [data-view="settings"]').classList.toggle('upd', note);
   $('#stabs [data-tab="about"]').classList.toggle('upd', !!(upd.enabled && upd.newer)); // stays while an update exists, dismissed or not
+  drawBar();
+}
+// The banner: Studio's own update wins, else Forge's. ✕ / Later: not again for that version (Forge: that upstream commit).
+let bar = '';
+function drawBar() {
+  const l = upd.latest, studio = !!(upd.enabled && upd.newer && store.get('updateSeen') !== l.tag);
+  bar = studio ? 'studio' : fupd.behind && store.get('forgeUpdateSeen') !== fupd.hash ? 'forge' : '';
+  $('#updNote').hidden = !bar; $('#updNote').dataset.tint = bar === 'forge' ? 'forge' : 'about';
+  $('#updNoteText').textContent = studio ? `Update available: ${l.tag}` : bar ? 'Forge update available' : '';
+  $('nav [data-view="settings"]').classList.toggle('upd', !!bar);
 }
 async function openUpdate() {
   const l = upd.latest; if (!l) return;
@@ -1744,13 +1765,55 @@ async function openUpdate() {
   } catch (e) { $('#sUpdState').textContent = 'The update did not work: ' + e.message; toast('The update did not work: ' + e.message, 'bad'); }
 }
 $('#updLink').onclick = () => { window.open(upd.latest.url, '_blank', 'noopener,noreferrer'); $('#updDlg').close(); };
-$('#sUpdShow').onclick = $('#updOpen').onclick = openUpdate;
-$('#updClose').onclick = () => { store.set('updateSeen', upd.latest.tag); drawUpdates(); };
+$('#sUpdShow').onclick = openUpdate;
+$('#updOpen').onclick = () => bar === 'forge' ? openSetting('#sFupd') : openUpdate();
+$('#updClose').onclick = () => { if (bar === 'forge') store.set('forgeUpdateSeen', fupd.hash); else store.set('updateSeen', upd.latest.tag); drawBar(); };
 $('#sUpdCheck').onclick = () => checkUpdates('check');
 $('#sUpdates').onchange = async e => {
   D.settings = { ...D.settings, updates: e.target.checked };
-  try { if (await persist('settings')) await checkUpdates(); } catch (err) { toast('Could not save: ' + err.message, 'bad'); }
+  try { if (await persist('settings')) await Promise.all([checkUpdates(), checkForgeUpdates()]); } catch (err) { toast('Could not save: ' + err.message, 'bad'); }
 };
+// ---------- Forge updates (server.mjs forgeUpdateState): new commits on Forge's GitHub branch, for a git copy of Forge ----------
+let fupd = {};
+async function checkForgeUpdates(op) { // as checkUpdates: op 'check' says why it failed
+  try { fupd = await api('/studio/forge-update', op ? { method: 'POST', body: { op } } : {}); }
+  catch (e) { if (op) { $('#sFupdState').textContent = 'Could not check: ' + e.message; toast('Could not check Forge: ' + e.message, 'bad'); } return; }
+  drawForgeUpdates();
+  if (op && fupd.git) toast(fupd.behind ? 'Forge update available' : 'Forge is up to date'); // otherwise the state line says why
+}
+function drawForgeUpdates() {
+  const f = fupd, n = f.behind || 0;
+  $('#sFupdState').textContent = f.enabled === undefined ? '' : !f.enabled ? 'Off: turn on “Check for updates” in Settings → About.' : f.noGit ? 'Git is not installed, so Studio can’t update Forge.'
+    : f.owner ? 'Forge’s folder belongs to another Windows user, so git won’t work in it. To allow it, run this once in a command window, then press Check now:'
+    : !f.git ? 'Forge is not a git copy: update it the way you installed it.' : !f.checked ? 'Not checked yet.'
+    : `${!f.upstream ? 'Forge’s branch has no GitHub branch to compare with.' : n ? `${n} update${n > 1 ? 's' : ''} available.` : 'Forge is up to date.'} Checked ${new Date(f.checked).toLocaleString()}.`;
+  $('#sFupdCheck').disabled = !(f.enabled && (f.git || f.owner));
+  $('#sFupdCmd').hidden = !f.owner; $('#sFupdCmd').textContent = f.owner ? `git config --global --add safe.directory "${f.dir}"` : ''; // the user runs it, never Studio
+  $('#sFupdShow').hidden = $('#sFupdPull').hidden = !n;
+  $('#stabs [data-tab="forge"]').classList.toggle('upd', !!n);
+  drawBar();
+}
+async function showForgeLog() { // the commit list as plain text in the notes dialog; Update now = Update Forge
+  $('#updTitle').textContent = 'Forge updates';
+  $('#updWhat').textContent = `${fupd.behind} new change${fupd.behind > 1 ? 's' : ''} for branch ${fupd.branch}` + (fupd.behind > 30 ? ' (the newest 30 shown)' : '');
+  $('#updNotes').textContent = (fupd.log || '').replace(/\t/g, '  '); // plain text, never HTML
+  $('#updPull').hidden = false; $('#updLink').hidden = $('#updHow').hidden = true;
+  const v = await dlgResult($('#updDlg'));
+  if (v === 'later') { store.set('forgeUpdateSeen', fupd.hash); drawBar(); }
+  if (v === 'pull') updateForge();
+}
+async function updateForge() {
+  if (!await ask('Forge closes, updates and starts again. On its first start it may install new packages, which can take a few minutes.', { title: 'Update Forge?', ok: 'Update Forge' })) return;
+  $('#sFupdState').textContent = 'Updating Forge…'; $('#sFupdPull').disabled = true;
+  try {
+    fupd = await api('/studio/forge-update', { method: 'POST', body: { op: 'pull' } }); drawForgeUpdates();
+    toast(fupd.restarted ? 'Forge is updated and starting again' : 'Forge is updated');
+  } catch (e) { $('#sFupdState').textContent = 'The update did not work: ' + e.message; toast('The update did not work: ' + e.message, 'bad'); }
+  finally { $('#sFupdPull').disabled = false; }
+}
+$('#sFupdCheck').onclick = () => checkForgeUpdates('check');
+$('#sFupdShow').onclick = showForgeLog;
+$('#sFupdPull').onclick = updateForge;
 
 // ---------- Appearance: a custom background (settings.background; the picture is a file the server names) ----------
 // <html data-bg="default | color | gradient | image"> and data-glass, plus --bgx-* for style.css. The head script of index.html
@@ -2009,6 +2072,7 @@ addEventListener('DOMContentLoaded', async () => {
   drawPreview();
   show(store.get('view', 'create')); setTab(store.get('stab'));
   watchForge();
-  checkUpdates(); setInterval(checkUpdates, 6 * 36e5); // the server asks GitHub at most once a day (and only with a repository set)
+  const updates = () => { checkUpdates(); checkForgeUpdates(); };
+  updates(); setInterval(updates, 6 * 36e5); // the server asks GitHub at most once a day (and only with a repository set)
   if (D.settings.welcome) openWelcome(); // fresh installs only: default-data.json has it, existing data never got it
 });

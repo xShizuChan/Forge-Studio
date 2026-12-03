@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs } from './server.mjs';
+import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir } from './server.mjs';
 import { classify, readHeader, archFromText } from './models.mjs';
 import { makeHistory } from './public/undo.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
@@ -444,6 +444,18 @@ assert.deepEqual(sheetCells([0, 1], [0]), [{ o: 0, e: 0 }, { o: 1, e: 0 }]); ass
 assert.equal(newerVersion('v1.2.0', '1.10.0'), false); assert.equal(newerVersion('1.10.0', 'v1.2.0'), true);
 assert.equal(newerVersion('1.0.0', '1.0.0'), false); assert.equal(newerVersion('v1.0', '1.0.0'), false); assert.equal(newerVersion('1.0.1', '1.0'), true);
 assert.equal(newerVersion('2', '1.9.9'), true); assert.equal(newerVersion('', '1.0.0'), false); assert.equal(newerVersion('release-x', '1.0.0'), false);
+// Forge updates: git pull's answer in plain words
+assert.equal(gitWords('error: Your local changes to the following files would be overwritten by merge:\n\twebui-user.bat\n\tmodules/x.py\nPlease commit your changes or stash them before you merge.\nAborting'),
+  'Forge has changes of its own that block the update: webui-user.bat, modules/x.py');
+assert.match(gitWords('error: The following untracked working tree files would be overwritten by merge:\n\tnew.py\nPlease move or remove them before you merge.'), /files of its own.*new\.py$/);
+assert.match(gitWords('hint: Diverging branches can\'t be fast-forwarded\nfatal: Not possible to fast-forward, aborting.'), /commits of its own/);
+assert.match(gitWords("fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com"), /reach GitHub/);
+assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing'); assert.equal(gitWords(''), 'git did not work');
+{ // another Windows user's folder: the exact command for the user to run (git's own path, else the folder with forward slashes)
+  const e = "fatal: detected dubious ownership in repository at 'C:/sd forge/neo'\n'C:/sd forge/neo' is owned by:\n\tBUILTIN/Administrators";
+  assert.equal(ownerDir(e), 'C:/sd forge/neo'); assert.equal(ownerDir('fatal: other', 'C:\\a\\b'), 'C:/a/b');
+  assert.match(gitWords(e), /another Windows user.*git config --global --add safe\.directory "C:\/sd forge\/neo"$/);
+}
 {
   const seen = [], has = new Set(['C:\\Forge', 'C:\\Forge\\launch.py', 'C:\\Other']), ex = f => (seen.push(f), has.has(f));
   for (const bad of ['\\\\server\\share', '//server/share', '\\\\?\\C:\\Forge', 'Forge', '', null, 'C:\\a\0b']) assert.ok(forgeDirProblem(bad, ex), String(bad));

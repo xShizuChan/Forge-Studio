@@ -42,18 +42,22 @@ More in [docs/samples](docs/samples).
 
 ## Requirements
 
-- **Windows** 10 or 11.
-- **[Node.js](https://nodejs.org) 20 or newer** (the LTS version is fine). Nothing else to install: Studio uses no npm packages.
-- **Forge Neo**, installed and started once the normal way (its `webui-user.bat`), so it has set itself up.
-- **ffmpeg** on your PATH, only if you want Video mode and video exports.
+- **Windows** 10 or 11, ideally with an **NVIDIA** graphics card (AMD cards need the extra steps in Forge Neo's README).
+- About **20 GB** free disk space for Forge, plus your models.
+- Everything else (Node.js, git, Python, Forge Neo itself) the installer sets up for you.
 
 ## Install
 
-1. Get Studio, either way:
-   - **Zip:** on GitHub press **Code → Download ZIP** and unzip it to a folder of your choice (for example next to your Forge folder).
-   - **git:** `git clone https://github.com/xShizuChan/Forge-Studio.git`
-2. Double-click **Forge Studio.vbs** in that folder. Studio opens in your browser at http://127.0.0.1:7900 and starts Forge for you.
-3. Optional: in Studio, **Settings → General → Put a shortcut on my desktop** gives you a "Forge Studio" desktop icon.
+1. On GitHub press **Code → Download ZIP** and unzip it to a folder of your choice (or `git clone https://github.com/xShizuChan/Forge-Studio.git`).
+2. Double-click **Install Forge Studio.bat** in that folder. It:
+   - installs what is missing, through Windows' own installer (winget): Node.js, git, uv, Python 3.13, ffmpeg (for Video mode) and Microsoft's Visual C++ runtime;
+   - uses your Forge Neo if you already have one, otherwise downloads it next to Studio's folder (`sd-webui-forge-neo`);
+   - puts a **Forge Studio** shortcut on your desktop and starts Studio.
+3. The first time Forge starts, it downloads its own packages (about 5 GB). That takes 10 to 20 minutes; Studio shows "waiting for Forge" meanwhile.
+
+You can run the installer again at any time: it skips everything that is already there. Already have Node.js and Forge Neo? You can skip it and just double-click **Forge Studio.vbs**.
+
+Put your models in Forge's `models` folders (`Stable-diffusion`, `Lora`, `VAE`, `text_encoder`), or download them from CivitAI inside Studio.
 
 ## First run
 
@@ -70,6 +74,7 @@ The left sidebar has four **starter presets** (SDXL / Illustrious / NoobAI, SD 1
 - **git copy:** Settings → About and updates checks GitHub for a new release once a day (switch **Check for updates** off to stop that). If your copy has no changes of your own, **Update now** runs `git pull --ff-only`. Or run `git pull` yourself.
 - **Zip copy:** download the new zip and unzip it over the old folder. Your own data (`studio-data.json`, see below) is not in the zip, so it is kept.
 - Restart Studio after an update.
+- **Forge itself:** Studio also checks Forge Neo's GitHub once a day (if Forge is a git copy, as the installer makes it). When there is an update, a banner says so; **Settings → Forge → Forge updates** shows what changed, and **Update Forge** stops Forge, updates it and starts it again. If your Forge has changes of its own that would clash, Studio stops and tells you instead of overwriting them.
 
 ## FAQ and troubleshooting
 
@@ -209,6 +214,6 @@ Press the crossed-out eye at the top (or **Settings → Saving & privacy**) to s
 ## Files
 
 - `studio-data.json`: your presets, prompts, character cards, albums, settings (and your CivitAI API key, if you saved one), and gallery list. Back this up. Delete it to reset to `default-data.json`.
-- `public/`: the page itself (`index.html`, `style.css`, `app.js`, `extensions.js` for the extension panels and scripts, `inpaint.js` for the start image and mask editor, `poses.js` for the pose library and pose tools, `pnginfo.js` for PNG Info, `civitai.js` for the CivitAI browser, `video.js` for Video mode and exports, `undo.js` for undo / redo, `recent.js` for the recent prompts list, `cards.js` for character cards, sheets and export / import, `prompttools.js` for LoRA chips and tag suggestions, `errors.js` for the plain-words error messages, and `logo.png`). `civitai.mjs`: the server side of the CivitAI browser and its downloads. `models.mjs`: reads model file headers to tell their type. `tags.mjs`: the tag list for tag suggestions. `forge-proc.mjs`: starts, watches and stops Forge. `tools\`: the little script that makes the desktop shortcut (and the icon). `Forge Studio.vbs` and the two `.bat` files start Studio. `backgrounds\`, `logs\` and `unsaved\` are made as needed: your background picture, the log files, and pictures not saved yet. `model-cache.json`: those answers, so the next start is fast (safe to delete). Layout choices, theme and the last view are remembered per browser, not in `studio-data.json`.
+- `public/`: the page itself (`index.html`, `style.css`, `app.js`, `extensions.js` for the extension panels and scripts, `inpaint.js` for the start image and mask editor, `poses.js` for the pose library and pose tools, `pnginfo.js` for PNG Info, `civitai.js` for the CivitAI browser, `video.js` for Video mode and exports, `undo.js` for undo / redo, `recent.js` for the recent prompts list, `cards.js` for character cards, sheets and export / import, `prompttools.js` for LoRA chips and tag suggestions, `errors.js` for the plain-words error messages, and `logo.png`). `civitai.mjs`: the server side of the CivitAI browser and its downloads. `models.mjs`: reads model file headers to tell their type. `tags.mjs`: the tag list for tag suggestions. `forge-proc.mjs`: starts, watches and stops Forge. `tools\`: the installer (`install.ps1`, run by `Install Forge Studio.bat`) and the script that makes the desktop shortcut. `Forge Studio.vbs` and `Start Forge Studio.bat` start Studio. `backgrounds\`, `logs\` and `unsaved\` are made as needed: your background picture, the log files, and pictures not saved yet. `model-cache.json`: those answers, so the next start is fast (safe to delete). Layout choices, theme and the last view are remembered per browser, not in `studio-data.json`.
 - `test.mjs`: `node test.mjs` checks file naming, how Forge's results are read, the model-folder guard for previews, how the inpaint mask is built, the pose slot helpers, how PNG Info maps a picture's settings, the CivitAI download guards (allowed hosts, safe file names), Video (frame counts, sizes, Wan file names, reading Forge's big answers, ffmpeg arguments), the model type reader (made-up headers), the undo steps, finding Forge's folder, character cards (putting a card into a prompt, drafts from presets, export / import, sheets), the gallery's Select tools (albums, export folder, Recycle Bin rules), LoRA chips and tag suggestions, and the recent prompts.
 - Studio reads Forge's `models\Lora` and `models\Stable-diffusion` for the browser. It writes there only when you press Download in CivitAI (new files only, into `Stable-diffusion`, `Lora`, `embeddings`, `VAE`, `ControlNet` or `ESRGAN`, and wildcards into the Dynamic Prompts extension's wildcards folder; unfinished downloads end in `.part` and are removed if cancelled). Until you set Forge's folder, Studio uses the one Forge it finds in the usual places (see First run); if it finds none or several, set the folder in Settings → Forge (Studio checks that it holds `webui.bat` or `launch.py`; network folders are refused). Studio starts Forge from that folder too. A `FORGE_DIR` environment variable, if you set one yourself, still wins over the setting.

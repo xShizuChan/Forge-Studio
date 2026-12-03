@@ -304,6 +304,7 @@ nav button.on, .themes button.on, .seg button.on { background: var(--soft); colo
 main { padding: 18px 20px 28px; }
 #forgeBanner { margin: 0 0 14px; position: sticky; top: var(--head-h, 58px); z-index: 3; box-shadow: var(--shadow); } /* stays under the header while the page scrolls */
 #forgeBanner button { margin-left: 6px; }
+#forgeBanner { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; } #forgeBanner[hidden] { display: none; } #bannerClose { margin-left: auto; }
 #forgeStatus { cursor: pointer; }
 .forgerun { display: grid; gap: 2px; margin: 4px 0 8px; }
 .forgelog { max-height: 260px; overflow: auto; }
@@ -1143,8 +1144,11 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
 /* ---------- incognito (<html data-incog>): one fixed violet, the same in every palette and mode, so it is never mistaken
    for a theme: a 3 px frame around the window, the header's lower edge, the badge and the pressed header button ---------- */
 :root { --incog: #6d3fd1; } /* white on it: 6.4:1 */
-:root[data-incog]::after { content: ""; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; box-shadow: inset 0 0 0 3px var(--incog); }
-:root[data-incog] header { border-bottom-color: var(--incog); }
+/* switching it on: a violet banner at the top that fades away (the badge, the lit button and "Generate · incognito" stay) */
+.incogpop { position: fixed; top: 14px; left: 50%; z-index: 2147483647; transform: translateX(-50%); pointer-events: none; padding: 10px 22px; border-radius: 999px;
+  background: var(--incog); color: #fff; font-weight: 600; box-shadow: 0 6px 24px rgb(0 0 0 / .35); animation: incogpop 2.6s ease forwards; }
+@keyframes incogpop { 0% { opacity: 0; transform: translate(-50%, -8px); } 12%, 70% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .incogpop { animation: incogpop 2.6s steps(1, end) forwards; } }
 .badge.incog { background: var(--incog); color: #fff; }
 #incogBtn[aria-pressed="true"] { background: var(--incog); border-color: var(--incog); color: #fff; }
 :root:not([data-incog]) .incogonly { display: none; }

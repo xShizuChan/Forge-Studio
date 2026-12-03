@@ -115,7 +115,7 @@
   <!-- A newer release (app.js drawUpdates), else new Forge commits (drawForgeUpdates). ✕, or Later in its dialog, hides it until the next version (store 'updateSeen' / 'forgeUpdateSeen'); Settings still offers the update -->
   <div class="updbar" id="updNote" data-tint="about" role="status" hidden><span id="updNoteText"></span><button class="mini" id="updOpen">What’s new</button><button class="mini" id="updClose" title="Hide until the next version" aria-label="Hide until the next version"><svg class="i"><use href="#i-x"/></svg></button></div>
   <!-- Shown while Forge (or Studio's own program) is not answering; app.js setForge() fills it -->
-  <div class="note" id="forgeBanner" role="status" hidden><span id="forgeBannerText"></span> <button class="primary sm" id="bannerStart" hidden>Start Forge</button><button class="ghost sm" id="bannerLog" hidden>Show log</button></div>
+  <div class="note" id="forgeBanner" role="status" hidden><span id="forgeBannerText"></span> <button class="ghost sm" id="bannerLog" hidden>Show log</button><button class="mini" id="bannerClose" title="Hide this message" aria-label="Hide this message"><svg class="i"><use href="#i-x"/></svg></button></div>
   <!-- CREATE -->
   <section id="create" class="view on" data-tint="create">
     <!-- Sidebar cards carry data-sec + data-title too, so the Customize menu can hide them. -->
@@ -127,14 +127,6 @@
           <button class="mini" id="presetNew" title="Save the current settings and prompts as a new preset">+ New</button></span></div>
         <ul id="presetList" class="list" data-empty="No presets yet. Set things up the way you like, then press + New."></ul>
         <div class="row small"><button class="ghost" id="presetUpdate" title="Overwrite the selected preset with what's on screen">Update</button><button class="ghost danger" id="presetDelete">Delete</button></div>
-      </div>
-      <div class="card" data-sec="library" data-title="Prompt library">
-        <div class="cardhead"><h2>Prompt library</h2>
-          <span class="row tight"><button class="mini" id="promptFolder" title="Make a folder for saved prompts"><svg class="i"><use href="#i-folder"/></svg>Folder</button>
-          <button class="mini" id="promptNew" title="Save the current prompt and negative">+ Save</button></span></div>
-        <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="promptSearch" type="search" placeholder="Search prompts…" aria-label="Search prompts"></label>
-        <ul id="promptList" class="list"></ul>
-        <div class="row small"><button class="ghost" id="promptUpdate" title="Overwrite the selected prompt with what's on screen">Update</button><button class="ghost danger" id="promptDelete">Delete</button></div>
       </div>
       <!-- Character cards (cards.js): a character's LoRA and words per model type, outfits and expressions -->
       <div class="card" data-sec="characters" data-title="Characters">
@@ -193,6 +185,7 @@
 
       <div class="card promptcard">
         <div class="fieldhead" data-tint="prompt"><label for="prompt">Prompt</label><span class="hint" id="promptCount"></span>
+          <button class="mini" id="savedBtn" title="Your saved prompts: save the one on screen, or load one"><svg class="i"><use href="#i-folder"/></svg>Saved</button>
           <button class="mini" id="recentBtn" popovertarget="recentPop" title="Prompts you generated with lately"><svg class="i"><use href="#i-last"/></svg>Recent</button>
           <button class="mini" id="copyPrompt" title="Copy the prompt"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
         <textarea id="prompt" data-k="prompt" data-tint="prompt" data-tags rows="10" spellcheck="false" placeholder="Describe the picture…"></textarea>
@@ -1020,6 +1013,17 @@
 <div class="card libmenu tagpop" id="tagPop" popover="manual" role="listbox" data-tint="prompt" aria-label="Tag suggestions"></div>
 
 <!-- Customize: which sections are shown -->
+<!-- Saved prompts (the prompt library, app.js LIBS.prompts): opened by "Saved" above the prompt box -->
+<dialog id="savedDlg" class="sheet small" aria-labelledby="savedTitle" data-tint="library">
+  <div class="sheethead"><h2 id="savedTitle">Saved prompts</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody">
+    <div class="row tight"><button class="mini" id="promptNew" title="Save the current prompt and negative">+ Save this prompt</button>
+      <button class="mini" id="promptFolder" title="Make a folder for saved prompts"><svg class="i"><use href="#i-folder"/></svg>Folder</button></div>
+    <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="promptSearch" type="search" placeholder="Search prompts…" aria-label="Search prompts"></label>
+    <ul id="promptList" class="list"></ul>
+    <div class="row small"><button class="ghost" id="promptUpdate" title="Overwrite the selected prompt with what's on screen">Update</button><button class="ghost danger" id="promptDelete">Delete</button></div>
+  </div>
+</dialog>
 <dialog id="custDlg" class="sheet small" aria-label="Customize">
   <div class="sheethead"><h2>Customize</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="sheetbody">

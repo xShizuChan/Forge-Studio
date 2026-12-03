@@ -486,12 +486,12 @@ $('#archSave').onclick = saveTypeDefaults;
 // state: on, off, starting (the port is open, the API does not answer yet) or studio (Studio's own program is gone).
 // forgeInfo: what Studio's server says about the Forge it starts (forge-proc.mjs): state off, starting, ready, stopping,
 // crashed (exit), external (not started by Studio), needs-setup; managed, mode ('api' | 'page'), args, user, extra, hidden, url.
-let forgeUp = false, forgeState = '', watching = false, forgeInfo = {}, bannerFor = ''; // bannerFor: the server state the banner shows
+let forgeUp = false, forgeState = '', watching = false, forgeInfo = {}, bannerFor = '', bannerHid = ''; // bannerFor: the server state the banner shows
 const STYLES_EMPTY = $('#styles').dataset.empty;
 const FORGE_TEXT = { ready: 'Forge is running', starting: 'Forge is starting…', stopping: 'Forge is stopping…', off: 'Forge is off', crashed: 'Forge stopped by itself',
   external: 'Forge is running (started outside Studio)', 'needs-setup': 'Forge is not installed yet' };
 const SETUP_TEXT = 'Start Forge once with its own webui-user.bat (in Forge’s folder) so it can install itself, close it, then press Start here.';
-function bannerText(why) { // [text, Start button, Show log button]
+function bannerText(why) { // [text, (unused), Show log button]: starting Forge is the header's power button
   if (why === 'studio') return ['Studio’s own program is not running: its window was closed. Start Forge Studio again (the desktop shortcut); this page reconnects by itself.'];
   const i = forgeInfo, code = i.exit !== null && i.exit !== undefined ? ` (exit code ${i.exit})` : '';
   return {
@@ -511,7 +511,7 @@ function setForge(up, why = 'off') {
   el.textContent = { on: 'Forge connected', starting: 'Forge is starting…', studio: 'Studio is not running' }[forgeState] || FORGE_TEXT[forgeInfo.state] || 'Waiting for Forge';
   el.title = el.textContent + ': press for Forge’s settings';
   const [text, start, log] = bannerText(why); bannerFor = forgeInfo.state;
-  $('#forgeBanner').hidden = up; $('#forgeBannerText').textContent = text; $('#bannerStart').hidden = !start; $('#bannerLog').hidden = !log;
+  $('#forgeBanner').hidden = up || bannerHid === text; $('#forgeBannerText').textContent = text; $('#bannerLog').hidden = !log; // ✕ hides it until Forge's state says something new
   $('#styles').dataset.empty = listed ? STYLES_EMPTY : 'Waiting for Forge…';
   syncDock(); window.PromptTools?.drawChips(); // LoRA chips mark "not installed" only while Forge's list is there
   if (up && !was) pump(); // jobs that waited for Forge start now
@@ -611,7 +611,8 @@ async function askFirst(what, go) {
   const r = await go(!!running);
   return r === 'busy' ? await busyAsk(what) && await go(true) === true : r;
 }
-$('#sForgeStart').onclick = $('#bannerStart').onclick = forgeStart;
+$('#sForgeStart').onclick = forgeStart;
+$('#bannerClose').onclick = () => { bannerHid = $('#forgeBannerText').textContent; $('#forgeBanner').hidden = true; };
 $('#sForgeStop').onclick = async () => { if (await askFirst('Stop', f => forgeOp('stop', undefined, f))) toast('Forge stopped'); };
 $('#sForgeRestart').onclick = async () => { if (await askFirst('Restart', f => forgeOp('restart', undefined, f))) toast('Restarting Forge…'); };
 $('#sForgePage').onclick = () => window.open(forgeInfo.url || 'http://127.0.0.1:7860', '_blank', 'noopener,noreferrer');
@@ -810,8 +811,9 @@ $('#promptList').onclick = e => libClick('prompts', e, i => {
   selPrompt = i; const p = D.prompts[i];
   window.Undo?.mark(`Loaded prompt “${p.name}”`);
   writeForm({ prompt: p.prompt, negative: p.negative }); renderPrompts();
-  if (drawerIs('lib')) { setDrawer(''); toast(`Prompt “${p.name}” loaded`); }
+  if ($('#savedDlg').open) { $('#savedDlg').close(); toast(`Prompt “${p.name}” loaded`); }
 });
+$('#savedBtn').onclick = () => { renderPrompts(); $('#savedDlg').showModal(); };
 $('#promptNew').onclick = async () => {
   const name = (await ask('Name for this prompt:', { input: true, title: 'Save prompt', ok: 'Save' }))?.trim(); if (!name) return;
   const f = readForm(), folder = selPrompt != null ? D.prompts[selPrompt].folder : undefined;
@@ -1649,7 +1651,11 @@ async function switchIncog(on) {
   }
   try { takeData(await api('/studio/incognito', { method: 'POST', body: { on } })); }
   catch (e) { setIncog(incog); return toast('Could not switch incognito: ' + e.message, 'bad'); }
-  toast(on ? 'Incognito on: nothing new is remembered until you switch it off' : 'Incognito off. What is on screen is remembered again from now on.');
+  if (!on) return toast('Incognito off. What is on screen is remembered again from now on.');
+  document.querySelector('.incogpop')?.remove();
+  const pop = document.createElement('div'); pop.className = 'incogpop'; pop.setAttribute('role', 'status');
+  pop.textContent = 'Incognito on: nothing new is remembered'; pop.onanimationend = () => pop.remove();
+  document.body.append(pop);
 }
 $('#incogBtn').onclick = () => switchIncog(!incog);
 $('#sIncog').onchange = e => switchIncog(e.target.checked);
@@ -2001,7 +2007,7 @@ $('#custList').onchange = e => {
 $('#custReset').onclick = () => { layout = { hidden: [], closed: [], opened: [] }; store.set('lib', 'on'); applyLayout(); drawCustomize(); toast('Layout reset'); };
 // From 1380 px the sidebar is pinned and this shows or hides it (remembered); below, it opens or closes the sidebar's drawer.
 $('#libToggle').onclick = () => {
-  if (!libCards()) return toast('Presets and Prompt library are switched off in Customize');
+  if (!libCards()) return toast('Presets and Characters are switched off in Customize');
   if (!PINNED.matches) { const open = drawerIs('lib'); show('create'); return setDrawer(open ? '' : 'lib'); }
   store.set('lib', document.documentElement.dataset.lib === 'off' ? 'on' : 'off'); applyLayout();
 };

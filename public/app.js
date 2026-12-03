@@ -1,0 +1,2014 @@
+// Forge Studio front end. Plain JS: talks to server.mjs (/studio/*) and to Forge through it (/sdapi/*).
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const icon = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+// Per-browser preferences (theme, palette, layout, last view, chime). Never throws: private windows can block storage.
+// Incognito (priv): new values stay in mem, never in localStorage; get() looks there first. Every write in the page goes here.
+const store = {
+  priv: false, mem: new Map(),
+  get(k, d = null) { if (this.mem.has(k)) return this.mem.get(k); try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { if (this.priv) return void this.mem.set(k, String(v)); this.mem.delete(k); try { localStorage.setItem(k, v); } catch {} },
+};
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const dur = ms => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
+const fileName = f => f.split(/[\\/]/).pop();
+
+let D = { settings: {}, presets: [], prompts: [], history: [], modelTags: {}, folders: { presets: [], prompts: [] }, characters: [] }; // studio-data.json
+// from Forge (net: sidecar .json + preview per model file; cats: what each model file is for; both from server.mjs)
+let lists = { modules: [], models: [], loras: [], ups: [], net: {}, cats: {} }; // ups: Forge's upscaler names (Upscale ×2)
+let forgeOpts = {};               // Forge's settings: holds its per-model-type presets (anima_t2i_step, forge_checkpoint_anima, …)
+const ARCH_LABELS = { sd: 'SD 1.5', xl: 'SDXL / Illustrious / NoobAI', flux: 'Flux.1', klein: 'Flux.2 Klein', qwen: 'Qwen-Image', lumina: 'Lumina 2',
+  zit: 'Z-Image Turbo', wan: 'Wan 2.2', anima: 'Anima', pid: 'PiD', krea: 'Krea 2', qwen21: 'Qwen-Image 2.1', moss: 'MOSS-Image' };
+const archLabel = a => ARCH_LABELS[a] || a || '';
+let selPreset = null, selPrompt = null, lastSeed = -1, busy = false, stopReq = false;
+let gFilter = 'all', lbIndex = -1, lbItems = [];
+// Gallery: the album on show ('' = all pictures); Select mode and the picked entry objects (Save moves a file: read h.file when acting)
+let gAlbum = '', gSelMode = false, gSel = new Set(), gAnchor = null;
+let shown = null, stripItems = [], justSaved = ''; // preview: the entry on show, the recent strip, the last file the Save button wrote
+// Mode: txt2img, img2img, inpaint or video. Per browser (not in presets). <html data-mode> switches the layout (style.css).
+const MODES = { txt2img: 'Text → Image', img2img: 'Image → Image', inpaint: 'Inpaint', video: 'Video' };
+let mode = MODES[store.get('mode')] ? store.get('mode') : 'txt2img';
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json' }, body: opts.body && JSON.stringify(opts.body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || j.detail || `${r.status} ${r.statusText}`), { status: r.status, body: j });
+  return j;
+}
+// Save only the collections that changed (settings, presets, prompts, typeExtras, poses), with the revision this tab last saw.
+// Another tab changed one meanwhile: the server says 409, this tab takes the newer copy, and the change has to be made again.
+// Returns true when saved, false after such a reload.
+// Saves (and background uploads) go one after the other: each reads the revision the one before it returned, so quick changes in
+// ONE tab never meet a 409 from themselves. The data is read when its turn comes, so the last change always wins.
+let saveQ = Promise.resolve();
+const inOrder = fn => { const r = saveQ.then(fn); saveQ = r.catch(() => {}); return r; };
+const persist = (...keys) => inOrder(() => persistNow(...keys));
+async function persistNow(...keys) {
+  try {
+    const r = await api('/studio/data', { method: 'PUT', body: { ...Object.fromEntries(keys.map(k => [k, D[k]])), rev: D.rev || {}, boot: D.boot } });
+    D.rev = { ...D.rev, ...Object.fromEntries(keys.map(k => [k, r.rev[k]])) }; // only what was written: the rest wasn't reloaded
+    if (incog) { const k = keys.includes('settings') ? 'settings' : 'saves'; if (!incogTold.has(k)) { incogTold.add(k);
+      toast(k === 'settings' ? 'Incognito: settings changed now last until you switch incognito off' : 'Kept for good: what you save yourself is kept in incognito too'); } }
+    return true;
+  } catch (e) {
+    if (e.status !== 409 || !e.body?.data) throw e;
+    takeData(e.body.data); toast('Updated from another tab or a Studio restart: your last change was not saved, please make it again', 'bad');
+    return false;
+  }
+}
+// The page's copy of the shared collections, from the server (history stays as it is in this tab).
+function takeData(d) {
+  for (const k of ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'albums', 'rev', 'boot']) D[k] = d[k];
+  setIncog(d.incognito); applyBackground();
+  if (selPreset >= D.presets.length) selPreset = null; if (selPrompt >= D.prompts.length) selPrompt = null;
+  renderPresets(); renderPrompts(); window.Cards?.render(); syncAutoSave(); window.Poses?.refresh?.(); drawModelLists();
+  if ($('#settings').classList.contains('on')) renderSettings();
+}
+// Back in this tab: pick up what another tab saved meanwhile.
+addEventListener('focus', async () => {
+  try { const d = await api('/studio/data'); if (d.boot !== D.boot || Object.keys({ ...d.rev, ...D.rev }).some(k => (d.rev?.[k] || 0) !== (D.rev?.[k] || 0))) takeData(d); } catch {}
+});
+// v: the entry's time. A file name can be used again after a delete: a new v keeps the browser from showing the old picture.
+const imgUrl = (f, v) => '/studio/file?path=' + encodeURIComponent(f) + (v ? '&v=' + encodeURIComponent(v) : '');
+const stillUrl = h => imgUrl(h.poster || h.file, h.time); // a picture of any entry: a video's first frame
+const isVid = h => h?.kind === 'video';
+
+// Toasts are short messages; status() is the running line in the generate dock.
+// info: an explained error (fail()): pressing the message opens its details.
+function toast(msg, kind = '', info) {
+  const box = $('#toasts'), t = document.createElement('div');
+  t.className = 'toast ' + kind; t.textContent = msg; box.append(t);
+  if (info) { t.classList.add('more'); t.title = 'Press for details'; t.onclick = () => showError(info); }
+  try { if ($('dialog[open]')) box.hidePopover(); } catch {} // re-open so it sits above an open dialog
+  try { box.showPopover(); } catch {}
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, kind === 'bad' ? 7000 : 2800);
+}
+const status = msg => { $('#progText').textContent = msg; };
+// Themed stand-in for confirm()/prompt(), which the browser draws in its own grey style.
+// ask(msg) → true/false; ask(msg, { input: true, value }) → the typed text, or null when cancelled.
+async function ask(message, { title, input = false, value = '', ok, danger = false, max = 120 } = {}) { // max: the box's length limit
+  const d = $('#askDlg'), field = $('#askInput'), yes = $('#askOk');
+  $('#askTitle').textContent = title || (input ? 'Name' : danger ? 'Are you sure?' : 'Please confirm');
+  $('#askMsg').textContent = message;
+  field.hidden = !input; field.maxLength = max; field.value = value;
+  yes.textContent = ok || (input ? 'OK' : danger ? 'Delete' : 'Yes');
+  yes.classList.toggle('bad', danger);
+  const answer = dlgResult(d);
+  (input ? field : yes).focus(); if (input) field.select();
+  const v = await answer;
+  return input ? (v === null ? null : field.value) : v !== null;
+}
+// Shows a <dialog> whose body is a <form method="dialog"> and answers with the pressed button's value, or null for Cancel
+// (value="cancel"), Esc or a click outside. Every dialog that answers uses this: it settles from the form's submit and the
+// dialog's cancel event; 'close' is only a fallback (some browsers delay or drop it).
+function dlgResult(d) {
+  const form = d.querySelector('form');
+  d.returnValue = ''; if (!d.open) d.showModal();
+  return new Promise(done => {
+    let settled = false;
+    const finish = v => {
+      if (settled) return; settled = true;
+      form.removeEventListener('submit', onSubmit); d.removeEventListener('cancel', onCancel); d.removeEventListener('close', onClose);
+      if (d.open) d.close();
+      done(!v || v === 'cancel' ? null : v);
+    };
+    // Enter in a text box submits without a pressed button: that counts as the first button
+    const onSubmit = e => { e.preventDefault(); finish(e.submitter ? e.submitter.value : form.querySelector('button:not([type=button])')?.value); };
+    const onCancel = e => { e.preventDefault(); finish(null); }; // Esc
+    const onClose = () => { if (!d.open) finish(d.returnValue); }; // open again: a late close event of the time before
+    form.addEventListener('submit', onSubmit); d.addEventListener('cancel', onCancel); d.addEventListener('close', onClose);
+  });
+}
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { // browser refused the clipboard: fall back to copying from a temporary text box (inside the dialog if one is open)
+    const ta = Object.assign(document.createElement('textarea'), { value: text });
+    ($('dialog[open]') || document.body).append(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove();
+    if (!ok) return toast('Could not copy', 'bad');
+  }
+  toast(`${what} copied`);
+}
+// ---------- errors in plain words (errors.js) ----------
+let lastError = null;
+const explain = e => window.explainError?.(e) || { title: String(e?.message ?? e), advice: [], raw: String(e?.message ?? e) };
+function showError(x) {
+  $('#errTitle').textContent = x.title;
+  $('#errAdvice').innerHTML = x.advice.map(a => `<li>${esc(a)}</li>`).join('');
+  $('#errRaw').textContent = x.raw; $('#errRaw').closest('details').open = false;
+  dlgResult($('#errDlg'));
+}
+$('#errCopy').onclick = () => copy($('#errRaw').textContent, 'Error text');
+$('#errMore').onclick = () => lastError && showError(lastError);
+// An error from Forge (or about reaching it): a red toast with what to do (pressed: the details), the dock's status line,
+// and Details beside it. what: what was being done ("Preview failed"). Studio's own messages pass through as they are.
+function fail(e, what = '') {
+  const x = explain(e); lastError = x;
+  toast(`${what ? what + ': ' : ''}${x.title}${x.advice[0] ? '. ' + x.advice[0] : ''}`, 'bad', x);
+  status(x.title); $('#errMore').hidden = false;
+  if (x.offline) setForge(false, x.studio ? 'studio' : 'off');
+  return x;
+}
+
+// ---------- form <-> object (every input with data-k is a field) ----------
+// A <div data-k> holding checkboxes (VAE/TE, styles) is a list field: the ticked values. Until Forge's list has
+// loaded it keeps the wanted list (el.want), so a preset loaded early isn't lost. An empty number box reads as ''.
+const ticks = el => el.querySelector('input') ? [...el.querySelectorAll('input:checked')].map(x => x.value) : el.want || [];
+function readForm() {
+  const f = {};
+  for (const el of $$('[data-k]')) f[el.dataset.k] = el.tagName === 'DIV' ? ticks(el)
+    : el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
+  return f;
+}
+function writeForm(f) {
+  // the checkpoint and VAE / text encoder lists show the model type's files: redraw them for the type being set
+  if ('arch' in f || 'checkpoint' in f || 'modules' in f) drawModelLists({ ...readForm(), ...f });
+  for (const el of $$('[data-k]')) {
+    const v = f[el.dataset.k];
+    if (v === undefined) continue;
+    if (el.tagName === 'DIV') { el.want = v; el.querySelectorAll('input').forEach(x => x.checked = v.includes(x.value)); continue; }
+    if (el.tagName === 'SELECT') { // until Forge's lists load: the wanted value as it is, and a note why the list is empty
+      if (listed) el.querySelectorAll('option.wait').forEach(o => o.remove());
+      const add = v && ![...el.options].some(o => o.value === v), wait = !listed && (add || !el.options.length);
+      if (add) el.add(listed ? new Option(v + ' (missing)', v) : Object.assign(new Option(el.id === 'arch' ? archLabel(v) : v, v), { className: 'wait' }));
+      if (wait && !el.querySelector('option.wait[disabled]')) el.add(Object.assign(new Option('Waiting for Forge…', ''), { disabled: true, className: 'wait' }));
+    }
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+  }
+  remember(); syncUI();
+}
+// Checkbox list for a list field: items are [value, label, small tag].
+const setTicks = (el, items) => { el.innerHTML = items.map(([v, t, tag]) => `<label><input type="checkbox" value="${esc(v)}"> ${esc(t ?? v)}${tag ? ` <span class="hint">${esc(tag)}</span>` : ''}</label>`).join(''); };
+let listed = false; // Forge's lists have filled the selects once (loadLists)
+let BASE = {}; // every field's value as the page starts (filled at start-up): presets saved before a field existed get this
+function remember() { // every change goes through here (undo.js)
+  const f = readForm();
+  // Panels for other extensions (ext_…) appear only once Forge has answered: until then their stored values are kept as they are
+  try { for (const [k, v] of Object.entries(JSON.parse(store.get('form')) || {})) if (k.startsWith('ext_') && !(k in f)) f[k] = v; } catch {}
+  store.set('form', JSON.stringify(f)); window.Undo?.touch();
+}
+// Presets hold everything except the Image to image / Inpaint / Video fields (i2i…, ip…, v…): loading a preset to change
+// the model must not reset the inpaint or video settings you are working with.
+const noMode = f => Object.fromEntries(Object.entries(f).filter(([k]) => !/^(i2i|ip|v)[A-Z]/.test(k)));
+
+// One line per settings section, shown in its header while it is collapsed. Optional: sections without an entry show nothing.
+const SECTION_SUMMARY = {
+  model: f => [archLabel(f.arch), f.checkpoint.replace(/\.[^.]+$/, '')].filter(Boolean).join(' · '),
+  sampling: f => `${f.sampler} · ${f.steps} steps · CFG ${f.cfg}`,
+  size: f => `${f.width} × ${f.height}${f.batch > 1 ? ` · ${f.batch} at once` : ''}`,
+  seed: f => (f.seed === -1 || f.seed === '' ? 'Random' : f.seed) + (f.subseedStrength > 0 ? ` · variation ${f.subseedStrength}` : ''),
+  hires: f => f.hr ? `${hiresSize(f).join(' × ')} · ${f.hrUpscaler}` : 'Off',
+  refiner: f => f.refiner && f.refinerCheckpoint ? `${f.refinerCheckpoint.replace(/\.[^.]+$/, '')} at ${f.refinerSwitch}` : 'Off',
+  styles: f => f.styles.join(', ') || 'None',
+  i2i: f => [`denoise ${mode === 'inpaint' ? f.ipDenoise : f.i2iDenoise}`, i2iSize(f)].filter(Boolean).join(' · '),
+  inpaint: f => [f.ipArea === 'masked' ? 'Only masked' : 'Whole picture', `blur ${f.ipBlur}`, f.ipSoft && 'soft'].filter(Boolean).join(' · '),
+  video: f => window.Video?.summary(f) || '',
+  advanced: f => [f.tiling && 'Tiling', ...['eta', 'sChurn', 'sNoise', 'sTmin', 'sTmax', 'sMinUncond'].filter(k => f[k] !== '').map(k => `${k} ${f[k]}`)].filter(Boolean).join(' · ') || 'Default',
+};
+// The size after hires fix, the way Forge works it out (one side 0 = keep the shape).
+function hiresSize(f) {
+  const w = f.width, h = f.height, x = +f.hrResizeX || 0, y = +f.hrResizeY || 0;
+  if (f.hrMode !== 'size' || (!x && !y)) return [Math.round(w * f.hrScale), Math.round(h * f.hrScale)];
+  return [x || Math.round(w * y / h), y || Math.round(h * x / w)];
+}
+// Image to image: the size Forge works at, and the result's size when Only masked puts the part back.
+function i2iSize(f) {
+  const work = window.Inpaint?.workSize(f), out = window.Inpaint?.resultSize(f, mode);
+  if (!work) return '';
+  return out.join(' × ') === work.join(' × ') ? `${out.join(' × ')}` : `${out.join(' × ')}, the masked part redrawn at ${work.join(' × ')}`;
+}
+// Everything on screen that is derived from the form: size button, preview shape, prompt count, section summaries.
+function syncUI() {
+  const f = readForm(), s = sizeMatch(f.width || 1, f.height || 1);
+  const [w, h] = (mode === 'video' ? window.Video?.size(f) : mode !== 'txt2img' && window.Inpaint?.resultSize(f, mode)) || [f.width || 1, f.height || 1];
+  { const w = f.width || 1, h = f.height || 1; // the Size section's own numbers, whatever the mode
+    $('#sizeBtn').innerHTML = `${shape(w, h)}<span><b>${esc(s ? s[0] : 'Custom size')}</b><span class="hint">${w} × ${h} · ${ratio(w, h, s?.[0])} · ${(w * h / 1e6).toFixed(2)} MP${s?.[3] ? ` · for ${esc(s[3])}` : ''}</span></span>${icon('down')}`; }
+  $('#frame').style.setProperty('--w', w); $('#frame').style.setProperty('--h', h);
+  $('#previewSize').textContent = `${w} × ${h}`;
+  const slots = (f.prompt.match(/\{[^{}]*\|[^{}]*\}/g) || []).length;
+  $('#promptCount').textContent = `${f.prompt.length.toLocaleString()} characters${slots ? ` · ${plural(slots, 'random slot')}` : ''}`;
+  $('#hrOut').textContent = `Final size ${hiresSize(f).join(' × ')}`;
+  $('#i2iOut').textContent = i2iSize(f) ? `Result ${i2iSize(f)}` : 'Add a start image to see the result size.';
+  for (const el of $$('.sec[data-sec]')) { const fn = SECTION_SUMMARY[el.dataset.sec]; if (fn) el.querySelector('.sum').textContent = fn(f); }
+  window.extSync?.(f); // extensions.js: Forge Couple's model check and region preview
+  window.Video?.sync(f); // video.js: length, size, what's missing
+  window.PromptTools?.drawChips(); // prompttools.js: a chip per <lora:…> tag in the prompt
+  for (const r of $$('#create input[data-for]')) { const v = $(`[data-k="${r.dataset.for}"]`).value; if (v !== '') r.value = v; } // sliders follow their box
+  drawAlsoOn();
+}
+// Sliders beside some number boxes. The box stays the field (data-k): presets, the stored form and undo don't change. The
+// slider has no data-k and only writes its box when it is moved, so a value beyond its range (steps 150, CFG 30) stays.
+const SLIDERS = { steps: [1, 60, 1], cfg: [1, 15, .5], i2iDenoise: [0, 1, .05], ipDenoise: [0, 1, .05], hrDenoise: [0, 1, .05], ad1Denoise: [0, 1, .05], ad2Denoise: [0, 1, .05], ddAmount: [-1, 1, .01] };
+function addSliders() {
+  for (const [k, [min, max, step]] of Object.entries(SLIDERS)) {
+    const box = $(`#create input[data-k="${k}"]`), lab = box?.closest('label'); if (!lab) continue;
+    const r = Object.assign(document.createElement('input'), { type: 'range', min, max, step, tabIndex: -1 }); // the box keeps the keyboard
+    r.dataset.for = k; r.setAttribute('aria-label', lab.querySelector('.lbl').textContent + ' slider');
+    const row = Object.assign(document.createElement('span'), { className: 'slrow' });
+    box.replaceWith(row); row.append(r, box); lab.classList.add('slid');
+  }
+}
+$('#create').addEventListener('input', e => { // before the document's listener below, which then remembers and redraws
+  const r = e.target.closest('input[data-for]'); if (r) $(`[data-k="${r.dataset.for}"]`).value = r.value;
+});
+// Long help texts (p.hint, also ones added later) show one line and a Details button that opens them in place. Hints with an
+// id are left alone: code writes those, and would wipe the button.
+const clampHints = () => { for (const p of $$('p.hint:not([id]):not([data-c]), .switchrow span.hint:not([id]):not([data-c])')) {
+  p.dataset.c = ''; if (p.textContent.trim().length <= 100) continue;
+  const s = document.createElement('span'); s.append(...p.childNodes);
+  p.classList.add('clamp'); p.append(s, Object.assign(document.createElement('button'), { type: 'button', className: 'hintMore', textContent: 'Details' }));
+  p.lastChild.setAttribute('aria-expanded', 'false');
+} };
+let clampDue = false;
+new MutationObserver(() => { if (!clampDue) { clampDue = true; requestAnimationFrame(() => { clampDue = false; clampHints(); }); } }).observe(document.body, { childList: true, subtree: true });
+clampHints();
+document.addEventListener('click', e => {
+  const b = e.target.closest('.hintMore'); if (!b) return;
+  const open = b.parentElement.classList.toggle('open'); b.textContent = open ? 'Less' : 'Details'; b.setAttribute('aria-expanded', open);
+});
+
+// ---------- Forge lists ----------
+function fill(sel, items, keep) {
+  const cur = keep ?? sel.value;
+  sel.innerHTML = items.map(([v, t]) => `<option value="${esc(v)}">${esc(t ?? v)}</option>`).join('');
+  if (cur) sel.value = cur;
+}
+async function loadLists(refresh) {
+  if (refresh) await Promise.all(['refresh-checkpoints', 'refresh-vae', 'refresh-loras'].map(e => api('/sdapi/v1/' + e, { method: 'POST' }).catch(() => {})));
+  const [models, modules, samplers, scheds, loras, ups, opts, styles] = await Promise.all(
+    ['sd-models', 'sd-modules', 'samplers', 'schedulers', 'loras', 'upscalers', 'options', 'prompt-styles'].map(e => api('/sdapi/v1/' + e)));
+  forgeOpts = opts;
+  const f = readForm();
+  const archs = Object.keys(opts).map(k => k.match(/^forge_checkpoint_(\w+)$/)?.[1]).filter(Boolean);
+  fill($('#arch'), [['', '— Custom —'], ...archs.map(a => [a, archLabel(a)])], f.arch);
+  // checkpoint value = file name (what Forge's override accepts and what presets store)
+  const ckpts = models.map(m => [m.title.replace(/ \[[0-9a-f]+\]$/, ''), m.model_name]);
+  [lists.net, lists.cats] = await Promise.all(['/studio/netinfo', '/studio/models'].map(p => api(p).catch(() => ({}))));
+  Object.assign(lists, { modules, models, loras, ups: ups.map(u => u.name) });
+  drawModelLists(f); // checkpoint, hires and refiner checkpoints, VAE / text encoder: grouped by model type
+  setTicks($('#styles'), styles.map(s => [s.name]));
+  fill($('#sampler'), samplers.map(s => [s.name]), f.sampler);
+  fill($('#scheduler'), scheds.map(s => [s.label]), f.scheduler);
+  fill($('#hrSampler'), [['Use same sampler', 'Same as main'], ...samplers.map(s => [s.name])], f.hrSampler);
+  fill($('#hrScheduler'), [['Use same scheduler', 'Same as main'], ...scheds.map(s => [s.label])], f.hrScheduler);
+  fill($('#hrUpscaler'), ups.map(u => [u.name]), f.hrUpscaler);
+  await extLists(f, { samplers, scheds, ckpts, ups }); // extensions.js: ADetailer, ControlNet, scripts
+  // Only the fields the lists fill go back: this also runs by itself when Forge comes back, and must not undo typing.
+  listed = true; writeForm(Object.fromEntries($$('select[data-k], div[data-k]').map(el => [el.dataset.k, f[el.dataset.k]])));
+  window.Undo?.rebase(); // the lists filled in what was waiting: that is not a step to undo
+  askSorting(); readFlags();
+}
+
+// ---------- what each model file is for: server.mjs reads the header of every file in Forge's model folders ----------
+// lists.cats: { "<full path, lower case>": { kind, rel, arch, sub, how } }. Your own choice (D.modelTags, by rel) wins;
+// "skip" leaves a file unsorted without asking again.
+const catKey = f => String(f || '').replace(/\//g, '\\').toLowerCase();
+function modelCat(file) {
+  const s = lists.cats[catKey(file)]; if (!s) return { arch: '', sub: '' };
+  const t = D.modelTags?.[s.rel.toLowerCase()];
+  return { ...s, auto: s.arch, tag: t || '', arch: t ? (t === 'skip' ? '' : t) : s.arch, sub: !t || t === s.arch ? s.sub : '' };
+}
+const catsKnown = () => Object.keys(lists.cats).length > 0;
+const catHead = c => !c.arch ? 'Needs sorting' : c.arch === 'xl' && c.sub ? `${c.sub} (SDXL)` : c.arch === 'xl' && 'sub' in c ? 'SDXL' : c.sub ? `${archLabel(c.arch)} · ${c.sub}` : archLabel(c.arch);
+// [[heading, items]]: by model type, then sub-family, then name; "Needs sorting" last. items: { value, label, cat }
+function catGroups(items, head = catHead) {
+  const by = new Map();
+  for (const it of items) { const h = head(it.cat); if (!by.has(h)) by.set(h, { key: it.cat.arch ? `0${archLabel(it.cat.arch)}\u0001${it.cat.sub || ''}` : '1', list: [] }); by.get(h).list.push(it); }
+  const az = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  return [...by].sort((a, b) => az(a[1].key, b[1].key)).map(([h, g]) => [h, g.list.sort((x, y) => az(x.label, y.label))]);
+}
+function fillGrouped(sel, items, keep, head = []) {
+  const opt = (v, t) => `<option value="${esc(v)}">${esc(t ?? v)}</option>`;
+  sel.innerHTML = head.map(([v, t]) => opt(v, t)).join('') + catGroups(items).map(([h, list]) => `<optgroup label="${esc(h)}">${list.map(it => opt(it.value, it.label)).join('')}</optgroup>`).join('');
+  if (keep) sel.value = keep;
+}
+let modelAll = store.get('modelAll') === '1'; // Model section: every type's files, not only the chosen type's
+function drawModelLists(f = readForm()) {
+  if (!lists.models.length) return; // Forge's lists not here yet: emptying the selects now would lose the picked models
+  const ckpts = lists.models.map(m => ({ value: m.title.replace(/ \[[0-9a-f]+\]$/, ''), label: m.model_name, cat: modelCat(m.filename) }));
+  const narrow = f.arch && !modelAll && catsKnown(); // the chosen type's files, plus what is picked now (so nothing changes by itself)
+  fillGrouped($('#checkpoint'), narrow ? ckpts.filter(it => it.cat.arch === f.arch || it.value === f.checkpoint) : ckpts, f.checkpoint);
+  fillGrouped($('#hrCheckpoint'), ckpts, f.hrCheckpoint, [['Use same checkpoint', 'Same as main']]);
+  fillGrouped($('#refinerCheckpoint'), ckpts, f.refinerCheckpoint, [['', 'Choose…']]);
+  const mods = lists.modules.map(m => ({ value: m.model_name, label: m.model_name.replace(/\.[^.]+$/, ''), tag: /[\\/]VAE[\\/]/i.test(m.filename) ? 'VAE' : 'TE', cat: modelCat(m.filename) }));
+  const tickList = (el, items, want = []) => {
+    el.innerHTML = catGroups(items, c => catHead({ arch: c.arch })).map(([h, list]) => `<span class="checkhead">${esc(h)}</span>` +
+      list.map(it => `<label><input type="checkbox" value="${esc(it.value)}"${want.includes(it.value) ? ' checked' : ''}> ${esc(it.label)} <span class="hint">${it.tag}</span></label>`).join('')).join('');
+    if (!items.length) el.want = want;
+  };
+  const want = f.modules || [];
+  tickList($('#modules'), narrow ? mods.filter(it => it.cat.arch === f.arch || want.includes(it.value)) : mods, want);
+  tickList($('#hrModules'), mods, f.hrModules || []);
+  const n = ckpts.filter(it => it.cat.arch === f.arch).length;
+  $('#modelAll').hidden = !f.arch || !catsKnown();
+  $('#modelAll').textContent = modelAll ? `Only ${archLabel(f.arch)}` : 'Show all types';
+  $('#modelAll').title = modelAll ? `Show only ${archLabel(f.arch)} files in the checkpoint and VAE / text encoder lists` : `The lists show ${archLabel(f.arch)} files (${plural(n, 'checkpoint')}). Show every type's.`;
+}
+$('#modelAll').onclick = () => { modelAll = !modelAll; store.set('modelAll', modelAll ? '1' : '0'); drawModelLists(); };
+const catSelect = (c, cls, ask) => `<select class="${cls}" data-rel="${esc(c.rel)}" aria-label="Model type of ${esc(fileName(c.rel))}" title="What this file is for">` +
+  `<option value="">${ask ? 'Choose…' : c.auto ? `Auto: ${esc(archLabel(c.auto))}` : 'Needs sorting'}</option>` +
+  Object.keys(ARCH_LABELS).map(a => `<option value="${a}"${c.tag === a ? ' selected' : ''}>${esc(archLabel(a))}</option>`).join('') +
+  `<option value="skip"${c.tag === 'skip' ? ' selected' : ''}>${ask ? 'Skip, leave unsorted' : 'Leave unsorted'}</option></select>`;
+async function setTags(pairs) { // [[rel, type or '' for automatic or 'skip']]
+  const t = { ...D.modelTags };
+  for (const [rel, v] of pairs) { if (v) t[rel.toLowerCase()] = v; else delete t[rel.toLowerCase()]; }
+  D.modelTags = t;
+  try { if (!await persist('modelTags')) return; } catch (e) { return toast('Could not save: ' + e.message, 'bad'); }
+  drawModelLists(); if ($('#netDlg').open) renderNet(); if ($('#settings').classList.contains('on')) renderModels();
+  return true;
+}
+// Files the header doesn't tell about (and you haven't sorted): ask once per start, with a type picker for each.
+let asked = false;
+function askSorting() {
+  const todo = Object.values(lists.cats).filter(c => !c.arch && !D.modelTags?.[c.rel.toLowerCase()]);
+  if (asked || !todo.length || $('dialog[open]')) return;
+  asked = true;
+  $('#sortList').innerHTML = todo.map(c => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc({ ckpt: 'Checkpoint', lora: 'LoRA', vae: 'VAE', te: 'Text encoder' }[c.kind])} · ${esc(c.rel.replace(/\/[^/]*$/, ''))}</span></span>${catSelect({ ...c, auto: '', tag: '' }, 'sortpick', true)}</div>`).join('');
+  $('#sortDlg').showModal();
+}
+$('#sortSave').onclick = async () => {
+  const pairs = $$('#sortList .sortpick').filter(s => s.value).map(s => [s.dataset.rel, s.value]);
+  if (pairs.length && !await setTags(pairs)) return;
+  $('#sortDlg').close(); if (pairs.length) toast(`Sorted ${plural(pairs.length, 'file')}`);
+};
+// Settings > Models: every file with its type, to fix one later
+let modelsFilter = 'all';
+function renderModels() {
+  const q = $('#sModelSearch').value.toLowerCase(), all = Object.keys(lists.cats).map(modelCat);
+  const todo = all.filter(c => !c.arch).length;
+  $$('#sModelsSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === modelsFilter));
+  $('#sModelsTodo').textContent = `Needs sorting (${todo})`;
+  const shown = all.filter(c => (modelsFilter === 'all' || (modelsFilter === 'todo' ? !c.arch : c.kind === modelsFilter)) && (!q || `${c.rel} ${archLabel(c.arch)} ${c.sub}`.toLowerCase().includes(q)));
+  $('#sModelList').innerHTML = shown.length ? catGroups(shown.map(c => ({ value: c.rel, label: fileName(c.rel), cat: c }))).map(([h, list]) => `<h3>${esc(h)} <span class="hint">${list.length}</span></h3>` +
+    list.map(({ cat: c }) => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc({ ckpt: 'Checkpoint', lora: 'LoRA', vae: 'VAE', te: 'Text encoder' }[c.kind])}${c.tag ? ' · set by you' : c.how ? ` · found by its ${c.how === 'keys' ? 'contents' : c.how}` : ''}</span></span>${catSelect(c, 'modelpick')}</div>`).join('')).join('')
+    : `<p class="hint">${catsKnown() ? 'Nothing matches that.' : 'The list loads once Forge is connected.'}</p>`;
+}
+$('#sModelSearch').oninput = renderModels;
+$('#sModelsSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { modelsFilter = b.dataset.v; renderModels(); } };
+$('#sModelList').onchange = e => { const s = e.target.closest('.modelpick'); if (s) setTags([[s.dataset.rel, s.value]]).then(ok => ok && toast(`${fileName(s.dataset.rel)}: ${s.value === 'skip' ? 'left unsorted' : s.value ? archLabel(s.value) : 'automatic'}`)); };
+$('#sModelScan').onclick = () => loadLists(true).then(() => { renderModels(); toast('Model folders read again'); }, e => fail(e));
+// ---------- model types: Forge's own per-type presets, shared with Forge's UI ----------
+// Forge keeps <type>_t2i_step/_cfg/_dcfg/_width/…, forge_checkpoint_<type> and forge_additional_modules_<type> in its settings.
+// Hires on/off, upscaler, scale and denoise have no Forge setting, so Studio keeps those in D.typeExtras.
+function typeDefaults(a) {
+  const o = forgeOpts, g = k => o[`${a}_t2i_${k}`], f = { arch: a };
+  if (o[`forge_checkpoint_${a}`]) f.checkpoint = o[`forge_checkpoint_${a}`];
+  f.modules = (o[`forge_additional_modules_${a}`] || []).map(p => p.split(/[\\/]/).pop());
+  if (g('sampler')) f.sampler = g('sampler');
+  if (g('scheduler')) f.scheduler = g('scheduler');
+  if (g('step') > 0) f.steps = g('step');
+  if (g('hr_step') > 0) f.hrSteps = g('hr_step');
+  if (g('cfg') > 0) f.cfg = g('cfg');
+  if (g('hr_cfg') > 0) f.hrCfg = g('hr_cfg');
+  if (g('dcfg') !== undefined) f.shift = g('dcfg');
+  if (g('width') > 0 && g('height') > 0) Object.assign(f, { width: g('width'), height: g('height') });
+  return { ...f, ...(D.typeExtras?.[a] || {}) };
+}
+$('#arch').onchange = e => {
+  const a = e.target.value; if (!a) return drawModelLists(); // Custom: every checkpoint, grouped
+  window.Undo?.mark(`Loaded the ${archLabel(a)} defaults`);
+  writeForm(typeDefaults(a)); selPreset = null; renderPresets();
+  toast(`${archLabel(a)} defaults loaded`);
+};
+async function saveTypeDefaults() {
+  const f = readForm(), a = f.arch;
+  if (busy) return toast('Wait until the generation has finished'); // Forge would also save the running job's temporary settings
+  if (!a) return toast('Pick a model type first');
+  if (!await ask(`Save the current model, VAE/encoder, sampler, steps, CFG, shift, size and hires settings as the ${archLabel(a)} defaults?\n\nThis also updates the ${archLabel(a)} preset in Forge's own UI.`, { ok: 'Save' })) return;
+  const paths = f.modules.map(n => lists.modules.find(m => m.model_name === n)?.filename).filter(Boolean);
+  const o = {
+    [`forge_checkpoint_${a}`]: f.checkpoint, [`forge_additional_modules_${a}`]: paths,
+    [`${a}_t2i_sampler`]: f.sampler, [`${a}_t2i_scheduler`]: f.scheduler,
+    [`${a}_t2i_step`]: f.steps, [`${a}_t2i_hr_step`]: f.hrSteps, [`${a}_t2i_cfg`]: f.cfg, [`${a}_t2i_hr_cfg`]: f.hrCfg,
+    [`${a}_t2i_width`]: f.width, [`${a}_t2i_height`]: f.height,
+  };
+  if (`${a}_t2i_dcfg` in forgeOpts) Object.assign(o, { [`${a}_t2i_dcfg`]: f.shift, [`${a}_t2i_hr_dcfg`]: f.shift });
+  try {
+    await api('/sdapi/v1/options', { method: 'POST', body: o });
+    Object.assign(forgeOpts, o);
+    D.typeExtras = { ...D.typeExtras, [a]: { hr: f.hr, hrUpscaler: f.hrUpscaler, hrScale: f.hrScale, hrDenoise: f.hrDenoise } };
+    if (await persist('typeExtras')) toast(`Saved as ${archLabel(a)} defaults`);
+  } catch (e) { fail(e, 'Could not save'); }
+}
+$('#archSave').onclick = saveTypeDefaults;
+
+// ---------- Forge on / off: Studio's server says whether Forge's port is open (/studio/forge) ----------
+// state: on, off, starting (the port is open, the API does not answer yet) or studio (Studio's own program is gone).
+// forgeInfo: what Studio's server says about the Forge it starts (forge-proc.mjs): state off, starting, ready, stopping,
+// crashed (exit), external (not started by Studio), needs-setup; managed, mode ('api' | 'page'), args, user, extra, hidden, url.
+let forgeUp = false, forgeState = '', watching = false, forgeInfo = {}, bannerFor = ''; // bannerFor: the server state the banner shows
+const STYLES_EMPTY = $('#styles').dataset.empty;
+const FORGE_TEXT = { ready: 'Forge is running', starting: 'Forge is starting…', stopping: 'Forge is stopping…', off: 'Forge is off', crashed: 'Forge stopped by itself',
+  external: 'Forge is running (started outside Studio)', 'needs-setup': 'Forge is not installed yet' };
+const SETUP_TEXT = 'Start Forge once with its own webui-user.bat (in Forge’s folder) so it can install itself, close it, then press Start here.';
+function bannerText(why) { // [text, Start button, Show log button]
+  if (why === 'studio') return ['Studio’s own program is not running: its window was closed. Start Forge Studio again (the desktop shortcut); this page reconnects by itself.'];
+  const i = forgeInfo, code = i.exit !== null && i.exit !== undefined ? ` (exit code ${i.exit})` : '';
+  return {
+    starting: ['Forge is starting, about half a minute… The first picture after a start takes longer: the model loads then.'],
+    stopping: ['Forge is stopping…'],
+    crashed: [`Forge stopped by itself${code}. Its log may say why.`, true, true],
+    off: ['Forge is off.', true],
+    'needs-setup': [SETUP_TEXT, true],
+    external: ['Forge is starting (it was started outside Studio)… Studio connects by itself.'],
+  }[i.state] || ['Waiting for Forge… Studio connects by itself.'];
+}
+function setForge(up, why = 'off') {
+  const was = forgeUp; forgeUp = up; $('#hdrRefresh').disabled = !up; forgeState = up ? 'on' : why;
+  document.documentElement.dataset.forge = up ? 'on' : 'off';
+  const el = $('#forgeStatus');
+  el.className = 'status ' + (up ? 'ok' : 'bad');
+  el.textContent = { on: 'Forge connected', starting: 'Forge is starting…', studio: 'Studio is not running' }[forgeState] || FORGE_TEXT[forgeInfo.state] || 'Waiting for Forge';
+  el.title = el.textContent + ': press for Forge’s settings';
+  const [text, start, log] = bannerText(why); bannerFor = forgeInfo.state;
+  $('#forgeBanner').hidden = up; $('#forgeBannerText').textContent = text; $('#bannerStart').hidden = !start; $('#bannerLog').hidden = !log;
+  $('#styles').dataset.empty = listed ? STYLES_EMPTY : 'Waiting for Forge…';
+  syncDock(); window.PromptTools?.drawChips(); // LoRA chips mark "not installed" only while Forge's list is there
+  if (up && !was) pump(); // jobs that waited for Forge start now
+  if ($('#welcomeDlg').open) { drawWelcome(); if (up && !was) drawForgeDir('w'); } // the guide waits for Forge where it needs it
+}
+// Every 2.5 s while off, 6 s while on; not while a job runs (its own errors tell). Hidden tab: every 10 s, only while jobs wait.
+// One message per change.
+async function watchForge() {
+  clearTimeout(watchForge.t);
+  if (!watching && !running && (!document.hidden || queue.length)) {
+    watching = true;
+    try {
+      const info = await api('/studio/forge'), { up, boot } = info, moved = info.state !== bannerFor;
+      forgeInfo = info; drawPower(); if ($('#settings').classList.contains('on')) drawForgeRun();
+      if (boot !== D.boot) takeData(await api('/studio/data')); // Studio restarted: incognito ended, settings may differ
+      if (!up) { if (forgeState !== 'off' || moved) setForge(false); }
+      else if (!forgeUp) {
+        if (forgeState !== 'starting') setForge(false, 'starting');
+        try { await loadLists(); setForge(true); } catch (e) { $('#forgeStatus').title = explain(e).title; }
+      }
+    } catch { if (forgeState !== 'studio') setForge(false, 'studio'); drawPower(); }
+    watching = false;
+  }
+  watchForge.t = setTimeout(watchForge, document.hidden ? 10000 : forgeUp ? 6000 : 2500);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) watchForge(); });
+
+// ---------- which pages are open (server.mjs /studio/page): started by the desktop shortcut, closing the last one ends Studio ----------
+// hello when loaded or visible again, ping every 20 s while visible, sleep when hidden (a hidden tab keeps counting), bye when it goes.
+const PAGE_ID = crypto.randomUUID();
+const sayPage = state => { try { navigator.sendBeacon('/studio/page', JSON.stringify({ id: PAGE_ID, state })); } catch {} }; // a beacon still goes out while the tab closes
+document.addEventListener('visibilitychange', () => sayPage(document.hidden ? 'sleep' : 'hello'));
+addEventListener('pagehide', () => sayPage('bye'));
+addEventListener('pageshow', e => { if (e.persisted) sayPage('hello'); }); // back from the browser's page cache
+setInterval(() => { if (!document.hidden) sayPage('ping'); }, 20e3);
+sayPage(document.hidden ? 'sleep' : 'hello');
+
+// ---------- Settings → Forge: start, stop, restart, how Forge and Studio start and end, Forge's log ----------
+const since = t => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+let forgeBusy = false;
+// Header: one button that starts Forge, or stops the Forge Studio started. A Forge started outside Studio is never stopped from here.
+function drawPower() {
+  const b = $('#forgePower'), st = forgeInfo.state, stop = !!forgeInfo.managed && ['ready', 'starting'].includes(st);
+  const [label, tip, off] = forgeState === 'studio' ? ['Start Forge', 'Studio’s own program is not running', true]
+    : st === 'stopping' ? ['Stopping…', 'Forge is stopping', true]
+    : st === 'external' ? ['Forge on', 'Forge was started outside Studio, so Studio will not stop it. Close its own window to stop it.', true]
+    : stop ? [st === 'starting' ? 'Starting… · Stop' : 'Stop Forge', 'Stop Forge (frees the graphics card)', false]
+    : ['Start Forge', 'Start Forge in the background', false];
+  b.querySelector('span').textContent = label; b.title = tip; b.setAttribute('aria-label', label);
+  b.disabled = off || forgeBusy || !st; $('#hdrRestart').disabled = !(stop && st === 'ready') || forgeBusy;  b.classList.toggle('on', stop); b.dataset.act = stop ? 'stop' : 'start';
+  b.hidden = $('#hdrRestart').hidden = st === 'external'; // nothing to press: Settings → Forge says why
+}
+$('#hdrRestart').onclick = () => $('#sForgeRestart').onclick();
+$('#forgePower').onclick = e => (e.currentTarget.dataset.act === 'stop' ? $('#sForgeStop').onclick() : forgeStart());
+function drawForgeRun() {
+  drawPower();
+  const i = forgeInfo, st = i.state, ext = st === 'external';
+  $('#sForgeRun').textContent = (st === 'ready' && !forgeUp ? 'Forge is running, waiting for its answer' : FORGE_TEXT[st] || 'Forge') + (i.since ? ` · ${since(i.since)}` : '');
+  $('#sForgeWhy').textContent = st === 'crashed' ? `It ended${i.exit !== null && i.exit !== undefined ? ` with exit code ${i.exit}` : ''}. The messages below may say why.`
+    : st === 'needs-setup' ? SETUP_TEXT : ext ? 'Studio did not start this Forge, so it will not stop it.' : i.managed ? `Started by Studio${i.mode === 'page' ? ', with its own page' : ''}.` : '';
+  const can = !forgeBusy && i.managed && st !== 'stopping';
+  $('#sForgeStart').disabled = forgeBusy || i.managed || ext || ['starting', 'stopping'].includes(st);
+  $('#sForgeRestart').disabled = $('#sForgeStop').disabled = !can;
+  $('#sForgeRestart').title = $('#sForgeStop').title = ext ? 'Studio did not start this Forge, so it will not stop it' : '';
+  $('#sForgePage').hidden = !(forgeUp && i.managed && i.mode === 'page');
+  $('#sForgeAuto').checked = D.settings.forgeAutoStart !== false; $('#sForgeWebui').checked = !!D.settings.forgeWebui;
+  $$('#sOnClose button').forEach(b => b.classList.toggle('on', b.dataset.v === (D.settings.onClose || 'stop')));
+  $$('#sOpenAs button').forEach(b => b.classList.toggle('on', b.dataset.v === (D.settings.openAs || 'tab')));
+  if (document.activeElement !== $('#sForgeExtra')) $('#sForgeExtra').value = i.extra || '';
+  $('#sForgeArgs').textContent = i.args ? `${i.managed ? 'Forge was started with' : 'Forge is started with'}: ${i.args}` + (i.user ? `  (your own from webui-user.bat: ${i.user})` : '') : '';
+  $('#sQuit').hidden = !i.hidden;
+}
+async function pollForgeLog() {
+  clearTimeout(pollForgeLog.t);
+  if (!$('#settings').classList.contains('on')) return;
+  if (!document.hidden) try {
+    const { log } = await api('/studio/forge/log?lines=200'), box = $('#sForgeLog'), vis = box.clientHeight > 0; // hidden on another tab or folded: measures 0
+    const end = !vis || !pollForgeLog.vis || box.scrollHeight - box.scrollTop - box.clientHeight < 30; // just shown again: follow the end
+    if (box.textContent !== log) box.textContent = log || 'No messages yet: Forge has not been started by Studio.';
+    if (vis && end) box.scrollTop = box.scrollHeight;
+    pollForgeLog.vis = vis;
+  } catch {}
+  pollForgeLog.t = setTimeout(pollForgeLog, 2000);
+}
+async function forgeOp(op, value, force) { // start, stop, restart, args, reveal-log. 'busy': the server says a picture is being made
+  forgeBusy = true; drawForgeRun();
+  try { forgeInfo = { ...forgeInfo, ...await api('/studio/forge', { method: 'POST', body: { op, value, force } }) }; return true; }
+  catch (e) { if (e.body?.busy) return 'busy'; toast(e.message, 'bad'); return false; }
+  finally { forgeBusy = false; drawForgeRun(); watchForge(); }
+}
+async function forgeStart() { if (await forgeOp('start')) toast(forgeInfo.state === 'external' ? 'A Forge is already running: Studio uses that one' : forgeInfo.state === 'needs-setup' ? SETUP_TEXT : 'Starting Forge…'); }
+const busyAsk = what => ask(`A picture is being made. ${what} Forge now? The picture is lost.`, { title: `${what} Forge?`, ok: what, danger: true });
+// Stop, Restart, Quit while a picture is being made, in this tab or another (the server then answers 'busy'): ask, then send force.
+async function askFirst(what, go) {
+  if (running && !await busyAsk(what)) return false;
+  const r = await go(!!running);
+  return r === 'busy' ? await busyAsk(what) && await go(true) === true : r;
+}
+$('#sForgeStart').onclick = $('#bannerStart').onclick = forgeStart;
+$('#sForgeStop').onclick = async () => { if (await askFirst('Stop', f => forgeOp('stop', undefined, f))) toast('Forge stopped'); };
+$('#sForgeRestart').onclick = async () => { if (await askFirst('Restart', f => forgeOp('restart', undefined, f))) toast('Restarting Forge…'); };
+$('#sForgePage').onclick = () => window.open(forgeInfo.url || 'http://127.0.0.1:7860', '_blank', 'noopener,noreferrer');
+$('#sForgeReveal').onclick = () => forgeOp('reveal-log');
+const showForgeCard = () => openSetting('#sForge');
+$('#bannerLog').onclick = showForgeCard;
+$('#forgeStatus').onclick = showForgeCard;
+$('#forgeStatus').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showForgeCard(); } };
+async function forgeSetting(key, value, done) {
+  D.settings = { ...D.settings, [key]: value }; drawForgeRun();
+  try { if (await persist('settings')) toast(done); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
+}
+$('#sForgeAuto').onchange = e => forgeSetting('forgeAutoStart', e.target.checked, e.target.checked ? 'Studio starts Forge when it opens' : 'Studio no longer starts Forge by itself');
+$('#sForgeWebui').onchange = e => forgeSetting('forgeWebui', e.target.checked, (e.target.checked ? 'Forge’s own page comes back' : 'Forge runs without its own page') + (forgeInfo.managed ? ' after a Restart' : ' from its next start'));
+$('#sOnClose').onclick = e => { const b = e.target.closest('button'); if (b) forgeSetting('onClose', b.dataset.v, b.dataset.v === 'stop' ? 'Closing Studio stops Forge too' : 'Closing Studio keeps Studio and Forge running'); };
+$('#sOpenAs').onclick = e => { const b = e.target.closest('button'); if (b) forgeSetting('openAs', b.dataset.v, b.dataset.v === 'app' ? 'Studio opens in its own window from next time' : 'Studio opens in a browser tab from next time'); };
+const saveExtra = async () => { if (await forgeOp('args', $('#sForgeExtra').value)) toast('Saved: Forge gets them at its next Start or Restart'); };
+$('#sForgeExtraSet').onclick = saveExtra;
+$('#sForgeExtra').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); saveExtra(); } };
+$('#sShortcut').onclick = async () => {
+  try { const { path } = await api('/studio/shortcut', { method: 'POST' }); toast('Shortcut made: ' + path); } catch (e) { toast(e.message, 'bad'); }
+};
+$('#sQuit').onclick = async () => {
+  if (!running && !await ask('Quit Studio and the Forge it started? Unsaved pictures are deleted, as when Studio closes.', { title: 'Quit Studio?', ok: 'Quit' })) return;
+  const quit = async force => { try { await api('/studio/quit', { method: 'POST', body: { force } }); } catch (e) { if (e.body?.busy) return 'busy'; } return true; };
+  if (await askFirst('Quit', quit)) toast('Studio has ended. You can close this tab.');
+};
+
+// ---------- presets & prompt library, each with folders ----------
+// One level of folders: an item's "folder" field, and D.folders[kind] lists the folder names in order. Open / closed is
+// remembered per browser. Deleting a folder moves its items to the top level; it never deletes them.
+const LIBS = {
+  presets: { list: '#presetList', sel: () => selPreset, what: 'preset', tint: 'presets', render: () => renderPresets(),
+    hint: p => `${archLabel(p.arch)} · ${p.width}×${p.height} · ${p.steps} steps` },
+  prompts: { list: '#promptList', sel: () => selPrompt, what: 'prompt', tint: 'library', render: () => renderPrompts(), search: '#promptSearch',
+    hint: p => p.prompt.slice(0, 80) },
+};
+let folded = { presets: [], prompts: [] };
+try { folded = { ...folded, ...JSON.parse(store.get('folded') || '{}') }; } catch {}
+const foldersOf = kind => D.folders?.[kind] || [];
+// Preset thumbnails: the newest picture made with each preset (never a grid, sheet or incognito picture), found in the gallery list.
+// Simplification: the full picture is the thumbnail, as in the gallery; small cached thumbnails if a long preset list ever feels slow.
+function presetThumbs() { const m = new Map(); for (const h of D.history) if (h.preset && !h.grid && !h.sheet && !h.incog && !m.has(h.preset)) m.set(h.preset, h); return m; }
+const thumbKey = m => [...m].map(([k, h]) => k + '\n' + stillUrl(h)).join('\n');
+let thumbSig = ''; // what the preset list shows now: drawImages() redraws it only when a thumbnail changed
+const pthumb = (name, h) => h ? `<img class="pthumb" loading="lazy" draggable="false" src="${stillUrl(h)}" alt="">` : `<span class="pthumb" style="--h:${hue(name)}" aria-hidden="true">${esc(initials(name))}</span>`;
+function drawLib(kind) {
+  const L = LIBS[kind], items = D[kind].map((p, i) => [p, i]), names = foldersOf(kind), q = L.search ? $(L.search).value.toLowerCase() : '';
+  const thumbs = kind === 'presets' && presetThumbs(); if (thumbs) thumbSig = thumbKey(thumbs);
+  const hit = ([p]) => !q || `${p.name} ${p.prompt || ''}`.toLowerCase().includes(q); // search looks inside folders too
+  const row = ([p, i], folder) => `<li data-i="${i}" tabindex="0" draggable="true" class="${i === L.sel() ? 'on' : ''}${thumbs ? ' pt' : ''}"${folder ? ` data-in="${esc(folder)}"` : ''}>` +
+    (thumbs ? pthumb(p.name, thumbs.get(p.name)) : '') + `<b>${esc(p.name)}</b><span class="hint">${esc(L.hint(p))}</span><button class="limenu" data-menu="${i}" title="Move to folder…" aria-label="Move “${esc(p.name)}” to a folder">${icon('dots')}</button></li>`;
+  $(L.list).innerHTML = names.map(name => {
+    const inside = items.filter(([p]) => p.folder === name), shown = inside.filter(hit), open = !!q || !folded[kind].includes(name);
+    if (q && !shown.length) return '';
+    return `<li class="folder" data-folder="${esc(name)}" tabindex="0" aria-expanded="${open}">${icon('folder')}<b>${esc(name)}</b><span class="hint">${inside.length}</span>` +
+      `<button class="limenu" data-fmenu="${esc(name)}" title="Rename or delete this folder" aria-label="Folder “${esc(name)}”: rename or delete">${icon('dots')}</button></li>` +
+      (open ? shown.map(x => row(x, name)).join('') : '');
+  }).join('') + items.filter(([p]) => !names.includes(p.folder) && hit([p])).map(x => row(x)).join('');
+}
+function renderPresets() {
+  drawLib('presets');
+  $('#presetUpdate').disabled = $('#presetDelete').disabled = selPreset == null;
+}
+function renderPrompts() {
+  drawLib('prompts');
+  $('#promptList').dataset.empty = $('#promptSearch').value ? 'No saved prompt matches that.' : 'No saved prompts yet. Write one, then press + Save.';
+  $('#promptUpdate').disabled = $('#promptDelete').disabled = selPrompt == null;
+}
+// A click in a list: an item's or a folder's ⋯ menu, a folder row (open / close), or an item (use it).
+function libClick(kind, e, use) {
+  const m = e.target.closest('.limenu'); if (m) return libMenu(kind, m);
+  const fo = e.target.closest('li.folder');
+  if (fo) { const n = fo.dataset.folder, f = folded[kind]; folded[kind] = f.includes(n) ? f.filter(x => x !== n) : [...f, n]; store.set('folded', JSON.stringify(folded)); return LIBS[kind].render(); }
+  const li = e.target.closest('li[data-i]'); if (li) use(+li.dataset.i);
+}
+async function saveLib(kind, msg, keys = [kind]) {
+  LIBS[kind].render();
+  try { if (await persist(...keys) && msg) toast(msg); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
+}
+async function askFolder(kind, was = '') {
+  const n = ((await ask(was ? `New name for the folder “${was}”:` : 'Name for the new folder:', { input: true, value: was, title: was ? 'Rename folder' : 'New folder' })) || '').trim().slice(0, 60);
+  if (!n || n === was) return '';
+  if (foldersOf(kind).some(x => x !== was && x.toLowerCase() === n.toLowerCase())) { toast(`There is already a folder called “${n}”`, 'bad'); return ''; }
+  return n;
+}
+const openFolder = (kind, n) => { folded[kind] = folded[kind].filter(x => x !== n); store.set('folded', JSON.stringify(folded)); };
+async function moveTo(kind, i, to, made) {
+  if (made) D.folders = { ...D.folders, [kind]: [...foldersOf(kind), to] };
+  const p = D[kind][i]; if (to) { p.folder = to; openFolder(kind, to); } else delete p.folder;
+  await saveLib(kind, to ? `“${p.name}” moved to ${to}` : `“${p.name}” moved to the top level`, made ? [kind, 'folders'] : [kind]);
+}
+async function newFolder(kind) {
+  const n = await askFolder(kind); if (!n) return;
+  D.folders = { ...D.folders, [kind]: [...foldersOf(kind), n] };
+  await saveLib(kind, `Folder “${n}” made. Drag ${LIBS[kind].what}s onto it, or use ⋯ → Move to folder.`, ['folders']);
+}
+async function renameFolder(kind, was) {
+  const n = await askFolder(kind, was); if (!n) return;
+  D.folders = { ...D.folders, [kind]: foldersOf(kind).map(x => x === was ? n : x) };
+  for (const p of D[kind]) if (p.folder === was) p.folder = n;
+  folded[kind] = folded[kind].map(x => x === was ? n : x); store.set('folded', JSON.stringify(folded));
+  await saveLib(kind, `Folder renamed to “${n}”`, [kind, 'folders']);
+}
+async function deleteFolder(kind, name) {
+  const n = D[kind].filter(p => p.folder === name).length, what = plural(n, LIBS[kind].what);
+  if (!await ask(`Delete the folder “${name}”?${n ? `\n\nIts ${what} move to the top level. Nothing else is deleted.` : ''}`, { danger: true })) return;
+  D.folders = { ...D.folders, [kind]: foldersOf(kind).filter(x => x !== name) };
+  for (const p of D[kind]) if (p.folder === name) delete p.folder;
+  await saveLib(kind, `Folder “${name}” deleted${n ? `; its ${what} are at the top level` : ''}`, [kind, 'folders']);
+}
+// The ⋯ menu (one popover for both lists): move an item, or rename / delete a folder. Works on touch, unlike dragging.
+let menuFor = null;
+function libMenu(kind, btn) {
+  const pop = $('#libMenu'), names = foldersOf(kind);
+  if (btn.dataset.menu !== undefined) {
+    const i = +btn.dataset.menu, p = D[kind][i], cur = names.includes(p.folder) ? p.folder : '';
+    menuFor = { kind, i };
+    pop.innerHTML = `<h3>Move “${esc(p.name)}” to</h3>` + [['', 'Top level (no folder)'], ...names.map(n => [n, n])].map(([v, t]) =>
+      `<button data-to="${esc(v)}"${v === cur ? ' class="on" aria-current="true"' : ''}>${icon(v ? 'folder' : 'list')}${esc(t)}</button>`).join('') + `<button data-new>${icon('plus')}New folder…</button>`;
+  } else {
+    menuFor = { kind, folder: btn.dataset.fmenu };
+    pop.innerHTML = `<h3>Folder “${esc(btn.dataset.fmenu)}”</h3><button data-rename>Rename…</button><button data-del class="danger">Delete the folder (keeps its ${LIBS[kind].what}s)</button>`;
+  }
+  pop.dataset.tint = LIBS[kind].tint;
+  try { pop.showPopover(); } catch {}
+  placePop(pop, btn);
+  pop.querySelector('button')?.focus();
+}
+// A popover next to its button, kept on screen: below it (above: over it), on the other side when there is no room.
+function placePop(pop, btn, above = false) {
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  const fitsDown = r.bottom + 4 + h <= innerHeight - 8, fitsUp = r.top - 4 - h >= 8;
+  pop.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  pop.style.top = ((above ? fitsUp || !fitsDown : !fitsDown) ? Math.max(8, r.top - 4 - h) : r.bottom + 4) + 'px';
+}
+$('#libMenu').onclick = e => {
+  const b = e.target.closest('button'); if (!b || !menuFor) return;
+  const { kind, i, folder } = menuFor; $('#libMenu').hidePopover(); menuFor = null;
+  if ('to' in b.dataset) return moveTo(kind, i, b.dataset.to);
+  if ('new' in b.dataset) { const n = askFolder(kind); return n && moveTo(kind, i, n, true); }
+  if ('rename' in b.dataset) return renameFolder(kind, folder);
+  if ('del' in b.dataset) return deleteFolder(kind, folder);
+};
+// Drag an item onto a folder (or onto one of its items) to move it there; anywhere else in the list is the top level.
+for (const kind of Object.keys(LIBS)) {
+  const ul = $(LIBS[kind].list), MIME = `application/x-studio-${kind}`;
+  const clear = () => [ul, ...ul.querySelectorAll('.dropon, .dragging')].forEach(x => x.classList.remove('dropon', 'dragging'));
+  const dest = e => { const li = e.target.closest('li'); return li?.dataset.folder ?? li?.dataset.in ?? ''; };
+  ul.addEventListener('dragstart', e => { const li = e.target.closest('li[data-i]'); if (!li) return; e.dataTransfer.setData(MIME, li.dataset.i); e.dataTransfer.effectAllowed = 'move'; li.classList.add('dragging'); });
+  ul.addEventListener('dragend', clear);
+  ul.addEventListener('dragover', e => {
+    if (!e.dataTransfer.types.includes(MIME)) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    const to = dest(e), el = to ? ul.querySelector(`li.folder[data-folder="${CSS.escape(to)}"]`) : ul;
+    if (!el.classList.contains('dropon')) { [ul, ...ul.querySelectorAll('.dropon')].forEach(x => x.classList.remove('dropon')); el.classList.add('dropon'); }
+  });
+  ul.addEventListener('dragleave', e => { if (!ul.contains(e.relatedTarget)) [ul, ...ul.querySelectorAll('.dropon')].forEach(x => x.classList.remove('dropon')); });
+  ul.addEventListener('drop', e => {
+    if (!e.dataTransfer.types.includes(MIME)) return;
+    e.preventDefault(); clear();
+    const i = +e.dataTransfer.getData(MIME), to = dest(e), p = D[kind][i];
+    if (p && (foldersOf(kind).includes(p.folder) ? p.folder : '') !== to) moveTo(kind, i, to);
+  });
+}
+$('#presetFolder').onclick = () => newFolder('presets');
+$('#promptFolder').onclick = () => newFolder('prompts');
+$('#presetList').onclick = e => libClick('presets', e, i => {
+  // A preset without a checkpoint (the starter presets) keeps the model on screen, or takes Forge's own one for its model type.
+  const p = D.presets[i], cur = readForm(), model = p.checkpoint ? {} : { checkpoint: cur.checkpoint, modules: cur.modules, ...(p.arch && typeDefaults(p.arch)) };
+  selPreset = i; const f = noMode({ ...BASE, ...model, ...p });
+  window.Undo?.mark(`Applied preset “${D.presets[i].name}”`);
+  writeForm(mode === 'video' ? window.Video.stash(f) : f); renderPresets(); // Video keeps Wan; the preset's model comes back after
+  if (drawerIs('lib')) setDrawer(''); // the toast confirms
+  toast(`Preset “${D.presets[i].name}” loaded${mode === 'video' ? '. Its model settings apply when you leave Video' : ''}`);
+});
+$('#presetNew').onclick = async () => {
+  const name = (await ask('Name for the new preset:', { input: true, title: 'New preset', ok: 'Save', value: selPreset != null ? D.presets[selPreset].name + ' (copy)' : 'My preset' }))?.trim(); if (!name) return;
+  const folder = selPreset != null ? D.presets[selPreset].folder : undefined; // a copy lands in the same folder
+  D.presets.push({ name, arch: selPreset != null ? D.presets[selPreset].arch : '', ...noMode(readForm()), ...(folder && { folder }) }); selPreset = D.presets.length - 1;
+  renderPresets(); if (await persist('presets')) toast(`Preset “${name}” saved`);
+};
+$('#presetUpdate').onclick = async () => {
+  if (selPreset == null) return;
+  const p = D.presets[selPreset];
+  if (!await ask(`Overwrite “${p.name}” with the current settings and prompts?`, { ok: 'Overwrite' })) return;
+  D.presets[selPreset] = { name: p.name, arch: p.arch, ...noMode(readForm()), ...(p.folder && { folder: p.folder }) }; renderPresets(); if (await persist('presets')) toast(`Preset “${p.name}” updated`);
+};
+$('#presetDelete').onclick = async () => {
+  if (selPreset == null) return;
+  if (!await ask(`Delete preset “${D.presets[selPreset].name}”?`, { danger: true })) return;
+  D.presets.splice(selPreset, 1); selPreset = null; renderPresets(); await persist('presets');
+};
+$('#promptList').onclick = e => libClick('prompts', e, i => {
+  selPrompt = i; const p = D.prompts[i];
+  window.Undo?.mark(`Loaded prompt “${p.name}”`);
+  writeForm({ prompt: p.prompt, negative: p.negative }); renderPrompts();
+  if (drawerIs('lib')) { setDrawer(''); toast(`Prompt “${p.name}” loaded`); }
+});
+$('#promptNew').onclick = async () => {
+  const name = (await ask('Name for this prompt:', { input: true, title: 'Save prompt', ok: 'Save' }))?.trim(); if (!name) return;
+  const f = readForm(), folder = selPrompt != null ? D.prompts[selPrompt].folder : undefined;
+  D.prompts.unshift({ name, prompt: f.prompt, negative: f.negative, ...(folder && { folder }) }); selPrompt = 0;
+  renderPrompts(); if (await persist('prompts')) toast(`Prompt “${name}” saved`);
+};
+$('#promptUpdate').onclick = async () => {
+  if (selPrompt == null) return;
+  const p = D.prompts[selPrompt]; if (!await ask(`Overwrite “${p.name}” with the current prompt and negative?`, { ok: 'Overwrite' })) return;
+  const f = readForm(); Object.assign(p, { prompt: f.prompt, negative: f.negative }); renderPrompts(); if (await persist('prompts')) toast(`Prompt “${p.name}” updated`);
+};
+$('#promptDelete').onclick = async () => {
+  if (selPrompt == null) return;
+  if (!await ask(`Delete “${D.prompts[selPrompt].name}”?`, { danger: true })) return;
+  D.prompts.splice(selPrompt, 1); selPrompt = null; renderPrompts(); await persist('prompts');
+};
+$('#promptSearch').oninput = renderPrompts;
+
+// ---------- small form helpers ----------
+function insertAt(ta, text) { // at the cursor, or at the end if the box was never clicked
+  const at = ta.selectionStart ?? ta.value.length;
+  ta.value = ta.value.slice(0, at) + text + ta.value.slice(at); ta.selectionStart = ta.selectionEnd = at + text.length; remember(); syncUI();
+}
+$('#copyPrompt').onclick = () => copy($('#prompt').value, 'Prompt');
+$('#swap').onclick = () => { const f = readForm(); writeForm({ width: f.height, height: f.width }); };
+$('#seedRandom').onclick = () => writeForm({ seed: -1 });
+$('#seedLast').onclick = () => writeForm({ seed: lastSeed });
+$('#refresh').onclick = $('#hdrRefresh').onclick = () => loadLists(true).then(() => toast('Models, LoRAs and VAEs refreshed'), e => fail(e));
+for (const ev of ['input', 'change']) document.addEventListener(ev, e => { if (e.target.closest('#create')) { remember(); syncUI(); } });
+
+// ---------- sizes ----------
+// Generation sizes: about 1 megapixel, multiples of 16, same shape as the platform's size (`shows` = what the platform uses).
+// Upscale with hires fix to reach the platform's full size.
+const SIZE_GROUPS = [
+  ['General', [
+    ['Portrait 2:3', 832, 1216], ['Landscape 3:2', 1216, 832], ['Square 1:1', 1024, 1024],
+    ['Portrait 3:4', 896, 1152], ['Landscape 4:3', 1152, 896], ['Tall 9:16', 768, 1344], ['Wide 16:9', 1344, 768],
+    ['Phone wallpaper', 768, 1344, '1080×1920+'], ['Desktop wallpaper', 1344, 768, '1920×1080+'], ['Ultrawide 21:9', 1536, 640, '3440×1440'],
+  ]],
+  ['Profile pictures (square)', [
+    ['Discord', 1024, 1024, '128×128, upload ≥512'], ['Twitch', 1024, 1024, '256×256'], ['X / Twitter', 1024, 1024, '400×400'],
+    ['Instagram', 1024, 1024, '320×320'], ['TikTok', 1024, 1024, '200×200'], ['YouTube', 1024, 1024, '800×800'],
+    ['Bluesky', 1024, 1024, '1000×1000'], ['Reddit', 1024, 1024, '256×256'], ['Steam', 1024, 1024, '184×184'],
+  ]],
+  ['Banners & headers', [
+    ['Discord profile banner', 1536, 544, '680×240'], ['Discord server banner', 1344, 768, '960×540'],
+    ['Twitch profile banner', 1600, 640, '1200×480'], ['Twitch offline screen', 1344, 768, '1920×1080'],
+    ['X / Twitter header', 1536, 512, '1500×500'], ['Bluesky banner', 1536, 512, '1500×500'],
+    ['YouTube channel banner', 1344, 768, '2560×1440'], ['Facebook cover', 1536, 568, '851×315'],
+    ['LinkedIn banner', 1792, 448, '1584×396'], ['Reddit banner', 1920, 384, '1920×384'],
+  ]],
+  ['Posts & stories', [
+    ['Instagram post 4:5', 896, 1120, '1080×1350'], ['Instagram / TikTok story', 768, 1344, '1080×1920'],
+    ['X / Bluesky post 16:9', 1344, 768, '1600×900'], ['YouTube thumbnail', 1344, 768, '1280×720'], ['Pinterest pin 2:3', 832, 1248, '1000×1500'],
+  ]],
+];
+let sizeName = store.get('sizeName'); // the name last picked: several entries share one size (every profile picture is 1024×1024)
+function sizeMatch(w, h) {
+  const all = SIZE_GROUPS.flatMap(g => g[1]).filter(s => s[1] === w && s[2] === h);
+  return all.find(s => s[0] === sizeName) || all[0];
+}
+const shape = (w, h) => `<span class="shape" style="--w:${w};--h:${h}"><i></i></span>`;
+const NICE = [[1, 1], [2, 3], [3, 2], [3, 4], [4, 3], [4, 5], [5, 4], [9, 16], [16, 9], [21, 9], [2, 1], [1, 2], [5, 2], [3, 1], [4, 1], [5, 1]];
+function ratio(w, h, name) { // "2:3" from the size's name, else the nearest familiar ratio within 3%, else a plain number
+  const named = name?.match(/\d+:\d+/)?.[0]; if (named) return named;
+  const r = w / h, n = NICE.find(([a, b]) => Math.abs(a / b - r) / r < .03);
+  return n ? n.join(':') : r >= 1 ? `${+r.toFixed(2)}:1` : `1:${+(1 / r).toFixed(2)}`;
+}
+function renderSizes() {
+  const words = $('#sizeSearch').value.toLowerCase().split(/\s+/).filter(Boolean), f = readForm(), cur = sizeMatch(f.width, f.height);
+  $('#sizeList').innerHTML = SIZE_GROUPS.map(([g, items]) => {
+    const hits = items.filter(([n, w, h, shows]) => { const hay = `${g} ${n} ${w}x${h} ${w}×${h} ${ratio(w, h, n)} ${shows || ''}`.toLowerCase(); return words.every(x => hay.includes(x)); });
+    return !hits.length ? '' : `<h3>${esc(g)}</h3><div class="sizegrid">` + hits.map(s => { const [n, w, h, shows] = s; return (
+      `<button class="sizeopt${s === cur ? ' on' : ''}" data-n="${esc(n)}" data-w="${w}" data-h="${h}">${shape(w, h)}<span><b>${esc(n)}</b><span class="hint">${w} × ${h}${shows ? ` · platform ${esc(shows)}` : ''}</span></span></button>`); }).join('') + '</div>';
+  }).join('') || '<div class="empty"><b>No size matches that</b><span>Try “banner”, “discord” or “16:9”, or type your own width and height.</span></div>';
+}
+$('#sizeBtn').onclick = () => { $('#sizeSearch').value = ''; renderSizes(); $('#sizeDlg').showModal(); $('.sizeopt.on')?.scrollIntoView({ block: 'center' }); };
+$('#sizeSearch').oninput = renderSizes;
+$('#sizeSearch').onkeydown = e => { if (e.key === 'Enter') $('.sizeopt')?.click(); };
+$('#sizeList').onclick = e => {
+  const b = e.target.closest('.sizeopt'); if (!b) return;
+  sizeName = b.dataset.n; store.set('sizeName', sizeName); window.Undo?.mark(`Size: ${sizeName}`);
+  writeForm({ width: +b.dataset.w, height: +b.dataset.h }); $('#sizeDlg').close();
+};
+
+// ---------- model browser: LoRAs and checkpoints with previews and trigger words ----------
+// Preview images and the sidecar .json (Forge's "edit metadata" file: activation text, preferred weight, sd version…)
+// come from server.mjs, which reads them from Forge's model folders.
+let netTab = 'lora', netShown = [];
+const netMeta = file => lists.net[String(file).replace(/\.[^.\\/]+$/, '').toLowerCase()] || {};
+function trainingTags(meta) { // a LoRA's most frequent training tags, shown when it has no trigger words saved
+  try {
+    let fr = meta?.ss_tag_frequency; if (typeof fr === 'string') fr = JSON.parse(fr);
+    const n = {}; for (const set of Object.values(fr || {})) for (const [t, c] of Object.entries(set)) n[t.trim()] = (n[t.trim()] || 0) + c;
+    return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => x[0]);
+  } catch { return []; }
+}
+function netItems() {
+  const words = $('#netSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const items = netTab === 'lora'
+    ? lists.loras.map(l => { const m = netMeta(l.path), j = m.json || {}; return { name: l.name, preview: m.preview, version: j['sd version'], trig: j['activation text'] || '',
+        neg: j['negative text'] || '', weight: +j['preferred weight'] || 0, desc: j.description || '', tags: j['activation text'] ? [] : trainingTags(l.metadata), cat: modelCat(l.path) }; })
+    : lists.models.map(c => { const m = netMeta(c.filename), j = m.json || {}; return { name: c.model_name, value: c.title.replace(/ \[[0-9a-f]+\]$/, ''), preview: m.preview,
+        version: j['sd version'], desc: j.description || '', vaeTe: j.vae_te, trig: '', tags: [], cat: modelCat(c.filename) }; });
+  return items.filter(it => { const hay = [it.name, it.trig, it.desc, it.version, catHead(it.cat), ...it.tags].join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
+}
+const hue = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+const initials = s => (s.match(/[A-Za-z0-9]+/g) || ['?']).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+let netCat = 'all'; // the category chip: 'all', a model type, or '' (Needs sorting)
+function renderNet() {
+  const found = netItems(), counts = {};
+  for (const it of found) counts[it.cat.arch] = (counts[it.cat.arch] || 0) + 1;
+  if (netCat !== 'all' && !counts[netCat]) netCat = 'all';
+  $$('#netTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === netTab));
+  $('#netWeight').parentElement.hidden = netTab !== 'lora';
+  // chips: every type with files here, by name; Needs sorting last
+  const types = Object.keys(counts).filter(Boolean).sort((a, b) => archLabel(a).localeCompare(archLabel(b)));
+  $('#netCats').innerHTML = !catsKnown() || !found.length ? '' : [['all', 'All', found.length], ...types.map(a => [a, archLabel(a), counts[a]]), ...(counts[''] ? [['', 'Needs sorting', counts['']]] : [])]
+    .map(([v, t, n]) => `<button class="chip${v === netCat ? ' on' : ''}" data-cat="${esc(v)}" aria-pressed="${v === netCat}">${esc(t)} <b>${n}</b></button>`).join('');
+  const shown = netCat === 'all' ? found : found.filter(it => it.cat.arch === netCat), all = netTab === 'lora' ? lists.loras.length : lists.models.length, cur = $('#checkpoint').value;
+  const groups = netCat === 'all' && catsKnown() ? catGroups(shown.map(it => ({ ...it, label: it.name }))) : [['', shown]];
+  netShown = groups.flatMap(g => g[1]); let i = 0;
+  const card = it => `<div class="netitem"><button class="netcard${it.value && it.value === cur ? ' on' : ''}" data-i="${i++}">` +
+    `<span class="netthumb" style="--h:${hue(it.name)}"><b>${esc(initials(it.name))}</b>${it.preview ? `<img loading="lazy" src="/studio/thumb?path=${encodeURIComponent(it.preview)}" alt="">` : ''}</span>` +
+    `<span class="netbody"><b>${esc(it.name)}</b>` +
+    `<span class="hint">${esc([it.cat.sub, it.weight && `suggested weight ${it.weight}`].filter(Boolean).join(' · '))}</span>` +
+    (it.trig ? `<span class="trig">${esc(it.trig)}</span>` : it.tags.length ? `<span class="hint" title="Most common tags in its training pictures">trained on: ${esc(it.tags.join(', '))}</span>` : '') +
+    (it.desc ? `<span class="hint desc">${esc(it.desc)}</span>` : '') + '</span></button>' + (it.cat.rel ? catSelect(it.cat, 'netcat') : '') + '</div>';
+  $('#netGrid').innerHTML = groups.map(([h, list]) => (h ? `<h3 class="nethead">${esc(h)} <span class="hint">${list.length}</span></h3>` : '') + list.map(card).join('')).join('')
+    || `<div class="empty"><b>${all ? 'Nothing matches that' : 'Waiting for Forge…'}</b><span>${all ? 'Try another word.' : 'The list loads once Forge is connected.'}</span></div>`;
+  $('#netFoot').textContent = netTab === 'lora' ? 'Click to add it at the cursor in the prompt, with its trigger words. The type in the corner was read from the file: change it if it is wrong. Previews: a picture named like the LoRA (name.png or name.preview.png) next to it in Forge\'s Lora folder.'
+    : 'Click to use that checkpoint. The type in the corner was read from the file: change it if it is wrong. Previews: name.png or name.preview.png next to it in Forge\'s Stable-diffusion folder.';
+}
+function openNet(tab) {
+  netTab = tab; $('#netSearch').value = ''; netW(store.get('netWeight', ''));
+  netCat = $('#arch').value || 'all'; // the model type in use; All if it has no files here (renderNet)
+  renderNet(); $('#netDlg').showModal(); $('#netSearch').focus();
+}
+$('#loraBtn').onclick = () => openNet('lora');
+$('#ckptBtn').onclick = () => openNet('ckpt');
+$('#netTabs').onclick = e => { const b = e.target.closest('button'); if (b) { netTab = b.dataset.t; netCat = $('#arch').value || 'all'; renderNet(); } };
+$('#netCats').onclick = e => { const b = e.target.closest('[data-cat]'); if (b) { netCat = b.dataset.cat; renderNet(); } };
+$('#netSearch').oninput = renderNet;
+// LoRA weight: the box (empty = auto) and a slider beside it; the slider only follows a value it can show
+const netW = v => { $('#netWeight').value = v; store.set('netWeight', v); $('#netWeightR').value = v === '' ? 1 : v; };
+$('#netWeight').oninput = e => { store.set('netWeight', e.target.value); if (e.target.value !== '') $('#netWeightR').value = e.target.value; };
+$('#netWeightR').oninput = e => netW(e.target.value);
+$('#netAuto').onclick = () => netW('');
+$('#netGrid').addEventListener('error', e => e.target.tagName === 'IMG' && e.target.remove(), true); // no preview after all: keep the initials
+$('#netGrid').onchange = e => { const s = e.target.closest('.netcat'); if (s) setTags([[s.dataset.rel, s.value]]).then(ok => ok && toast(`${fileName(s.dataset.rel)}: ${s.value === 'skip' ? 'left unsorted' : s.value ? archLabel(s.value) : 'type found automatically'}`)); };
+$('#netGrid').onclick = e => {
+  const b = e.target.closest('.netcard'); if (!b) return;
+  const it = netShown[+b.dataset.i];
+  if (netTab === 'ckpt') {
+    window.Undo?.mark(`Picked checkpoint ${it.name}`);
+    writeForm({ checkpoint: it.value, ...(Array.isArray(it.vaeTe) && it.vaeTe.length && { modules: it.vaeTe.map(fileName) }) });
+    $('#netDlg').close(); return toast(`Checkpoint: ${it.name.replace(/\.[^.]+$/, '')}`);
+  }
+  const w = $('#netWeight').value === '' ? it.weight || 1 : +$('#netWeight').value;
+  window.Undo?.mark(`Added LoRA ${it.name}`);
+  insertAt($('#prompt'), `<lora:${it.name}:${w}>, ${it.trig ? it.trig.replace(/[,\s]*$/, ', ') : ''}`);
+  if (it.neg && !$('#negative').value.includes(it.neg)) { const n = $('#negative'); n.value = n.value.replace(/[,\s]*$/, n.value.trim() ? ', ' : '') + it.neg; remember(); }
+  toast(`Added ${it.name} (weight ${w})`);
+};
+
+// ---------- generate ----------
+const opt = v => v === '' ? undefined : v; // empty box: leave it to Forge's own setting
+const modPaths = names => names.map(n => lists.modules.find(m => m.model_name === n)?.filename).filter(Boolean);
+function payload(f, seed) {
+  const paths = modPaths(f.modules);
+  const body = {
+    prompt: f.prompt, negative_prompt: f.negative, styles: f.styles, // sent untouched: Dynamic Prompts resolves {a|b} inside Forge
+    width: f.width, height: f.height, steps: f.steps, cfg_scale: f.cfg, distilled_cfg_scale: f.shift,
+    sampler_name: f.sampler, scheduler: f.scheduler, seed, n_iter: 1, batch_size: Math.max(1, f.batch || 1),
+    subseed: f.subseed, subseed_strength: f.subseedStrength || 0, seed_resize_from_w: f.seedResizeW || 0, seed_resize_from_h: f.seedResizeH || 0,
+    enable_hr: f.hr, hr_upscaler: f.hrUpscaler, hr_scale: f.hrScale, hr_second_pass_steps: f.hrSteps,
+    hr_resize_x: f.hrMode === 'size' ? f.hrResizeX || 0 : 0, hr_resize_y: f.hrMode === 'size' ? f.hrResizeY || 0 : 0,
+    denoising_strength: f.hrDenoise, hr_cfg: f.hrCfg, hr_distilled_cfg: f.shift,
+    hr_checkpoint_name: f.hrCheckpoint || 'Use same checkpoint', hr_additional_modules: f.hrModules.length ? f.hrModules : ['Use same choices'], // never null: Forge crashes on it
+    // "Use same …" is a UI word only: the API wants the field left out (sending it fails with "bad sampler name")
+    hr_sampler_name: /^Use same/.test(f.hrSampler) ? undefined : opt(f.hrSampler), hr_scheduler: /^Use same/.test(f.hrScheduler) ? undefined : opt(f.hrScheduler),
+    hr_prompt: f.hrPrompt, hr_negative_prompt: f.hrNegative,
+    ...(f.refiner && f.refinerCheckpoint && { refiner_checkpoint: f.refinerCheckpoint, refiner_switch_at: f.refinerSwitch, refiner_cfg: f.refinerCfg >= 1 ? f.refinerCfg : null }),
+    tiling: f.tiling, eta: opt(f.eta), s_churn: opt(f.sChurn), s_noise: opt(f.sNoise), s_tmin: opt(f.sTmin), s_tmax: opt(f.sTmax), s_min_uncond: opt(f.sMinUncond),
+    // per-request model choice; Forge puts its own settings back afterwards, so its normal UI is unaffected
+    override_settings: { sd_model_checkpoint: f.checkpoint, forge_additional_modules: paths, ...(f.clipSkip >= 1 && { CLIP_stop_at_last_layers: f.clipSkip }) },
+    override_settings_restore_afterwards: true,
+    save_images: false, send_images: true,
+  };
+  if (mode === 'video') { // Wan 2.2: frames as batch size, start image, speed LoRA (video.js). No hires fix, and no
+    for (const k of Object.keys(body)) if (/^(enable_hr|hr_)/.test(k)) delete body[k]; // per-picture extensions on 81 frames
+    Object.assign(body, window.Video.fields(f));
+    extPayload({ ...f, ad: false, cn: false, fc: false, ld: false, dd: false, script: '' }, body);
+    window.Video.stitch(f, body);
+    return body;
+  }
+  if (mode !== 'txt2img') { // img2img / inpaint: no hires fix; the start image, mask and their settings come from inpaint.js
+    for (const k of Object.keys(body)) if (/^(enable_hr|hr_)/.test(k)) delete body[k];
+    Object.assign(body, window.Inpaint.fields(f, mode));
+  }
+  extPayload(f, body); // extensions.js: alwayson_scripts (ADetailer, ControlNet…) and script_name / script_args
+  return body;
+}
+let curJob = '', tImg = 0, curWhat = 'Image';
+// ---------- the queue: one job per click on Generate or + Queue, run one after another ----------
+// A job keeps the finished request, built at the click: the start image, mask, last frame and ControlNet images are in it,
+// so the form can change freely while it waits. Page memory only (one request can hold tens of MB of pictures), hence the cap.
+// Job: { id, kind, url, body: { payload, preset, mode, vmode }, count, per, seed, what, vjob, label, thumb, form, done, onDone? }
+let queue = [], running = null, qPaused = false, qid = 0;
+const Q_MAX = 30;
+// over: fields to use instead of the form's (4 variations); n: rounds instead of the × box.
+function snapshot(over, n) {
+  const f = { ...readForm(), ...over }, count = n || Math.max(1, +$('#count').value || 1);
+  if (!f.prompt.trim()) { toast('Write a prompt first'); $('#prompt').focus(); return null; }
+  if (mode === 'video') { const why = window.Video.check(f); if (why) { toast(why, 'bad'); return null; } }
+  else if (mode !== 'txt2img' && !window.Inpaint?.has()) { toast('Add a start image first: drop, paste or choose one'); return null; }
+  const preset = selPreset != null && D.presets[selPreset] ? D.presets[selPreset].name : 'custom';
+  const was = window.Video.getJob(); // Video.fields() sets video.js's own record of the clip: it goes into the job
+  let body, vjob = null;
+  try { body = { payload: payload(f, -1), preset, mode, vmode: f.vMode, priv: incog }; if (mode === 'video') vjob = window.Video.getJob(); } // priv: queued in incognito stays incognito
+  catch (e) { fail(e); return null; } // inpaint without a mask, X/Y/Z without values…
+  finally { window.Video.setJob(was); }
+  const p = body.payload, start = p.init_images?.[0];
+  return { id: ++qid, kind: 'gen', url: '/studio/generate', body, count, seed: f.seed,
+    per: mode === 'video' ? 1 : Math.max(1, f.batch || 1), // a batch uses seed, seed+1, …
+    what: mode === 'video' ? 'Clip' : 'Image', vjob, form: f, done: 0, early: !listed, // early: made before Forge's lists came (see run)
+    label: [MODES[mode], `${p.width} × ${p.height}`, count > 1 && `× ${count}`, f.prompt.slice(0, 60)].filter(Boolean).join(' · '),
+    thumb: typeof start === 'string' && start.startsWith('data:image/') ? start : '' }; // the request's own string: no copy
+}
+function queueJob(job) {
+  if (queue.length >= Q_MAX) return toast(`The queue holds ${Q_MAX} waiting jobs at most. Let some finish, or clear it.`, 'bad');
+  queue.push(job); pump();
+  if (running !== job) toast(`Added to the queue, ${queue.length} waiting${!forgeUp ? ': it starts when Forge is back' : qPaused ? ' (paused: press Resume in Queue)' : ''}`);
+}
+function pump() {
+  if (running || qPaused || !forgeUp || !queue.length) return syncDock();
+  run(queue.shift());
+}
+// Generate: straight away when nothing runs (even while waiting jobs are paused), else into the queue.
+function start(job) {
+  if (!job) return;
+  if (!running && forgeUp) return run(job);
+  queueJob(job);
+}
+const generate = () => start(snapshot());
+async function run(job) {
+  running = job; busy = true; stopReq = false; addRecentPrompt(job.form, job.body.priv);
+  const p = job.body.payload; // what needed Forge's lists: VAE / text encoder paths, and Video's speed LoRA and Wan LoRAs (none for an upscale)
+  if (job.form?.modules && p?.override_settings) p.override_settings.forge_additional_modules = modPaths(job.form.modules);
+  if (job.early && job.body.mode === 'video') p.prompt = window.Video.prompt(job.form);
+  if (job.vjob) window.Video.setJob(job.vjob);
+  $('#errMore').hidden = true; document.body.classList.add('busy');
+  const up = job.kind === 'upscale', poll = !up && setInterval(progress, 800), t0 = Date.now(); // Forge reports no steps for an upscale
+  let made = 0, msg; curWhat = job.what;
+  try {
+    for (; job.done < job.count && !stopReq; job.done++) {
+      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); status(up ? 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
+      if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
+      const entries = await api(job.url, { method: 'POST', body: job.body });
+      for (const en of entries) {
+        en.secs = Math.round((Date.now() - tImg) / 100) / 10; D.history.unshift(en); lastSeed = en.seed; made++; showResult(en);
+        if (!isVid(en) && !up && !stopReq) checkBroken(en); // a stopped picture is half-made noise on purpose
+        if (en.error) toast(en.error, 'bad'); // made, but not saved where it should be: it is kept as unsaved
+        if (isVid(en) && !stopReq) window.Video.done(en.secs);
+      }
+      if (!stopReq) job.onDone?.(entries, job); // stopped or skipped: what Forge sent back is a cut-off picture
+    }
+    msg = `${stopReq ? 'Stopped' : 'Done'} · ${plural(made, curWhat.toLowerCase())} in ${dur(Date.now() - t0)}`;
+    toast(msg);
+  } catch (e) {
+    const x = fail(e); msg = x.title;
+    // Forge went away: the job waits at the front and the queue carries on when Forge is back. Else it is dropped, and
+    // the waiting ones pause so nothing starts by surprise.
+    if (x.offline && !stopReq) queue.unshift(job); else qPaused = queue.length > 0; // stopped or skipped: not again
+  } finally {
+    clearInterval(poll); running = null; busy = false; curJob = '';
+    $('#bar').style.width = '0'; document.body.classList.remove('busy');
+    document.title = 'Forge Studio'; status(msg); if (!queue.length) announce(msg); // chime once, when the queue runs empty
+    pump();
+  }
+}
+// The one place that sets Generate, + Queue, Stop and the queue button.
+function syncDock() {
+  const g = $('#generate'), n = queue.length, qb = $('#queueBtn');
+  g.disabled = !forgeUp;
+  g.title = !forgeUp ? 'Forge is not connected. + Queue keeps the job until it is back.' : running ? 'Adds to the queue: it starts when the running job is done' : '';
+  $('#archSave').disabled = !!running; $('#stop').disabled = !running;
+  qb.hidden = !n && !running; qb.textContent = `Queue (${n})${qPaused && n ? ' · paused' : ''}`;
+  if ($('#queuePop').matches(':popover-open')) { drawQueue(); placePop($('#queuePop'), qb, true); }
+  window.Cards?.tick(); // cards.js: a sheet whose cells are all done is put together; one with a lost cell is dropped
+}
+function drawQueue() {
+  const rows = [...(running ? [running] : []), ...queue];
+  const btn = (act, label, title, off) => `<button class="mini" data-act="${act}" title="${title}" aria-label="${title}"${off ? ' disabled' : ''}>${label}</button>`;
+  $('#qList').innerHTML = rows.map(j => { const w = queue.indexOf(j); return `<li data-id="${j.id}"${j === running ? ' class="on"' : ''}>` +
+    `<span class="qthumb">${j.thumb ? '<img alt="">' : icon(j.what === 'Clip' ? 'play' : 'image')}</span>` +
+    `<span class="qtext"><b>${esc(j.label)}</b><span class="hint">${j === running ? `Running · ${Math.min(j.done + 1, j.count)} / ${j.count}` : `Waiting · ${w + 1}`}</span></span>` +
+    `<span class="qbtns">${j === running ? btn('skip', 'Skip', 'Stop this job and go on with the next') :
+      btn('up', '↑', 'Move up', w === 0) + btn('down', '↓', 'Move down', w === queue.length - 1) + btn('remove', icon('x'), 'Remove from the queue')}` +
+    `${j.form ? btn('load', 'Load settings', 'Put this job’s settings and prompt back in the form') : ''}</span></li>`; }).join('') || '<li class="hint">Nothing waiting.</li>';
+  $$('#qList img').forEach(im => { im.src = rows.find(j => j.id === +im.closest('li').dataset.id).thumb; });
+  $('#qPause').textContent = qPaused ? 'Resume' : 'Pause'; $('#qPause').disabled = !queue.length; $('#qClear').disabled = !queue.length;
+}
+$('#queuePop').addEventListener('toggle', e => { if (e.newState === 'open') syncDock(); });
+$('#queuePop').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'qPause') { qPaused = !qPaused; toast(qPaused ? 'Queue paused: the running job finishes, nothing new starts' : 'Queue resumed'); return pump(); }
+  if (b.id === 'qClear') { const n = queue.length; queue = []; qPaused = false; toast(`${plural(n, 'waiting job')} cleared`); return syncDock(); }
+  const id = +b.closest('li[data-id]')?.dataset.id, i = queue.findIndex(j => j.id === id), j = i < 0 ? running : queue[i];
+  if (!j || j.id !== id) return;
+  const act = b.dataset.act;
+  if (act === 'skip') { stopReq = true; api('/sdapi/v1/interrupt', { method: 'POST' }).catch(() => {}); toast('Skipping to the next job…'); }
+  else if (act === 'up' && i > 0) [queue[i - 1], queue[i]] = [queue[i], queue[i - 1]];
+  else if (act === 'down' && i >= 0 && i < queue.length - 1) [queue[i + 1], queue[i]] = [queue[i], queue[i + 1]];
+  else if (act === 'remove') { queue.splice(i, 1); if (!queue.length) qPaused = false; }
+  else if (act === 'load') { window.Undo?.mark('Loaded a queued job’s settings'); writeForm(j.form); toast('Settings loaded from the queue'); }
+  syncDock();
+};
+$('#queueAdd').onclick = () => { const job = snapshot(); if (job) queueJob(job); };
+// ---------- 4 variations and Upscale ×2 (preview bar and lightbox): queue jobs made from a gallery picture ----------
+// payload() and extensions.js read the global mode: set it only while the request is built, with nothing asynchronous inside.
+function withMode(m, fn) { const was = mode; mode = m; try { return fn(); } finally { mode = was; } }
+const canVary = h => !!h && !isVid(h) && !h.grid && (!h.mode || h.mode === 'txt2img');
+const canUpscale = h => !!h && !isVid(h);
+// The current form with the picture's prompt (as Dynamic Prompts picked it, so slots don't re-roll), negative and seed. Four
+// rounds of one picture: each keeps the seed and Forge picks a new variation seed (subseed -1); one by one, no batch to run out of memory.
+function variations(h) {
+  if (!canVary(h)) return;
+  if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
+  const f = readForm();
+  const job = withMode('txt2img', () => snapshot({ prompt: h.prompt, negative: h.negative ?? '', seed: h.seed, subseed: -1,
+    subseedStrength: f.subseedStrength > 0 ? f.subseedStrength : 0.15, batch: 1, script: '' }, 4));
+  if (!job) return;
+  job.body.priv = incog || !!h.incog; // variations of an incognito picture stay incognito
+  Object.assign(job, { per: 0, thumb: stillUrl(h), label: `4 variations · seed ${h.seed} · ${h.prompt.slice(0, 60)}` });
+  start(job); if (running === job) toast('Making 4 variations…');
+}
+// Forge's extras upscaler: the Hires fix upscaler when Forge lists it (not a Latent one), else the first that isn't None.
+function upscaleJob(h) {
+  if (!canUpscale(h)) return;
+  const want = $('#hrUpscaler').value, ok = v => v && v !== 'None' && (lists.ups.length ? lists.ups.includes(v) : !/^Latent/i.test(v));
+  const upscaler = ok(want) ? want : lists.ups.find(v => v !== 'None');
+  if (!upscaler) return toast('Wait until Forge is connected: its list of upscalers is not loaded yet');
+  const [w, hh] = dims(h), job = { id: ++qid, kind: 'upscale', url: '/studio/upscale', body: { file: h.file, time: h.time, scale: 2, upscaler, priv: incog || !!h.incog },
+    count: 1, per: 0, seed: -1, what: 'Upscale', done: 0, thumb: stillUrl(h), label: `Upscale ×2 · ${w * 2} × ${hh * 2} · ${upscaler}` };
+  start(job); if (running === job) toast(`Upscaling with ${upscaler}…`);
+}
+$('#pvVary').onclick = () => variations(shown);
+$('#pvUp').onclick = () => upscaleJob(shown);
+$('#lbVary').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); variations(h); };
+$('#lbUp').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); upscaleJob(h); };
+async function progress() {
+  try {
+    const p = await api('/sdapi/v1/progress'); if (!busy) return; // a late answer must not overwrite "Done"
+    const pct = Math.round((p.progress || 0) * 100), st = p.state || {}, ms = Date.now() - tImg, v = curWhat === 'Clip' && window.Video;
+    // a clip: its frames and size, and the time left from the last clip like it (Forge's guess leaves out model loading and decoding)
+    const left = (v && v.eta(ms)) ?? (p.eta_relative && (!v || st.sampling_step > 0) ? Math.round(p.eta_relative) : 0); // Forge's guess is wild while models load
+    $('#bar').style.width = pct + '%'; document.title = `${pct}% · Forge Studio`;
+    status(`${curWhat} ${curJob} · ${v ? v.what() + ' · ' : ''}step ${st.sampling_step ?? 0}/${st.sampling_steps ?? '?'}${left ? ` · ~${dur(left * 1000)} left` : ''} · ${dur(ms)}`);
+    if (p.current_image) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
+  } catch {}
+}
+$('#generate').onclick = generate;
+// Stop: the running job ends; waiting jobs pause until Resume (nothing starts by surprise).
+$('#stop').onclick = () => {
+  stopReq = true; qPaused = queue.length > 0;
+  api('/sdapi/v1/interrupt', { method: 'POST' }).catch(() => {});
+  toast(qPaused ? `Stopped. ${plural(queue.length, 'job')} waiting: Resume or Clear them in Queue` : 'Stopping…'); syncDock();
+};
+
+// When a batch ends while you are elsewhere: tab title, soft chime, optional desktop notification (Settings).
+const away = () => document.hidden || !document.hasFocus();
+function chime() {
+  try {
+    const ac = new AudioContext(), t = ac.currentTime;
+    for (const [hz, at] of [[660, 0], [880, .16]]) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.value = hz; o.connect(g).connect(ac.destination);
+      g.gain.setValueAtTime(0, t + at); g.gain.linearRampToValueAtTime(.12, t + at + .02); g.gain.exponentialRampToValueAtTime(.0001, t + at + .7);
+      o.start(t + at); o.stop(t + at + .75);
+    }
+    setTimeout(() => ac.close(), 1500);
+  } catch {}
+}
+function announce(msg) {
+  if (!away()) return;
+  document.title = `✓ ${msg} · Forge Studio`;
+  if (store.get('chime', '1') === '1') chime();
+  if (store.get('notify') === '1' && window.Notification?.permission === 'granted') try { new Notification('Forge Studio', { body: msg, icon: 'logo.png' }); } catch {}
+}
+for (const [target, ev] of [[window, 'focus'], [document, 'visibilitychange']]) target.addEventListener(ev, () => { if (!busy && !away()) document.title = 'Forge Studio'; });
+
+// ---------- preview, recent strip, saving ----------
+const unsaved = () => D.history.filter(h => h.saved === false); // auto-save off: kept in Studio's "unsaved" folder until it restarts
+// Closing or reloading the tab with unsaved pictures or queued work: the browser asks first (in its own words).
+addEventListener('beforeunload', e => { if (unsaved().length || running || queue.length) { e.preventDefault(); e.returnValue = ''; } });
+function showResult(en) {
+  shown = en; stripItems = [en, ...stripItems.filter(x => x !== en)].slice(0, 30);
+  drawImages();
+}
+// A new picture that looks broken (corrupt.js: black, rainbow noise, glitter): Forge's model got damaged in memory. Says so at
+// most once per Forge start (forgeInfo.since changes when Forge restarts); never restarts by itself, never deletes the picture.
+let brokenFor = null;
+async function checkBroken(en) {
+  const boot = `${forgeInfo.state} ${forgeInfo.since}`;
+  if (!window.Corrupt || brokenFor === boot) return;
+  try {
+    const img = new Image(); img.src = stillUrl(en); await img.decode();
+    const W = img.naturalWidth, H = img.naturalHeight, c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+    c.width = W; c.height = H; x.drawImage(img, 0, 0);
+    const s = window.Corrupt.shrink(x.getImageData(0, 0, W, H).data, W, H);
+    if (!window.Corrupt.brokenLook(s.px, s.w, s.h) || brokenFor === boot || $('#askDlg').open) return;
+  } catch { return; }
+  brokenFor = boot;
+  const msg = 'This picture looks broken — Forge’s model probably got corrupted in memory. Restarting Forge fixes it.';
+  if (!forgeInfo.managed) return ask(msg + ' Studio did not start this Forge, so close Forge’s own window and start it again.', { title: 'Forge needs a restart', ok: 'OK' });
+  if (await ask(msg, { title: 'Forge needs a restart', ok: 'Restart Forge' })) $('#sForgeRestart').onclick();
+}
+function drawPreview() {
+  const en = shown, n = unsaved().length, img = $('#previewImg'), vid = $('#previewVid'), uns = en?.saved === false;
+  if (en && img.dataset.file !== en.file) { img.dataset.file = en.file; img.src = stillUrl(en); $('#previewEmpty').hidden = true; }
+  if (isVid(en) && vid.dataset.file !== en.file) { vid.dataset.file = en.file; vid.poster = stillUrl(en); vid.src = imgUrl(en.file, en.time); }
+  img.hidden = isVid(en); vid.hidden = !isVid(en); if (!isVid(en) && vid.dataset.file) { vid.dataset.file = ''; vid.removeAttribute('src'); vid.load(); }
+  $('#previewBadge').hidden = !uns && !en?.incog; $('#previewBadge').textContent = en?.incog ? 'Incognito' : 'Unsaved'; $('#previewBadge').classList.toggle('incog', !!en?.incog);
+  $('#pvSave').hidden = !uns; $('#pvSend').hidden = !en; $('#pvVary').hidden = !canVary(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en);
+  $('#pvSaveAll').hidden = n < (uns ? 2 : 1); $('#pvSaveAll').textContent = `Save all unsaved (${n})`;
+  $('#previewInfo').textContent = !en ? '' : uns ? (en.incog ? 'Incognito: not saved. Deleted when Studio closes.' : 'Not saved yet. It disappears when Studio closes.')
+    : [(en.file === justSaved ? 'Saved ✓ ' : '') + fileName(en.file), `seed ${en.seed}`, isVid(en) && `${en.frames} frames, ${(en.frames - 1) / en.fps} s`, en.secs && `made in ${dur(en.secs * 1000)}`].filter(Boolean).join(' · ');
+  $('#strip').innerHTML = stripItems.map((h, i) =>
+    `<button class="thumb${h.saved === false ? ' unsaved' : ''}${h.incog ? ' incog' : ''}${isVid(h) ? ' vid' : ''}" data-i="${i}" title="${isVid(h) ? 'Video · ' : ''}Seed ${esc(h.seed)}${h.incog ? ' · incognito' : h.saved === false ? ' · not saved yet' : ''}"><img loading="lazy" src="${stillUrl(h)}" alt="Recent ${isVid(h) ? 'video' : 'image'}"></button>`).join('');
+  window.Poses?.drawPreview(); // poses.js: the "Redraw in …" button of the two-step pose route
+}
+// Redraw every place that shows gallery entries (after a new image, a save, a favorite…).
+function drawImages() {
+  drawPreview();
+  if (thumbKey(presetThumbs()) !== thumbSig) renderPresets(); // a new picture of a preset, a removed or saved (moved) one
+  if ($('#gallery').classList.contains('on')) renderGallery();
+  if ($('#lightbox').open) drawLb();
+}
+// Save button: the server moves the file into the save folder, so the entry gets a new path.
+async function saveImage(h, quiet) {
+  try {
+    Object.assign(h, await api('/studio/save', { method: 'POST', body: { file: h.file, time: h.time } }));
+    justSaved = h.file;
+    if (!quiet) { toast(`Saved ✓ ${fileName(h.file)}`); drawImages(); }
+    return true;
+  } catch (e) { toast('Could not save: ' + e.message, 'bad'); return false; }
+}
+async function saveAll() {
+  let n = 0;
+  for (const h of unsaved().reverse()) if (await saveImage(h, true)) n++; else break; // oldest first, so numbered names follow the order they were made
+  if (n) toast(`Saved ✓ ${plural(n, 'image')}`);
+  drawImages();
+}
+$('#pvSave').onclick = () => saveImage(shown);
+// The last frame of a video as a PNG data URL ("Continue": chain clips).
+async function lastFrame(url) {
+  const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = url;
+  await new Promise((ok, bad) => { v.onloadedmetadata = ok; v.onerror = bad; });
+  v.currentTime = Math.max(0, v.duration - 0.001);
+  await new Promise((ok, bad) => { v.onseeked = ok; v.onerror = bad; });
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0); v.removeAttribute('src'); v.load();
+  return c.toDataURL('image/png');
+}
+// "Use in Image → Image / Inpaint" under the preview and in an open image.
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-send]'); if (!b) return;
+  const h = b.closest('#lightbox') ? lbItems[lbIndex] : shown; if (!h) return;
+  if ($('#lightbox').open) $('#lightbox').close();
+  if (b.dataset.send === 'pose') return window.Poses.openCopy(stillUrl(h)); // poses.js: copy its pose
+  if (b.dataset.send === 'last') return window.Video.useAsLast(stillUrl(h)); // video.js: First + last frame
+  const chain = b.dataset.send === 'chain', mode = chain ? 'video' : b.dataset.send;
+  let src = stillUrl(h);
+  if (chain) try { src = await lastFrame(imgUrl(h.file, h.time)); } catch { return toast('Could not read the last frame of that video', 'bad'); }
+  show('create'); setMode(mode); if (mode === 'video') window.Video.wantImage();
+  await window.Inpaint.setImage(src);
+  $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  toast(chain ? 'Last frame set as the start image: Generate makes the next clip' : `Start image set: ${MODES[mode]}`);
+});
+$('#pvSaveAll').onclick = saveAll;
+$('#previewImg').onclick = $('#previewVid').onclick = () => { if (shown) openLb(shown, D.history); };
+$('#previewImg').onerror = e => { e.target.removeAttribute('src'); $('#previewEmpty').hidden = false; };
+$('#strip').onclick = e => { const b = e.target.closest('.thumb'); if (b) { shown = stripItems[+b.dataset.i]; drawPreview(); } };
+
+const AUTOSAVE_TIP = $('#autoSave').closest('label').title;
+function syncAutoSave() { // off and locked while incognito (the server keeps it off); back as it was when switched off
+  for (const b of [$('#autoSave'), $('#sAutoSave')]) { b.checked = D.settings.autoSave !== false; b.disabled = incog; b.closest('label').title = incog ? 'Off while incognito' : b.id === 'autoSave' ? AUTOSAVE_TIP : ''; }
+}
+$('#autoSave').onchange = $('#sAutoSave').onchange = async e => {
+  D.settings.autoSave = e.target.checked; syncAutoSave();
+  try { if (await persist('settings')) toast(e.target.checked ? 'Auto-save on' : 'Auto-save off: press Save on the images you want to keep'); }
+  catch (err) { toast('Could not change that: ' + err.message, 'bad'); }
+};
+
+// ---------- gallery ----------
+function galleryItems() {
+  const q = $('#gSearch').value.toLowerCase();
+  return D.history.filter(h => (gFilter === 'all' || (gFilter === 'fav' ? h.fav : gFilter === 'video' ? isVid(h) : h.saved === false)) && (!gAlbum || h.albums?.includes(gAlbum))
+    && (!q || (h.prompt + ' ' + h.preset + ' ' + modeName(h)).toLowerCase().includes(q)));
+}
+const modeName = h => h.mode && h.mode !== 'txt2img' ? MODES[h.mode] || '' : ''; // older entries have no mode: text to image
+const dims = h => { if (h.w) return [h.w, h.h]; const m = /Size: (\d+)x(\d+)/.exec(h.infotext || ''); return m ? [+m[1], +m[2]] : [3, 4]; };
+function dayOf(time) {
+  const d = new Date(time), now = new Date(), mid = x => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const ago = Math.round((mid(now) - mid(d)) / 864e5);
+  return ago === 0 ? 'Today' : ago === 1 ? 'Yesterday'
+    : d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
+}
+function renderGallery() {
+  const n = unsaved().length;
+  if (!n && gFilter === 'unsaved') { gFilter = 'all'; $$('[data-filter]').forEach(x => x.classList.toggle('on', x.dataset.filter === 'all')); }
+  $('#gUnsaved').hidden = $('#gSaveAll').hidden = !n; $('#gUnsaved').textContent = `Unsaved (${n})`; $('#gSaveAll').textContent = `Save all unsaved (${n})`;
+  const all = galleryItems(), items = all.slice(0, 400), days = new Map(), q = $('#gSearch').value;
+  items.forEach((h, i) => { const d = dayOf(h.time); if (!days.has(d)) days.set(d, []); days.get(d).push([h, i]); });
+  $('#grid').innerHTML = [...days].map(([day, list]) => `<h3 class="day">${esc(day)}<span>${list.length}</span></h3><div class="grid">` + list.map(([h, i]) => { const [w, hh] = dims(h); return (
+    `<figure data-i="${i}" tabindex="0" data-tint="${MODES[h.mode] ? h.mode : 'txt2img'}" class="${isVid(h) ? 'vid' : ''}${gSel.has(h) ? ' sel' : ''}"${isVid(h) ? ` data-file="${esc(h.file)}"` : ''}` +
+    `${gSelMode ? ` role="checkbox" aria-checked="${gSel.has(h)}"` : ''} style="--r:${(w / hh).toFixed(3)}"><img loading="lazy" src="${stillUrl(h)}" alt="">` +
+    `<span class="tag mode">${MODES[h.mode] || MODES.txt2img}</span>` +
+    (isVid(h) ? `<span class="vbadge" data-tint="video">${icon('play')}Video · ${(h.frames - 1) / h.fps} s</span>` : '') +
+    (h.incog ? '<span class="badge incog">Incognito</span>' : h.saved === false ? '<span class="badge">Unsaved</span>' : '') +
+    `<button class="heart" aria-pressed="${!!h.fav}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>` +
+    `<figcaption>${modeName(h) ? `${esc(modeName(h))} · ` : ''}${esc(h.preset)} · seed ${esc(h.seed)}</figcaption></figure>`); }).join('') + '</div>').join('');
+  $('#gCount').textContent = all.length ? plural(all.length, 'image') + (all.length > 400 ? ' · showing the newest 400' : '') : '';
+  $('#gEmpty').hidden = all.length > 0;
+  $('#gEmptyTitle').textContent = q ? 'Nothing matches that' : gFilter === 'fav' ? 'No favorites yet' : gFilter === 'video' ? 'No videos yet' : gAlbum ? 'This album is empty' : 'Nothing here yet';
+  $('#gEmptyText').textContent = q ? 'Try a different word, or clear the search.' : gFilter === 'fav' ? 'Press the heart on an image to keep it here.'
+    : gFilter === 'video' ? 'Make one in Create → Video, or press “Animate” under a picture.' : gAlbum ? `Press Select, pick pictures, then Album… → Add to “${gAlbum}”.` : 'Images you generate will land here.';
+  drawAlbums(); drawSel();
+  if (document.activeElement !== $('#gSize')) $('#gSize').value = parseInt(getComputedStyle($('#grid')).getPropertyValue('--gh')) || 250; // the stored size, or the default for this width
+}
+// ---------- gallery: albums, Select mode (many at once), compare, thumbnail size ----------
+const NEW_ALBUM = ' new', EDIT_ALBUM = ' edit'; // album names never start with a space (server.mjs albumName trims them)
+const inAlbum = n => D.history.filter(h => h.albums?.includes(n)).length;
+function drawAlbums() {
+  const a = D.albums || []; if (gAlbum && !a.includes(gAlbum)) gAlbum = '';
+  $('#gAlbum').innerHTML = '<option value="">All pictures</option>' + a.map(n => `<option value="${esc(n)}">${esc(n)} (${inAlbum(n)})</option>`).join('') +
+    `<option value="${NEW_ALBUM}"${incog ? ' disabled' : ''}>New album…${incog ? ' (off while incognito)' : ''}</option>` +
+    (gAlbum ? `<option value="${EDIT_ALBUM}">Rename or delete “${esc(gAlbum)}”…</option>` : '');
+  $('#gAlbum').value = gAlbum;
+}
+const setAlbum = (h, name, on) => { const a = (h.albums || []).filter(x => x !== name); if (on) a.push(name); if (a.length) h.albums = a; else delete h.albums; }; // as server.mjs does
+// POST /studio/bulk with the picked entries' files as they are now. Answers the server's { done, skipped, failed, gone, albums } or null.
+async function bulk(op, hs, extra = {}) {
+  try {
+    const r = await api('/studio/bulk', { method: 'POST', body: { op, files: hs.map(h => ({ file: h.file, time: h.time })), ...extra } });
+    D.albums = r.albums; D.rev = { ...D.rev, albums: r.rev?.albums };
+    return r;
+  } catch (e) { toast(e.message, 'bad'); return null; }
+}
+async function newAlbum(hs) {
+  if (incog) { toast('New albums are off while incognito: the name would be kept'); return ''; }
+  const n = (await ask('Name for the new album:', { input: true, title: 'New album', ok: 'Make it', max: 60 }))?.trim(); if (!n) return '';
+  const r = await bulk('album-new', hs, { album: n }); if (!r) return '';
+  const name = r.albums.at(-1); for (const h of hs) setAlbum(h, name, true);
+  return name;
+}
+async function editAlbum(name) {
+  $('#albumTitle').textContent = `Album “${name}”`; $('#albumName').value = name; $('#albumRename').disabled = incog;
+  $('#albumHint').textContent = `${plural(inAlbum(name), 'picture')}. Deleting the album keeps its pictures in the gallery.${incog ? ' Renaming is off while incognito.' : ''}`;
+  const answer = dlgResult($('#albumDlg')); $('#albumName').select();
+  const v = await answer, to = $('#albumName').value.trim();
+  if (v === 'rename' && !incog && to && to !== name) {
+    if (!await bulk('album-rename', [], { album: name, to })) return;
+    for (const h of D.history) if (h.albums?.includes(name)) h.albums = h.albums.map(x => x === name ? to : x);
+    gAlbum = to; toast(`Album renamed to “${to}”`);
+  } else if (v === 'delete') {
+    if (!await ask(`Delete the album “${name}”? Its ${plural(inAlbum(name), 'picture')} stay in the gallery.`, { danger: true })) return;
+    if (!await bulk('album-delete', [], { album: name })) return;
+    for (const h of D.history) setAlbum(h, name, false);
+    gAlbum = ''; toast(`Album “${name}” deleted; its pictures are still in the gallery`);
+  }
+  renderGallery();
+}
+$('#gAlbum').onchange = async e => {
+  const v = e.target.value;
+  if (v === NEW_ALBUM || v === EDIT_ALBUM) {
+    e.target.value = gAlbum;
+    if (v === EDIT_ALBUM) return editAlbum(gAlbum);
+    const n = await newAlbum([]); if (n) { gAlbum = n; toast(`Album “${n}” made: press Select, pick pictures, then Album…`); }
+  } else gAlbum = v;
+  renderGallery();
+};
+// Select mode: a click picks a picture instead of opening it, Shift+click the ones between, Esc leaves.
+const selected = () => { const on = new Set(galleryItems()); return [...gSel].filter(h => on.has(h)); }; // what is on show only: not one removed meanwhile, nor one another album, filter or search hides
+function setSelMode(on) {
+  gSelMode = on; gSel.clear(); gAnchor = null;
+  $('#gallery').toggleAttribute('data-sel', on); $('#gSelect').setAttribute('aria-pressed', on); $('#gSelect').classList.toggle('on', on);
+  renderGallery();
+}
+function drawSel() {
+  const hs = selected(), n = hs.length;
+  $('#selBar').hidden = !gSelMode;
+  $('#selCount').textContent = n ? `${n} selected` : 'Click pictures to pick them';
+  for (const b of ['#selFav', '#selAlbum', '#selExport', '#selForget', '#selDelete']) $(b).disabled = !n;
+  $('#selFav').innerHTML = icon('heart') + (n && hs.every(h => h.fav) ? 'Unfavorite' : 'Favorite');
+  $('#selCmp').disabled = n < 2 || n > 4 || hs.some(isVid);
+}
+function markSel(items = galleryItems()) {
+  for (const fg of $$('#grid figure')) { const on = gSel.has(items[+fg.dataset.i]); fg.classList.toggle('sel', on); fg.setAttribute('aria-checked', on); }
+  drawSel();
+}
+function pick(items, i, range) {
+  const h = items[i], a = items.indexOf(gAnchor);
+  if (range && a >= 0) for (const x of items.slice(Math.min(a, i), Math.max(a, i) + 1)) gSel.add(x);
+  else { if (gSel.has(h)) gSel.delete(h); else gSel.add(h); gAnchor = h; }
+  markSel(items);
+}
+// After an action: the entries are already updated in place; the selection empties, Select mode stays on.
+function doneSel(msg, r) { gSel.clear(); gAnchor = null; drawImages(); toast(msg + (r?.skipped ? ` (${r.skipped} no longer in the gallery)` : '')); }
+function dropGone(files) { // entries the server took out of the gallery
+  const gone = new Set(files), out = h => gone.has(h.file);
+  D.history = D.history.filter(h => !out(h)); stripItems = stripItems.filter(h => !out(h)); if (shown && out(shown)) shown = stripItems[0] || null;
+}
+const neverSaved = n => !n ? '' : `\n\n${n === 1 ? 'One of them was' : `${n} of them were`} never saved and will be gone for good.`;
+const someNames = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
+$('#gSelect').onclick = () => setSelMode(!gSelMode);
+$('#selDone').onclick = () => setSelMode(false);
+$('#selAll').onclick = () => { for (const h of galleryItems().slice(0, 400)) gSel.add(h); markSel(); }; // the tiles drawn (the newest 400)
+$('#selFav').onclick = async () => {
+  const hs = selected(), fav = !hs.every(h => h.fav), r = await bulk(fav ? 'fav' : 'unfav', hs); if (!r) return;
+  for (const h of hs) h.fav = fav;
+  doneSel(`${fav ? 'Favorited' : 'Unfavorited'} ${plural(r.done, 'picture')}`, r);
+};
+$('#selAlbum').onclick = e => {
+  const hs = selected(), pop = $('#albumMenu');
+  pop.innerHTML = `<h3>${esc(plural(hs.length, 'picture'))}</h3>` + (D.albums || []).map(n => { const all = hs.every(h => h.albums?.includes(n));
+    return `<button data-album="${esc(n)}" data-add="${!all}"${all ? ' class="on"' : ''}>${icon(all ? 'check' : 'plus')}${esc(all ? `Take out of “${n}”` : `Add to “${n}”`)}</button>`; }).join('') +
+    `<button data-new${incog ? ' disabled' : ''}>${icon('plus')}New album…</button>` + (incog ? '<p class="hint">New albums are off while incognito: the name would be kept.</p>' : '');
+  try { pop.showPopover(); } catch {}
+  placePop(pop, e.currentTarget, true);
+};
+$('#albumMenu').onclick = async e => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  $('#albumMenu').hidePopover();
+  const hs = selected();
+  if ('new' in b.dataset) { const n = await newAlbum(hs); if (n) doneSel(`Album “${n}” made with ${plural(hs.length, 'picture')}`); return; }
+  const n = b.dataset.album, add = b.dataset.add === 'true', r = await bulk(add ? 'album-add' : 'album-remove', hs, { album: n }); if (!r) return;
+  for (const h of hs) setAlbum(h, n, add);
+  doneSel(`${plural(r.done, 'picture')} ${add ? 'added to' : 'taken out of'} “${n}”`, r);
+};
+$('#selExport').onclick = async () => {
+  const hs = selected(), s = D.settings, base = String(s.saveFolder || '').replace(/\\[^\\]*\[.*$/, ''); // the save folder up to its first [token]
+  const folder = (await ask(`Copy ${plural(hs.length, 'picture')} into this folder (a video as its mp4). Nothing there is overwritten: a name that is taken gets a number.`,
+    { input: true, title: 'Export', ok: 'Copy', max: 400, value: s.exportFolder || (base ? base.replace(/\\$/, '') + '\\Export' : '') }))?.trim();
+  if (!folder) return;
+  const r = await bulk('export', hs, { folder }); if (!r) return;
+  D.settings.exportFolder = folder; // the server keeps it (not while incognito)
+  doneSel(`Copied ${plural(r.done, 'picture')} to ${folder}`, r);
+  if (r.failed.length) toast(`Could not copy ${someNames(r.failed)}`, 'bad');
+};
+$('#selForget').onclick = async () => {
+  const hs = selected(), temp = hs.filter(h => h.saved === false).length;
+  if (!await ask(`Remove ${plural(hs.length, 'picture')} from the gallery? ${hs.length === 1 ? 'Its file stays' : 'Their files stay'} in your folder.${neverSaved(temp)}`, { ok: 'Remove', danger: temp > 0 })) return;
+  const r = await bulk('forget', hs); if (!r) return;
+  dropGone(r.gone); doneSel(`Removed ${plural(r.done, 'picture')} from the gallery`, r);
+};
+$('#selDelete').onclick = async () => {
+  const hs = selected(), temp = hs.filter(h => h.saved === false).length;
+  if (!await ask(`Move ${plural(hs.length, 'picture')} to the Windows Recycle Bin? You can put ${hs.length === 1 ? 'it' : 'them'} back from there. Files on a USB stick or network drive have no Recycle Bin, so they are left alone.` +
+    neverSaved(temp), { title: 'Delete files', ok: 'Move to Recycle Bin', danger: true })) return;
+  const r = await bulk('recycle', hs); if (!r) return;
+  dropGone(r.gone); doneSel(`${plural(r.done, 'picture')} deleted${r.done - temp > 0 ? `: ${r.done - temp === 1 ? 'it is' : 'they are'} in the Recycle Bin` : ''}`, r);
+  if (r.failed.length) toast(`Not deleted: ${someNames(r.failed)}${r.why ? ` (${r.why})` : ''}`, 'bad');
+};
+// Compare: 2-4 pictures in equal boxes, two also with a slider; under them the settings that differ (pnginfo.js infoDiff).
+$('#selCmp').onclick = () => {
+  const hs = selected(), two = hs.length === 2;
+  const cap = (h, i) => `<b>${i + 1}</b> ${esc([h.preset || 'custom', `seed ${h.seed}`, (h.w || /Size: \d/.test(h.infotext || '')) && dims(h).join(' × ')].filter(Boolean).join(' · '))}`;
+  $('#cmpGrid').style.setProperty('--n', hs.length);
+  $('#cmpGrid').innerHTML = hs.map((h, i) => `<figure><img src="${stillUrl(h)}" alt="Picture ${i + 1}"><figcaption>${cap(h, i)}</figcaption></figure>`).join('');
+  $('#cmpMode').hidden = !two; setCmp('side');
+  if (two) { $('#cmpA').src = stillUrl(hs[0]); $('#cmpB').src = stillUrl(hs[1]); $('#cmpCaps').innerHTML = `<span>${cap(hs[0], 0)}</span><span>${cap(hs[1], 1)}</span>`; }
+  const { rows, compared } = window.PngInfo.infoDiff(hs.map(h => h.infotext || ''));
+  const cell = (r, i) => !hs[i].infotext ? '<td class="hint">no settings stored</td>'
+    : `<td>${r.parts ? r.parts[i].map(([p, m]) => m ? `<mark>${esc(p)}</mark>` : esc(p)).join('') : r.values[i] === undefined ? '<span class="hint">not set</span>' : esc(r.values[i])}</td>`;
+  $('#cmpDiff').innerHTML = !rows.length ? `<p class="hint">${compared < 2 ? 'Fewer than two of these pictures have their settings stored, so there is nothing to compare.' : 'Nothing differs: the stored settings are the same in all of them.'}</p>`
+    : `<div class="cmpwrap"><table class="cmptable"><thead><tr><th></th>${hs.map((_, i) => `<th>${i + 1}</th>`).join('')}</tr></thead><tbody>` +
+      rows.map(r => `<tr><th>${esc(r.key)}</th>${hs.map((_, i) => cell(r, i)).join('')}</tr>`).join('') + '</tbody></table></div>';
+  $('#cmpDlg').showModal();
+};
+function setCmp(m) {
+  $$('#cmpMode button').forEach(b => { b.classList.toggle('on', b.dataset.v === m); b.setAttribute('aria-pressed', b.dataset.v === m); });
+  $('#cmpGrid').hidden = m === 'slide'; $('#cmpSlide').hidden = m !== 'slide';
+}
+$('#cmpMode').onclick = e => { const b = e.target.closest('button'); if (b) setCmp(b.dataset.v); };
+$('#cmpCut').oninput = e => $('#cmpSlide').style.setProperty('--cut', e.target.value + '%');
+// Thumbnail size: --gh on #grid (style.css holds the default, smaller on phones); store key gh.
+$('#gSize').oninput = e => { $('#grid').style.setProperty('--gh', e.target.value + 'px'); store.set('gh', e.target.value); };
+{ const v = +store.get('gh'); if (v >= 120 && v <= 480) $('#grid').style.setProperty('--gh', v + 'px'); }
+// Videos play (muted, looping) while the pointer is over them (not in Select mode).
+$('#grid').addEventListener('pointerover', e => {
+  const fg = !gSelMode && e.target.closest('figure.vid'); if (!fg || fg.querySelector('video')) return;
+  const v = Object.assign(document.createElement('video'), { muted: true, loop: true, playsInline: true, autoplay: true, src: imgUrl(fg.dataset.file) });
+  fg.querySelector('img').after(v);
+});
+$('#grid').addEventListener('pointerout', e => { const fg = e.target.closest('figure.vid'); if (fg && !fg.contains(e.relatedTarget)) fg.querySelector('video')?.remove(); });
+async function toggleFav(h, btn) {
+  h.fav = !h.fav;
+  if (btn && gFilter !== 'fav') btn.setAttribute('aria-pressed', h.fav); else drawImages(); // in place: no need to rebuild the whole grid
+  try { await api('/studio/fav', { method: 'POST', body: { file: h.file, time: h.time, fav: h.fav } }); } catch (e) { toast('Could not save the favorite: ' + e.message, 'bad'); }
+}
+$('#grid').onclick = e => {
+  const fg = e.target.closest('figure'); if (!fg) return;
+  const items = galleryItems(), h = items[+fg.dataset.i], heart = e.target.closest('.heart');
+  if (gSelMode) pick(items, +fg.dataset.i, e.shiftKey); else if (heart) toggleFav(h, heart); else openLb(h);
+};
+$$('[data-filter]').forEach(b => b.onclick = () => { gFilter = b.dataset.filter; $$('[data-filter]').forEach(x => x.classList.toggle('on', x === b)); renderGallery(); });
+$('#gSearch').oninput = renderGallery;
+$('#gSaveAll').onclick = saveAll;
+$('#gOpen').onclick = $('#sOpen').onclick = () => api('/studio/open', { method: 'POST', body: {} });
+
+// ---------- lightbox ----------
+function openLb(en, list = galleryItems()) {
+  lbItems = list; lbIndex = lbItems.indexOf(en);
+  if (lbIndex < 0) { lbItems = [en]; lbIndex = 0; }
+  drawLb(); if (!$('#lightbox').open) $('#lightbox').showModal();
+}
+function drawLb() {
+  const h = lbItems[lbIndex], uns = h.saved === false, img = $('#lbImg'), vid = $('#lbVid');
+  if (img.dataset.file !== h.file) { img.dataset.file = h.file; img.src = stillUrl(h); }
+  if (isVid(h) && vid.dataset.file !== h.file) { vid.dataset.file = h.file; vid.poster = stillUrl(h); vid.src = imgUrl(h.file, h.time); }
+  if (!isVid(h)) stopLbVid();
+  img.hidden = isVid(h); vid.hidden = !isVid(h); $('#lightbox [data-send="chain"]').hidden = !isVid(h);
+  $('#lbTitle').textContent = h.preset || 'custom';
+  $('#lbMeta').textContent = [modeName(h), h.upscaled && `upscaled ×${h.upscaled.by} with ${h.upscaled.with}`, new Date(h.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), `seed ${h.seed}`, h.secs && `made in ${dur(h.secs * 1000)}`,
+    isVid(h) ? `${h.w} × ${h.h} · ${h.frames} frames, ${(h.frames - 1) / h.fps} s at ${h.fps} fps`
+      : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
+  window.Video?.drawExports(h);
+  $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);
+  $('#lbSave').hidden = !uns; $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns;
+  $('#lbUnsaved').textContent = !h.incog ? 'Not saved yet. It disappears when Studio closes.' : uns ? 'Incognito: not saved. Deleted when Studio closes.' : 'Incognito: the file stays in your folder; the gallery forgets it when Studio closes.';
+  $('#lbPrompt').textContent = h.prompt; $('#lbInfo').textContent = h.infotext || h.prompt;
+  $('#lbFile').textContent = uns ? '' : (h.file === justSaved ? 'Saved ✓ ' : '') + h.file;
+  $('#lbCount').textContent = `${lbIndex + 1} / ${lbItems.length}`;
+  $('#lbPrev').hidden = $('#lbNext').hidden = $('#lbCount').hidden = lbItems.length < 2;
+}
+function stopLbVid() { const v = $('#lbVid'); if (v.dataset.file) { v.dataset.file = ''; v.removeAttribute('src'); v.load(); } }
+$('#lightbox').addEventListener('close', stopLbVid);
+const lbStep = n => { lbIndex = (lbIndex + n + lbItems.length) % lbItems.length; drawLb(); };
+$('#lbImg').onload = () => { if ($('#lightbox').open) drawLb(); };
+$('#lbFav').onclick = () => toggleFav(lbItems[lbIndex]);
+$('#lbSave').onclick = () => saveImage(lbItems[lbIndex]);
+$('#lbCopy').onclick = () => copy(lbItems[lbIndex].prompt, 'Prompt');
+$('#lbOpen').onclick = () => api('/studio/open', { method: 'POST', body: { file: lbItems[lbIndex].file } });
+$('#lbPrev').onclick = () => lbStep(-1);
+$('#lbNext').onclick = () => lbStep(1);
+$('#lbUse').onclick = () => { const h = lbItems[lbIndex]; window.Undo?.mark('Used a gallery picture’s prompt'); writeForm({ prompt: h.prompt, negative: h.negative }); $('#lightbox').close(); show('create'); toast('Prompt loaded'); };
+$('#lbSeed').onclick = () => { const h = lbItems[lbIndex]; window.Undo?.mark('Used a gallery picture’s prompt and seed'); writeForm({ prompt: h.prompt, negative: h.negative, seed: h.seed }); $('#lightbox').close(); show('create'); toast('Prompt and seed loaded'); };
+$('#lbForget').onclick = async () => {
+  const h = lbItems[lbIndex];
+  if (!await (h.saved === false
+    ? ask('Delete this unsaved image? It was never saved to your folder, so it will be gone for good.', { danger: true })
+    : ask('Remove this image from the gallery? The file stays in your folder.', { ok: 'Remove' }))) return;
+  D.history = D.history.filter(x => x !== h); stripItems = stripItems.filter(x => x !== h); if (shown === h) shown = stripItems[0] || null;
+  await api('/studio/forget', { method: 'POST', body: { file: h.file, time: h.time } });
+  $('#lightbox').close(); drawImages();
+};
+
+// ---------- incognito: the server keeps settings and new pictures in memory (server.mjs), store keeps its writes in mem ----------
+// Switching never touches the form: what is on screen stays, in both directions.
+let incog = false, incogAsked = false, forgeNoHistory = false;
+const incogTold = new Set(); // which "what a save means in incognito" notes were shown since it was switched on
+const INCOG_TEXT = 'While incognito is on, Studio remembers nothing new:\n\n• New pictures are never auto-saved and are deleted when Studio closes. Press Save on one to keep its file.\n• Settings, the form, layout, theme and recent prompts you change now are forgotten. Switching off brings your settings and auto-save back as they were.\n• Presets, saved prompts and poses you save yourself are still kept.\n\nWhat is on screen stays as it is.';
+const FORGE_TRACE = 'This Forge was not started by Studio, so it still writes your last prompt to params.txt in its folder and shows prompts in its own window. Studio never changes Forge’s files. A Forge that Studio starts does not write params.txt.';
+function setIncog(on) {
+  on = !!on;
+  if (incog && !on) for (const k of store.mem.keys()) if (k !== 'imageForm') store.mem.delete(k); // the stored values count again; imageForm is Video's copy of what is on screen
+  if (on && !incog) incogTold.clear();
+  incog = store.priv = on;
+  document.documentElement.toggleAttribute('data-incog', on);
+  $('#incogBtn').setAttribute('aria-pressed', on); $('#incogBtn').title = on ? 'Incognito is on: press to switch it off' : 'Incognito: Studio remembers nothing new';
+  $('#incogBadge').hidden = !on; $('#sIncog').checked = on;
+  syncAutoSave(); drawAlbums(); // New album is off while incognito
+}
+// Forge's own traces: does it run with --no-prompt-history? Its cmd-flags answers 500 when --port was given; the flags are in that error's text too.
+async function readFlags() {
+  // A Forge that Studio started: its own record says (and cmd-flags would only print a long error into Forge's log).
+  if (forgeInfo.managed) forgeNoHistory = /--no-prompt-history/.test(forgeInfo.args || '');
+  else try { forgeNoHistory = /["']no_prompt_history["']\s*:\s*true/i.test(await (await fetch('/sdapi/v1/cmd-flags')).text()); } catch {}
+  $('#sIncogForge').textContent = forgeNoHistory ? 'Forge runs with --no-prompt-history, so it does not write your prompt to params.txt.' : FORGE_TRACE;
+}
+async function switchIncog(on) {
+  if (on && !incogAsked) { // the first time in this page: what it does
+    if (!await ask(INCOG_TEXT + (forgeNoHistory ? '' : '\n\n' + FORGE_TRACE), { title: 'Switch incognito on?', ok: 'Switch on' })) return setIncog(incog);
+    incogAsked = true;
+  }
+  try { takeData(await api('/studio/incognito', { method: 'POST', body: { on } })); }
+  catch (e) { setIncog(incog); return toast('Could not switch incognito: ' + e.message, 'bad'); }
+  toast(on ? 'Incognito on: nothing new is remembered until you switch it off' : 'Incognito off. What is on screen is remembered again from now on.');
+}
+$('#incogBtn').onclick = () => switchIncog(!incog);
+$('#sIncog').onchange = e => switchIncog(e.target.checked);
+$('#sIncogPurge').onclick = async () => {
+  const gone = h => h.incog && h.saved === false, n = D.history.filter(gone).length;
+  if (!n) return toast('No unsaved incognito pictures');
+  if (!await ask(`Delete ${plural(n, 'incognito picture')} now? They were never saved, so they will be gone for good.`, { danger: true })) return;
+  try { await api('/studio/incognito', { method: 'POST', body: { purge: true } }); } catch (e) { return toast('Could not delete them: ' + e.message, 'bad'); }
+  D.history = D.history.filter(h => !gone(h)); stripItems = stripItems.filter(h => !gone(h)); if (shown && gone(shown)) shown = stripItems[0] || null;
+  drawImages(); toast(`Deleted ${plural(n, 'incognito picture')}`);
+};
+
+// ---------- recent prompts (recent.js): browser storage "recent", plus a second list in page memory for incognito ----------
+let recentMem = [], recentShown = [];
+function recentStored() { try { const l = JSON.parse(store.get('recent') || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } }
+function addRecentPrompt(f, priv = incog) { // priv: the job was queued in incognito. Never "the shown list + 1 → storage": the incognito ones would go to storage with it
+  if (!window.Recent || !f?.prompt?.trim()) return;
+  const e = { prompt: f.prompt, negative: f.negative || '', at: Date.now() };
+  if (priv || incog) recentMem = Recent.addRecent(recentMem, { ...e, priv: true });
+  else store.set('recent', JSON.stringify(Recent.addRecent(recentStored(), e)));
+}
+const ago = t => { const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+function drawRecent() {
+  recentShown = window.Recent ? Recent.mergeRecent(recentStored(), recentMem) : [];
+  $('#recentPop').innerHTML = '<h3>Recent prompts</h3>' + (recentShown.map((r, i) => `<button data-r="${i}"><span class="rtext">${esc(r.prompt.slice(0, 80))}${r.prompt.length > 80 ? '…' : ''}</span>` +
+    `<span class="hint">${ago(r.at)}${r.priv ? ' · incognito' : ''}</span></button>`).join('') || '<p class="hint">Prompts you generate with show up here.</p>') +
+    (recentShown.length ? '<button data-clear class="danger">Clear list</button>' : '');
+}
+$('#recentPop').addEventListener('beforetoggle', e => { if (e.newState === 'open') drawRecent(); });
+$('#recentPop').addEventListener('toggle', e => { if (e.newState === 'open') placePop($('#recentPop'), $('#recentBtn')); });
+$('#recentPop').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $('#recentPop').hidePopover();
+  if ('clear' in b.dataset) { recentMem = []; store.mem.delete('recent'); try { localStorage.removeItem('recent'); } catch {} return toast('Recent prompts cleared'); }
+  const r = recentShown[+b.dataset.r]; if (!r) return;
+  window.Undo?.mark('Loaded a recent prompt'); writeForm({ prompt: r.prompt, negative: r.negative }); toast('Recent prompt loaded');
+};
+
+// ---------- settings ----------
+let sReplace = 'Number Suffix';
+function renderSettings() {
+  $('#sFolder').value = D.settings.saveFolder; $('#sName').value = D.settings.filenamePattern; sReplace = D.settings.replaceAction;
+  $$('#sReplace button').forEach(b => b.classList.toggle('on', b.dataset.v === sReplace)); example(); syncAutoSave();
+  $$('#sStartup button').forEach(b => b.classList.toggle('on', b.dataset.v === (D.settings.startup || 'continue')));
+  $('#sChime').checked = store.get('chime', '1') === '1'; $('#sTags').checked = store.get('tags', '1') === '1';
+  $('#sNotify').checked = store.get('notify') === '1' && window.Notification?.permission === 'granted';
+  window.Civitai?.keyState(); // civitai.js: whether an API key is saved
+  renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeRun(); pollForgeLog();
+}
+function example() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  const fill = s => s.replace(/\[date\]/g, `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`).replace(/\[time\]/g, `${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`)
+    .replace(/\[seed\]/g, '123456789').replace(/\[preset\]/g, 'Portrait').replace(/\[model\]/g, 'myModel_v1');
+  const base = fill($('#sFolder').value) + '\\' + fill($('#sName').value);
+  $('#sExample').textContent = 'Example: ' + base + '.png' + (sReplace === 'Override' ? '  (replaced if it exists)' : `  → ${fill($('#sName').value)}-1.png if taken`);
+}
+$('#sReplace').onclick = e => { const b = e.target.closest('button'); if (!b) return; sReplace = b.dataset.v; $$('#sReplace button').forEach(x => x.classList.toggle('on', x === b)); example(); };
+$('#sFolder').oninput = $('#sName').oninput = example;
+$('#sSave').onclick = async () => {
+  const folder = $('#sFolder').value.trim(), name = $('#sName').value.trim();
+  if (!folder || !name) return toast('Folder and file name can’t be empty', 'bad');
+  D.settings = { ...D.settings, saveFolder: folder, filenamePattern: name, replaceAction: sReplace };
+  try { if (await persist('settings')) toast('Settings saved ✓'); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
+};
+$('#sStartup').onclick = async e => { // saved right away, like the auto-save switch
+  const b = e.target.closest('button'); if (!b) return;
+  D.settings.startup = b.dataset.v; renderSettings();
+  try { if (await persist('settings')) toast(b.dataset.v === 'blank' ? 'Studio will open blank' : 'Studio will continue where you left off'); } catch (err) { toast('Could not save: ' + err.message, 'bad'); }
+};
+$('#sChime').onchange = e => store.set('chime', e.target.checked ? '1' : '0');
+$('#sTags').onchange = e => store.set('tags', e.target.checked ? '1' : '0'); // prompttools.js reads it at every key
+$('#sChimeTest').onclick = e => { e.preventDefault(); chime(); };
+$('#sNotify').onchange = async e => {
+  const box = e.target;
+  if (box.checked && (!window.Notification || await Notification.requestPermission() !== 'granted')) { box.checked = false; toast('Your browser is blocking notifications for this page', 'bad'); }
+  store.set('notify', box.checked ? '1' : '0');
+};
+
+// ---------- Forge's folder (server.mjs /studio/forge-dir): Settings → Forge and the welcome guide's first step (p: 's' or 'w') ----------
+// The server checks every folder (on this PC, Forge's start files in it) and keeps it; "Found Forge at" comes from Forge's own answer.
+async function drawForgeDir(p, fresh) {
+  let i; try { i = await api('/studio/forge-dir'); } catch { return; }
+  const box = $(`#${p}ForgeDir`), state = $(`#${p}ForgeState`), env = i.from === 'env', same = i.suggestion && i.suggestion.toLowerCase() === i.dir.toLowerCase();
+  if (fresh || document.activeElement !== box) box.value = i.dir; // not while typing in it
+  box.readOnly = env; $(`#${p}ForgeSet`).hidden = env;
+  state.className = 'hint' + (i.ok ? '' : ' bad');
+  state.textContent = env ? `Set by the launcher (FORGE_DIR), so it can’t be changed here.${i.ok ? '' : ' ' + i.why}`
+    : !i.ok ? i.why : same ? '✓ This is the Forge that is running.' : '✓ Forge’s folder.';
+  $(`#${p}Found`).hidden = env || !i.suggestion || same; $(`#${p}FoundDir`).textContent = i.suggestion;
+}
+async function setForgeDir(p, dir) {
+  try { await api('/studio/forge-dir', { method: 'POST', body: { dir: dir.trim() } }); }
+  catch (e) { const st = $(`#${p}ForgeState`); st.className = 'hint bad'; st.textContent = e.message; return; }
+  await drawForgeDir(p, true); toast('Forge’s folder is set');
+  if (forgeUp) loadLists().then(() => { if ($('#settings').classList.contains('on')) renderModels(); }, () => {}); // model types and previews from the new folder
+}
+for (const p of ['s', 'w']) {
+  $(`#${p}ForgeSet`).onclick = () => setForgeDir(p, $(`#${p}ForgeDir`).value);
+  $(`#${p}FoundUse`).onclick = () => setForgeDir(p, $(`#${p}FoundDir`).textContent);
+  $(`#${p}ForgeDir`).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); setForgeDir(p, e.target.value); } }; // Enter in the guide's form would Skip
+}
+
+// ---------- first-run welcome: 1 Forge, 2 save folder, 3 model type and a first picture ----------
+// settings.welcome: only default-data.json has it (a fresh install); existing data never got it, so nobody with data sees this.
+// Finish or "Don't show this again" stores welcome: false; Skip (or Esc) alone shows it again at the next start.
+let wStep = 1;
+function drawWelcome() {
+  $$('#welcomeDlg .wstep').forEach(s => { s.hidden = +s.dataset.step !== wStep; });
+  $('#wCount').textContent = `Step ${wStep} of 3`;
+  $('#wBack').hidden = wStep === 1; $('#wNext').hidden = wStep === 3; $('#wFinish').hidden = wStep !== 3;
+  $('#wForgeOff').hidden = forgeUp;
+  const types = listed ? [...$('#arch').options].filter(o => o.value) : [], cur = $('#arch').value;
+  $('#wTypes').innerHTML = types.map(o => `<button type="button" class="ghost${o.value === cur ? ' on' : ''}" data-a="${esc(o.value)}">${esc(o.textContent)}</button>`).join('');
+  $('#wTypesWait').hidden = types.length > 0; // setForge() draws again once Forge is up
+}
+async function openWelcome() {
+  wStep = 1; $('#wNever').checked = false; $('#wFolderState').textContent = '';
+  $('#wFolder').value = D.saveSuggestion || D.settings.saveFolder || '';
+  drawWelcome(); drawForgeDir('w', true);
+  const v = await dlgResult($('#welcomeDlg'));
+  if ((v === 'finish' || $('#wNever').checked) && D.settings.welcome !== false) {
+    D.settings = { ...D.settings, welcome: false };
+    try { await persist('settings'); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
+  }
+  if (v === 'finish') firstPicture();
+}
+async function wSaveFolder() { // Next on step 2: saved like Settings → Saving (the server refuses network folders)
+  const f = $('#wFolder').value.trim(), st = $('#wFolderState');
+  if (!f) { st.textContent = 'Type a folder, like D:\\Pictures\\Forge Studio'; return false; }
+  if (f === D.settings.saveFolder) return true;
+  const was = D.settings; D.settings = { ...was, saveFolder: f };
+  try { if (await persist('settings')) { st.textContent = ''; return true; } } catch (e) { D.settings = was; st.textContent = e.message; }
+  return false;
+}
+$('#wNext').onclick = async () => { if (wStep === 2 && !await wSaveFolder()) return; wStep = Math.min(3, wStep + 1); drawWelcome(); };
+$('#wBack').onclick = () => { wStep = Math.max(1, wStep - 1); drawWelcome(); };
+$('#wFolder').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#wNext').click(); } };
+$('#wTypes').onclick = e => { // what picking it in the Model section does
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  $('#arch').value = b.dataset.a; $('#arch').dispatchEvent(new Event('change', { bubbles: true })); drawWelcome();
+};
+function firstPicture() {
+  setPanel('simple'); show('create');
+  if (!$('#prompt').value.trim()) { window.Undo?.mark('Example prompt'); writeForm({ prompt: 'a cozy cottage in a flower meadow, soft morning light, warm colors, detailed, high quality' }); remember(); }
+  $('#prompt').focus();
+  const g = $('#generate'); g.classList.add('pointme'); setTimeout(() => g.classList.remove('pointme'), 4000);
+  toast('Press Generate (or Ctrl+Enter) to make your first picture');
+}
+$('#sWelcome').onclick = openWelcome;
+
+// ---------- About and updates (server.mjs updateState): the version, and GitHub's newest release when Studio has a repository set ----------
+let upd = { current: '' };
+async function checkUpdates(op) { // op 'check': now, with the reason when it fails (the daily check at start fails silently)
+  try { upd = await api('/studio/update', op ? { method: 'POST', body: { op } } : {}); }
+  catch (e) { if (op) { $('#sUpdState').textContent = 'Could not check: ' + e.message; toast('Could not check for updates: ' + e.message, 'bad'); } return; }
+  drawUpdates();
+  if (op) toast(upd.newer ? `Update available: ${upd.latest.tag}` : 'Studio is up to date');
+}
+function drawUpdates() {
+  const l = upd.latest, note = !!(upd.enabled && upd.newer && store.get('updateSeen') !== l.tag); // Later: not again for that version
+  $('#sVersion').textContent = upd.current;
+  $('#sUpd').hidden = !upd.repo;
+  $('#sUpdates').checked = D.settings.updates !== false;
+  $('#sUpdCheck').disabled = !upd.enabled; $('#sUpdShow').hidden = !(upd.enabled && l);
+  $('#sUpdState').textContent = !upd.enabled ? 'Off: Studio does not ask GitHub.' : !l ? 'Not checked yet.'
+    : `${upd.newer ? `Update available: ${l.tag}.` : `Up to date (newest release: ${l.tag}).`} Checked ${new Date(upd.checked).toLocaleString()}.`;
+  $('#updNote').hidden = !note; $('#updNoteText').textContent = note ? `Update available: ${l.tag}` : '';
+  $('nav [data-view="settings"]').classList.toggle('upd', note);
+  $('#stabs [data-tab="about"]').classList.toggle('upd', !!(upd.enabled && upd.newer)); // stays while an update exists, dismissed or not
+}
+async function openUpdate() {
+  const l = upd.latest; if (!l) return;
+  const pull = !!(upd.newer && upd.canPull);
+  $('#updTitle').textContent = upd.newer ? `Update available: ${l.tag}` : `Newest release: ${l.tag}`;
+  $('#updWhat').textContent = [l.name !== l.tag && l.name, l.published && new Date(l.published).toLocaleDateString(), `You have ${upd.current}`].filter(Boolean).join(' · ');
+  $('#updNotes').textContent = l.notes.trim() || 'No release notes.'; // plain text, never HTML
+  $('#updPull').hidden = !pull; $('#updLink').hidden = pull;
+  $('#updHow').textContent = pull ? 'Update now runs “git pull” in Studio’s folder. Your settings, presets and pictures stay as they are.' : '';
+  $('#updHow').hidden = !pull;
+  const v = await dlgResult($('#updDlg'));
+  if (v === 'later') { store.set('updateSeen', l.tag); drawUpdates(); }
+  if (v !== 'pull') return;
+  $('#sUpdState').textContent = 'Updating…';
+  try {
+    const r = await api('/studio/update', { method: 'POST', body: { op: 'pull' } });
+    const lines = r.output.split('\n').map(x => x.trim()).filter(Boolean); // git's own reason: its fatal / error line, else its first line
+    if (!r.ok) throw new Error(lines.find(x => /^(fatal|error):/.test(x)) || lines[0] || 'git pull did not work');
+    store.set('updateSeen', l.tag); drawUpdates();
+    $('#sUpdState').textContent = 'Updated. Close Studio and start it again to finish.';
+    await ask('Updated. Close Studio and start it again to finish.', { title: 'Updated', ok: 'OK' });
+  } catch (e) { $('#sUpdState').textContent = 'The update did not work: ' + e.message; toast('The update did not work: ' + e.message, 'bad'); }
+}
+$('#updLink').onclick = () => { window.open(upd.latest.url, '_blank', 'noopener,noreferrer'); $('#updDlg').close(); };
+$('#sUpdShow').onclick = $('#updOpen').onclick = openUpdate;
+$('#updClose').onclick = () => { store.set('updateSeen', upd.latest.tag); drawUpdates(); };
+$('#sUpdCheck').onclick = () => checkUpdates('check');
+$('#sUpdates').onchange = async e => {
+  D.settings = { ...D.settings, updates: e.target.checked };
+  try { if (await persist('settings')) await checkUpdates(); } catch (err) { toast('Could not save: ' + err.message, 'bad'); }
+};
+
+// ---------- Appearance: a custom background (settings.background; the picture is a file the server names) ----------
+// <html data-bg="default | color | gradient | image"> and data-glass, plus --bgx-* for style.css. The head script of index.html
+// applies the last values (store 'bgCss') before the page paints.
+const BG0 = { kind: 'default', color: '#f4d9e6', c1: '#ffd6e7', c2: '#cfe3ff', angle: 135, fit: 'cover', blur: 0, dim: .35, glass: false };
+const bgNow = () => ({ ...BG0, ...D.settings?.background });
+function applyBackground(b = bgNow()) {
+  const h = document.documentElement, pic = b.kind === 'image' && b.file;
+  const image = b.kind === 'color' ? `linear-gradient(${b.color}, ${b.color})` : b.kind === 'gradient' ? `linear-gradient(${b.angle}deg, ${b.c1}, ${b.c2})` : pic ? `url("/studio/background/${b.file}")` : '';
+  const kind = image ? b.kind : 'default', glass = kind !== 'default' && b.glass;
+  const p = { '--bgx-image': image || 'none', '--bgx-size': pic && b.fit === 'tile' ? 'auto' : pic && b.fit === 'contain' ? 'contain' : 'cover',
+    '--bgx-repeat': pic && b.fit === 'tile' ? 'repeat' : 'no-repeat', '--bgx-blur': (pic ? b.blur : 0) + 'px', '--bgx-dim': b.dim };
+  h.dataset.bg = kind; h.toggleAttribute('data-glass', glass);
+  for (const [k, v] of Object.entries(p)) h.style.setProperty(k, v);
+  store.set('bgCss', JSON.stringify({ bg: kind, glass, p }));
+}
+let bgTab = null; // the options on show: the saved kind, or Picture while none is chosen yet
+const bgOut = r => { r.closest('label').querySelector('output').textContent = r.dataset.b === 'dim' ? `${Math.round(r.value * 100)} %` : r.dataset.b === 'angle' ? `${r.value}°` : `${r.value} px`; };
+function drawAppearance() {
+  const b = bgNow(), tab = bgTab || b.kind;
+  $('#sBg').dataset.kind = tab;
+  $$('#sBgKind button').forEach(x => x.classList.toggle('on', x.dataset.v === tab));
+  $$('#sBgFit button').forEach(x => x.classList.toggle('on', x.dataset.v === b.fit));
+  for (const el of $$('#sBg [data-b]')) { if (el.type === 'checkbox') el.checked = b[el.dataset.b]; else el.value = b[el.dataset.b]; if (el.type === 'range') bgOut(el); }
+  const img = $('#sBgDrop img'); img.hidden = !b.file; $('#sBgDrop').classList.toggle('has', !!b.file);
+  if (b.file) img.src = `/studio/background/${b.file}`; else img.removeAttribute('src');
+}
+async function saveBg() { try { await persist('settings'); } catch (e) { toast('Could not save: ' + e.message, 'bad'); } }
+const bgSet = (change, save) => { D.settings.background = { ...bgNow(), ...change }; applyBackground(); if (save) saveBg(); };
+// Upload (a File), a gallery picture ({ from }) or reset ({ reset: true }): the server answers with the new options.
+const setBg = what => inOrder(() => setBgNow(what));
+async function setBgNow(what) {
+  try {
+    const r = what instanceof Blob
+      ? await fetch('/studio/background', { method: 'POST', body: what, headers: { 'content-type': 'application/octet-stream' } }).then(async r => {
+        const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || `${r.status} ${r.statusText}`); return j; })
+      : await api('/studio/background', { method: 'POST', body: what });
+    D.settings.background = r.background; D.rev = { ...D.rev, settings: r.rev.settings }; bgTab = null;
+    applyBackground(); drawAppearance();
+    toast(what.reset ? 'Background: theme default' : incog ? 'Background set for now: incognito keeps it until you switch it off' : 'Background set');
+  } catch (e) { toast('Could not set the background: ' + e.message, 'bad'); }
+}
+$('#sBgKind').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  bgTab = b.dataset.v;
+  if (b.dataset.v !== 'image' || bgNow().file) bgSet({ kind: b.dataset.v }, true); // Picture without one yet: first choose it
+  drawAppearance();
+};
+$('#sBgFit').onclick = e => { const b = e.target.closest('button'); if (b) { bgSet({ fit: b.dataset.v }, true); drawAppearance(); } };
+const bgVal = el => el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
+$('#sBg').addEventListener('input', e => { const el = e.target.closest('[data-b]'); if (!el) return; if (el.type === 'range') bgOut(el); bgSet({ [el.dataset.b]: bgVal(el) }); }); // live
+$('#sBg').addEventListener('change', e => { const el = e.target.closest('[data-b]'); if (el) bgSet({ [el.dataset.b]: bgVal(el) }, true); }); // released: saved
+$('#sBgDrop input').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) setBg(f); };
+$('#sBgDrop').ondragover = e => e.preventDefault();
+$('#sBgDrop').ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) setBg(f); };
+document.addEventListener('paste', e => { // only on Settings (inpaint.js takes pastes on Create)
+  if (!$('#settings').classList.contains('on') || $('#sBg').closest('.stab').hidden) return;
+  const f = [...e.clipboardData.files].find(f => f.type.startsWith('image/'));
+  if (f) { e.preventDefault(); bgTab = 'image'; setBg(f); }
+});
+$('#sBgReset').onclick = () => setBg({ reset: true });
+$('#lbBg').onclick = () => { const h = lbItems[lbIndex]; setBg({ from: h.poster || h.file, time: h.time }); };
+
+// ---------- layout: collapsible sections + the Customize menu ----------
+// Anything with data-sec can be hidden from Customize; <details data-sec> also remembers open/closed. Hiding is visual only.
+// Sections marked data-shut start collapsed until opened once (layout.opened); the others start open (layout.closed).
+let layout = { hidden: [], closed: [], opened: [] };
+// A browser that never opened Studio (no stored layout): Simple, with only Model open. The start code stores both choices.
+const FIRST_LOOK = store.get('layout') === null;
+try { const s = JSON.parse(store.get('layout')) || {}; layout = { hidden: [...(s.hidden || [])], closed: [...(s.closed || [])], opened: [...(s.opened || [])] }; } catch {}
+const libCards = () => $$('.left [data-sec]').some(el => !el.hidden);
+function applyLayout() {
+  for (const el of $$('[data-sec]')) {
+    const id = el.dataset.sec;
+    el.hidden = layout.hidden.includes(id);
+    if (el.tagName === 'DETAILS') el.open = layout.opened.includes(id) || (!layout.closed.includes(id) && !('shut' in el.dataset));
+  }
+  document.documentElement.dataset.lib = store.get('lib', 'on') === 'on' && libCards() ? 'on' : 'off';
+  store.set('layout', JSON.stringify(layout));
+  drawAlsoOn();
+}
+document.addEventListener('toggle', e => { // details open/closed (the event does not bubble, hence capture)
+  const el = e.target; if (el.tagName !== 'DETAILS' || !el.dataset.sec) return;
+  const id = el.dataset.sec;
+  layout.closed = layout.closed.filter(x => x !== id); layout.opened = layout.opened.filter(x => x !== id);
+  layout[el.open ? 'opened' : 'closed'].push(id);
+  store.set('layout', JSON.stringify(layout));
+}, true);
+function drawCustomize() {
+  const simple = isSimple(), row = el => { const off = simple && simpleHides(el);
+    return `<label class="switchrow${off ? ' simplehid' : ''}"><span>${esc(el.dataset.title)}${off ? '<span class="hint">Shown in Advanced only</span>' : ''}</span><input type="checkbox" class="switch" value="${esc(el.dataset.sec)}"${el.hidden ? '' : ' checked'}></label>`; };
+  $('#custList').innerHTML = `${simple ? '<p class="note">Simple view shows only the basic sections. Switch to Advanced to see the gray ones.</p>' : ''}<h3>Picture settings</h3>${$$('.right [data-sec]').map(row).join('')}<h3>Left sidebar</h3>${$$('.left [data-sec]').map(row).join('')}`;
+}
+$('#custBtn').onclick = () => { drawCustomize(); $('#custDlg').showModal(); };
+$('#custList').onchange = e => {
+  layout.hidden = layout.hidden.filter(x => x !== e.target.value); if (!e.target.checked) layout.hidden.push(e.target.value);
+  applyLayout();
+};
+$('#custReset').onclick = () => { layout = { hidden: [], closed: [], opened: [] }; store.set('lib', 'on'); applyLayout(); drawCustomize(); toast('Layout reset'); };
+// From 1380 px the sidebar is pinned and this shows or hides it (remembered); below, it opens or closes the sidebar's drawer.
+$('#libToggle').onclick = () => {
+  if (!libCards()) return toast('Presets and Prompt library are switched off in Customize');
+  if (!PINNED.matches) { const open = drawerIs('lib'); show('create'); return setDrawer(open ? '' : 'lib'); }
+  store.set('lib', document.documentElement.dataset.lib === 'off' ? 'on' : 'off'); applyLayout();
+};
+// Drawers: <html data-drawer="lib | set">, never stored. 1100-1379 px: the sidebar slides over the page; under 1100 px the sidebar and
+// the settings panel are sheets. The scrim, Esc, a Close button, another tab, or the window crossing 1100 / 1380 px closes them.
+const PINNED = matchMedia('(min-width: 1380px)'), WIDE = matchMedia('(min-width: 1100px)');
+function drawerIs(d) { return document.documentElement.dataset.drawer === d; }
+function setDrawer(d) { if (d) document.documentElement.dataset.drawer = d; else delete document.documentElement.dataset.drawer; }
+PINNED.addEventListener('change', () => setDrawer('')); WIDE.addEventListener('change', () => setDrawer(''));
+$('#scrim').onclick = () => setDrawer('');
+$$('[data-drawer-close]').forEach(b => b.onclick = () => setDrawer(''));
+$('#sheetLib').onclick = () => $('#libToggle').click(); // the same checks
+$('#sheetSet').onclick = () => setDrawer(drawerIs('set') ? '' : 'set');
+// The phone's page leaves room under the fixed dock (style.css --dock-h); the slide-over starts under the header (--head-h).
+{ const ro = new ResizeObserver(() => { const s = document.documentElement.style; s.setProperty('--dock-h', $('.dock').offsetHeight + 'px'); s.setProperty('--head-h', $('header').offsetHeight + 'px');
+    s.setProperty('--bn-h', $('#forgeBanner').hidden ? '0px' : $('#forgeBanner').offsetHeight + 8 + 'px'); });
+  ro.observe($('.dock')); ro.observe($('header')); ro.observe($('#forgeBanner')); }
+
+// ---------- Simple / Advanced (<html data-panel>, store key "panel"; the head script sets it before the page shows) ----------
+// Simple shows the sections marked data-simple; CSS hides the rest. Customize still works on top: a section shows only when both allow it.
+function isSimple() { return document.documentElement.dataset.panel === 'simple'; }
+function simpleHides(el) { return !!el.closest('.right') && !('simple' in el.dataset); }
+function setPanel(p) {
+  if (p) { store.set('panel', p); if (p === 'simple') document.documentElement.dataset.panel = p; else delete document.documentElement.dataset.panel; }
+  $$('#panelSeg button').forEach(b => { const on = b.dataset.panel === (isSimple() ? 'simple' : 'advanced'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  drawAlsoOn(); if ($('#custDlg').open) drawCustomize();
+}
+$('#panelSeg').onclick = e => { const b = e.target.closest('[data-panel]'); if (b) setPanel(b.dataset.panel); };
+$('#alsoOnShow').onclick = () => setPanel('advanced');
+// In Simple: hidden sections that are switched on (unlike their default) still change the pictures, so say which.
+function drawAlsoOn() {
+  const offInVideo = ['controlnet', 'couple', 'layerdiffuse', 'detaildaemon', 'script']; // style.css hides these in Video
+  const on = !isSimple() ? [] : $$('.right .sec:not([data-simple]):not([hidden]):not(.missing):not(.offmode)').filter(el => {
+    const s = el.querySelector(':scope > summary > .switch'); return s?.checked && !s.defaultChecked && !(mode === 'video' && (offInVideo.includes(el.dataset.sec) || el.closest('#extOther'))); });
+  $('#alsoOnList').textContent = on.map(el => el.dataset.title).join(', '); $('#alsoOn').hidden = !on.length;
+}
+// Un-hide a section (Customize), open it, and leave Simple if Simple hides it. poses.js uses it for ControlNet.
+function revealSec(id) {
+  const el = $(`[data-sec="${CSS.escape(id)}"]`); if (!el) return;
+  if (layout.hidden.includes(id)) { layout.hidden = layout.hidden.filter(x => x !== id); applyLayout(); }
+  if (el.tagName === 'DETAILS') el.open = true;
+  if (isSimple() && simpleHides(el)) { setPanel('advanced'); toast(`Switched to Advanced to show ${el.dataset.title}`); }
+}
+
+// ---------- views, themes, dialogs, keyboard ----------
+function show(v) {
+  if (!['create', 'gallery', 'settings', 'pnginfo', 'civitai'].includes(v)) v = 'create';
+  setDrawer('');
+  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
+  if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown();
+  store.set('view', v);
+}
+$$('nav button').forEach(b => b.onclick = () => show(b.dataset.view));
+// Settings tabs: one .stab on show, the last one remembered per browser (store 'stab'; in incognito only in memory).
+function setTab(t) {
+  if (!$(`.stab[data-tab="${CSS.escape(t || '')}"]`)) t = 'general';
+  $$('.stab').forEach(p => { p.hidden = p.dataset.tab !== t; });
+  $$('#stabs button').forEach(b => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  store.set('stab', t);
+}
+$('#stabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { setTab(b.dataset.tab); scrollTo(0, 0); } };
+// A link into Settings (theme popover, Forge status, banners): its tab, its section opened, scrolled to.
+function openSetting(sel) {
+  const el = $(sel), sec = el.closest('details.sset');
+  show('settings'); setTab(el.closest('.stab').dataset.tab);
+  if (sec) sec.open = true;
+  requestAnimationFrame(() => el.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+}
+// quiet: undo / redo puts a whole form back, so Video's own settings swap is left out
+function setMode(m, quiet) {
+  const was = mode;
+  if (!quiet && MODES[m] && m !== was) window.Undo?.mark(`Switched to ${MODES[m]}`);
+  mode = MODES[m] ? m : 'txt2img'; store.set('mode', mode); document.documentElement.dataset.mode = mode;
+  $$('#modes button').forEach(b => { b.classList.toggle('on', b.dataset.mode === mode); b.setAttribute('aria-selected', b.dataset.mode === mode); });
+  if (!quiet && was !== mode && (was === 'video' || mode === 'video')) window.Video?.switched(was, mode); // Wan settings in, image settings back
+  window.Video?.attr(); window.Inpaint?.fit(); extModeChanged(); syncUI();
+}
+$('#modes').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); };
+const THEMES = ['light', 'white', 'dark', 'charcoal', 'black'];
+function theme(t) {
+  document.documentElement.dataset.theme = t; store.set('theme', t);
+  $$('.themes button').forEach(b => { b.classList.toggle('on', b.dataset.theme === t); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', b.dataset.theme === t); });
+}
+$$('.themes button').forEach(b => b.onclick = () => theme(b.dataset.theme));
+// Color palette: <html data-palette>, one of the buttons in .pals (style.css holds the colors). Unknown name: pink.
+function palette(p) {
+  if (!$(`.pals [data-palette="${CSS.escape(p)}"]`)) p = 'lavender';
+  document.documentElement.dataset.palette = p; store.set('palette', p);
+  $$('.pals button').forEach(b => { b.classList.toggle('on', b.dataset.palette === p); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', b.dataset.palette === p); });
+}
+$('#pals').onclick = e => { const b = e.target.closest('button'); if (b) palette(b.dataset.palette); };
+// Custom color: one hue, or a gradient of two. Moving a slider picks the Custom palette. Remembered per browser ('hue').
+function customHue(pick) {
+  const h = document.documentElement, a = +$('#hue1').value, b = +$('#hue2').value, grad = $('#hueGrad').checked;
+  h.style.setProperty('--hue', a); h.style.setProperty('--hue2', grad ? b : a); h.toggleAttribute('data-grad', grad);
+  $('#hue2').hidden = !grad; store.set('hue', JSON.stringify({ a, b, grad }));
+  if (pick && h.dataset.palette !== 'custom') palette('custom');
+}
+try { const s = JSON.parse(store.get('hue', 'null')); if (s) { $('#hue1').value = s.a; $('#hue2').value = s.b; $('#hueGrad').checked = !!s.grad; $('#hue2').hidden = !s.grad; } } catch {}
+$('#hue1').oninput = $('#hue2').oninput = $('#hueGrad').onchange = () => customHue(true);
+$('#themeBgLink').onclick = () => { $('#themePop').hidePopover(); openSetting('#sBg'); };
+// The Color-coded legend lists every section by its own title, so a section added later shows up by itself.
+const drawLegend = () => { $('#legendSecs').innerHTML = $$('#create [data-sec]').map(el => `<span class="chip" data-tint="${esc(el.dataset.sec)}">${esc(el.querySelector('h2').textContent)}</span>`).join(''); };
+drawLegend(); // again when extensions.js adds panels for other extensions
+$('#helpBtn').onclick = () => $('#helpDlg').showModal();
+$$('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+// click on the dimmed area closes; a dialog that answers (dlgResult) hears it as Esc, without waiting for 'close'
+$$('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d && d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close(); }));
+
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); return generate(); }
+  if (e.key === 'Enter' && e.target.matches('.list li, .grid figure')) return e.target.click();
+  if (e.key === 'Escape' && document.documentElement.dataset.drawer && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setDrawer('');
+  if (e.key === 'Escape' && gSelMode && $('#gallery').classList.contains('on') && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setSelMode(false);
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select')) return;
+  const k = e.key.toLowerCase(), view = /^[1-5]$/.test(k) && $$('nav button')[k - 1]?.dataset.view; // 1-5 follow the tabs
+  let hit = true;
+  if ($('#lightbox').open) { const b = { arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav', c: '#lbCopy' }[k]; if (b) $(b).click(); else hit = false; }
+  else if ($('dialog[open]')) hit = false;
+  else if (view) show(view);
+  else if (k === '/') {
+    const gal = $('#gallery').classList.contains('on');
+    if ($('#civitai').classList.contains('on')) return e.preventDefault(), $('#cvQuery').focus();
+    if (!gal) { show('create'); if (PINNED.matches ? document.documentElement.dataset.lib === 'off' : !drawerIs('lib')) $('#libToggle').click(); }
+    $(gal ? '#gSearch' : '#promptSearch').focus();
+  }
+  else if (k === 's') { show('create'); $('#sizeBtn').click(); }
+  else if (k === 'l') { show('create'); openNet('lora'); }
+  else if (k === '0') $('#libToggle').click(); // [ and ] belong to the inpaint brush (inpaint.js)
+  else if (k === 'q') { show('create'); if ($('#queueBtn').hidden) toast('The queue is empty'); else $('#queuePop').togglePopover(); }
+  else if (k === 't') theme(THEMES[(THEMES.indexOf(document.documentElement.dataset.theme) + 1) % THEMES.length]);
+  else if (k === '?') $('#helpDlg').showModal();
+  else hit = false;
+  if (hit) e.preventDefault(); // so the key isn't also typed into a box that just got focus
+});
+
+// ---------- start (after extensions.js has added its fields) ----------
+addEventListener('DOMContentLoaded', async () => {
+  addSliders(); BASE = readForm();
+  theme(document.documentElement.dataset.theme); palette(document.documentElement.dataset.palette || 'lavender'); if (FIRST_LOOK) layout.closed = $$('.right details[data-sec]').filter(el => !('shut' in el.dataset) && el.dataset.sec !== 'model').map(el => el.dataset.sec);
+  applyLayout(); setPanel(FIRST_LOOK ? 'simple' : undefined);
+  try { D = await api('/studio/data'); } catch (e) { return toast('Could not load your Studio data: ' + e.message, 'bad'); }
+  setIncog(D.incognito); // before the form is written: in incognito the page stores nothing from here on
+  applyBackground(); renderPresets(); renderPrompts(); window.Cards?.render(); syncAutoSave();
+  // Settings > When Studio opens: continue (the remembered form, mode and recent pictures) or start blank. Blank only
+  // changes what is on screen; the gallery, presets and prompt library are untouched, and the form is remembered again from here.
+  const blank = D.settings.startup === 'blank', first = noMode(D.presets[0] || {});
+  let saved = null; if (!blank) try { saved = JSON.parse(store.get('form')); } catch {}
+  writeForm(blank ? { ...BASE, ...first, prompt: '', negative: '' } : { ...BASE, ...(saved || first) });
+  if (blank) mode = 'txt2img'; // a blank start keeps the first preset's model, not the settings from before Video
+  setMode(mode); window.Undo?.reset(); // undo starts from what is on screen now
+  if (!blank) { stripItems = D.history.slice(0, 8); shown = D.history[0] || null; }
+  drawPreview();
+  show(store.get('view', 'create')); setTab(store.get('stab'));
+  watchForge();
+  checkUpdates(); setInterval(checkUpdates, 6 * 36e5); // the server asks GitHub at most once a day (and only with a repository set)
+  if (D.settings.welcome) openWelcome(); // fresh installs only: default-data.json has it, existing data never got it
+});

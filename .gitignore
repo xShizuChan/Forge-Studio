@@ -1,0 +1,23 @@
+# Your own data and everything Studio writes while it runs (never part of the repository)
+studio-data.json
+studio-data.json.tmp
+model-cache.json
+model-cache.json.tmp
+unsaved/
+backgrounds/
+logs/
+*.log
+forge.pid
+*.part
+*.tmp
+node_modules/
+
+# Windows and editor leftovers
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Local helpers, not part of the release
+tools/make-icon.mjs
+Start Forge + Studio.bat

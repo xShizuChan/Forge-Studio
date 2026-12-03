@@ -1,0 +1,605 @@
+// Run: node test.mjs   (checks file naming, reading Forge's results, the model-folder guard, the inpaint mask, poses, PNG Info, CivitAI downloads and Video)
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs } from './server.mjs';
+import { classify, readHeader, archFromText } from './models.mjs';
+import { makeHistory } from './public/undo.js';
+import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
+import { dilate, buildMask, sketchGrow } from './public/inpaint.js';
+import { BUILTIN_POSES, POSE_CATS, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
+import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff } from './public/pnginfo.js';
+import { allowedUrl, safeName, inside, sdVersion, isMature } from './civitai.mjs';
+import { explainError } from './public/errors.js';
+import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
+import { findLoras, setLoraWeight, removeLora, tagWord, tagInsert } from './public/prompttools.js';
+import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells } from './public/cards.js';
+import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
+import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, isForge, forgePython, killList, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
+import zlib from 'node:zlib';
+import { EXTENSIONS, extInfo, presentAs } from './extinstall.mjs';
+import { autoScripts, argKind, autoArgs, slugOf, compat, worksWith } from './public/autoext.js';
+import { pictureStats, brokenLook, shrink } from './public/corrupt.js';
+
+const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
+assert.equal(fillTokens('[date] [time] [seed]', t), '2026-11-29 09-05-07 42');
+assert.equal(fillTokens('[preset]/[model] [nope]', t), 'Maple – Krea real/MyModel [nope]');
+assert.equal(fillTokens('[preset]', { ...t, preset: 'a:b?' }), 'a_b_');
+
+const taken = new Set(['D/x.png', 'D/x-1.png'].map(p => p.replace('/', process.platform === 'win32' ? '\\' : '/')));
+const ex = p => taken.has(p);
+assert.match(pickFilename('D', 'x', 'Number Suffix', ex), /x-2\.png$/);
+assert.match(pickFilename('D', 'x', 'Override', ex), /x\.png$/);
+assert.match(pickFilename('D', 'y', 'Number Suffix', ex), /y\.png$/);
+// a video's name must be free for its poster and exports too: x.mp4 is free, but x.poster.png / x-1 12fps.gif are taken
+const vids = new Set(['D/x.poster.png', 'D/x-1 12fps.gif'].map(p => path.join(...p.split('/'))));
+assert.match(pickFilename('D', 'x', 'Number Suffix', p => vids.has(p), '.mp4', ['.poster.png', ' 12fps.gif']), /[\\/]x-2\.mp4$/);
+assert.match(pickFilename('D', 'x', 'Override', p => vids.has(p), '.mp4', ['.poster.png']), /[\\/]x\.mp4$/);
+// the whole file name is made safe (the folder pattern may hold \, the name may not)
+assert.equal(fileBase('a/b\\c:d*e?"f<g>h|i. . '), 'a_b_c_d_e__f_g_h_i');
+assert.equal(fileBase('CON'), '_CON'); assert.equal(fileBase('nul.txt'), '_nul.txt'); assert.equal(fileBase('lpt1'), '_lpt1'); assert.equal(fileBase('Console'), 'Console');
+assert.equal(fileBase(' ... '), 'image'); assert.equal(fileBase('Maple Art'), 'Maple Art');
+
+// infotext -> prompt / negative / seed (multi-line prompts survive)
+assert.deepEqual(parseInfotext('a cat\nsecond line\nNegative prompt: ugly\nSteps: 4, Sampler: Euler, Seed: 123, Size: 8x8'), { prompt: 'a cat\nsecond line', negative: 'ugly', seed: 123 });
+assert.deepEqual(parseInfotext('just a prompt\nSteps: 4, Seed: -5'), { prompt: 'just a prompt', negative: '', seed: -5 });
+assert.equal(parseInfotext('').seed, undefined);
+
+// which images to keep: batch grid dropped, script grid kept, ControlNet/LayerDiffuse extras dropped
+const it = n => ({ infotexts: Array(n).fill('x') });
+assert.deepEqual(keepIndexes(1, it(1), false), [0]);
+assert.deepEqual(keepIndexes(3, { ...it(3), index_of_first_image: 1 }, false), [1, 2]);          // batch of 2 + grid
+assert.deepEqual(keepIndexes(1, { ...it(6), index_of_first_image: 1 }, true), [0]);              // X/Y/Z: grid only
+assert.deepEqual(keepIndexes(5, { ...it(5), index_of_first_image: 1 }, true), [0, 1, 2, 3, 4]);   // prompt matrix
+assert.deepEqual(keepIndexes(2, it(1), false), [0]);                                              // + detected map
+assert.deepEqual(keepIndexes(5, { ...it(3), index_of_first_image: 1 }, false), [1, 2]);                // batch of 2 + grid + 2 ControlNet maps
+
+// thumbnails: only image files inside the model folders
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-')), lora = path.join(tmp, 'Lora'), other = path.join(tmp, 'Other');
+fs.mkdirSync(path.join(lora, 'sub'), { recursive: true }); fs.mkdirSync(other);
+for (const f of ['Lora/a.png', 'Lora/sub/b.preview.jpg', 'Lora/c.safetensors', 'Other/x.png']) fs.writeFileSync(path.join(tmp, f), '');
+assert.ok(insideModelDirs(path.join(lora, 'a.png'), [lora]));
+assert.ok(insideModelDirs(path.join(lora, 'sub', 'b.preview.jpg'), [lora]));
+assert.ok(!insideModelDirs(path.join(lora, 'c.safetensors'), [lora]));
+assert.ok(!insideModelDirs(path.join(other, 'x.png'), [lora]));
+assert.ok(!insideModelDirs(path.join(lora, '..', 'Other', 'x.png'), [lora]));
+assert.ok(!insideModelDirs(path.join(lora, 'missing.png'), [lora]));
+assert.ok(!insideModelDirs(path.join(tmp, 'Lora2', 'a.png'), [lora]));
+// UNC / device paths (an <img> on another site pointing at \\attacker\share) are refused before any file call: no realpath,
+// so Windows never connects to that host. Paths outside the model folders don't touch the disk either.
+const calls = [], spy = p => { calls.push(p); return fs.realpathSync(p); };
+for (const p of ['\\\\attacker\\s\\a.png', '//attacker/s/a.png', '\\\\?\\UNC\\attacker\\s\\a.png', '\\\\?\\C:\\x\\a.png', '\\\\.\\pipe\\a.png', '\\/attacker/s/a.png',
+  'a.png', 'C:a.png', '\\x\\a.png', path.join(other, 'x.png'), path.join(lora, '..', '..', 'a.png'), lora + '\0.png', null, 42])
+  assert.ok(!insideModelDirs(p, [lora], spy), String(p));
+assert.deepEqual(calls, []);
+assert.ok(insideModelDirs(path.join(lora, 'a.png'), [lora], spy) && calls.length > 0);
+assert.ok(localPath('C:\\x\\a.png') && localPath('c:/x/a.png') && !localPath('\\\\h\\s') && !localPath('//h/s') && !localPath('\\\\?\\C:\\x') && !localPath('C:x') && !localPath(undefined));
+fs.rmSync(tmp, { recursive: true });
+
+// Forge's options: Studio's own override must not stick. A folder inside Studio is put back to the known-good one; the
+// known-good folders are learned at start (and never from a value inside Studio, nor from relative paths Forge resolves).
+const fakeForge = opts => { const posts = []; return { posts, call: async (m, p, body) => m === 'GET' ? opts : posts.push(body) } };
+let f1 = fakeForge({ outdir_videos: 'D:\\Pictures\\AI', outdir_samples: '' }), st = {};
+assert.deepEqual((await guardForgeDirs(f1.call, st, true, 'C:\\Studio')).learned, true);
+assert.deepEqual(st.forgeOutdirs, { outdir_samples: '', outdir_videos: 'D:\\Pictures\\AI' }); assert.deepEqual(f1.posts, []);
+let f2 = fakeForge({ outdir_videos: 'c:\\studio\\unsaved\\forge-123', outdir_samples: 'C:\\Studio' });
+await guardForgeDirs(f2.call, st, true, 'C:\\Studio');
+assert.deepEqual(f2.posts, [{ outdir_samples: '', outdir_videos: 'D:\\Pictures\\AI' }]); assert.equal(st.forgeOutdirs.outdir_videos, 'D:\\Pictures\\AI');
+let f3 = fakeForge({ outdir_videos: 'output\\videos', outdir_samples: '' });
+await guardForgeDirs(f3.call, st, false, 'C:\\Studio'); assert.deepEqual(f3.posts, []);  // relative: Forge's own folder, left alone
+assert.deepEqual(overridesFor('inpaint'), { return_mask: false, return_mask_composite: false }); // no mask instead of the picture
+assert.deepEqual(overridesFor('img2img'), { return_mask: false, return_mask_composite: false });
+assert.deepEqual(overridesFor('txt2img'), {}); assert.deepEqual(overridesFor('video', 'T'), { outdir_videos: 'T' });
+
+// inpaint mask: square dilation (like PIL MaxFilter), and mask-brush + grown color strokes, alpha cut at 128
+const grid = (w, rows) => Uint8Array.from(rows.join('').split(''), c => c === '#' ? 255 : 0);
+const show = (a, w) => [...a].map(v => v ? '#' : '.').join('').match(new RegExp(`.{${w}}`, 'g'));
+assert.deepEqual(show(dilate(grid(5, ['.....', '.....', '..#..', '.....', '.....']), 5, 5, 1), 5), ['.....', '.###.', '.###.', '.###.', '.....']);
+assert.deepEqual(show(dilate(grid(4, ['#...', '....', '...#']), 4, 3, 1), 4), ['##..', '####', '..##']);  // edges clip
+assert.deepEqual(show(dilate(grid(3, ['...', '.#.']), 3, 2, 5), 3), ['###', '###']);                      // r bigger than the image
+const rgba = (w, rows) => { const a = grid(w, rows), out = new Uint8ClampedArray(a.length * 4); a.forEach((v, i) => out[i * 4 + 3] = v); return out; };
+const none = rgba(5, ['.....', '.....', '.....']), half = rgba(5, ['.....', '.....', '.....']); half[3] = 128; // alpha 128: not painted
+assert.deepEqual(buildMask(none, half, 5, 3, 1), { mask: new Uint8Array(15), any: false, sketched: false });
+const r = buildMask(rgba(5, ['#....', '.....', '.....']), rgba(5, ['.....', '.....', '....#']), 5, 3, 1);
+assert.deepEqual(show(r.mask, 5), ['#....', '...##', '...##']); assert.ok(r.any && r.sketched);
+assert.equal(sketchGrow(832, 1216), 12);
+
+// poses: tags or sentences by model type, the {a|b} slot, finding a pose slot, and putting a pose in the prompt
+assert.equal(poseForm('anima'), 'tags'); assert.equal(poseForm('xl'), 'tags'); assert.equal(poseForm('krea'), 'text'); assert.equal(poseForm('zit'), 'text');
+assert.equal(poseForm('', 'Krea2-photo.safetensors'), 'text');
+assert.equal(poseSlot(['a, b', 'c|d', 'a, b', ' ']), '{a, b|c d}');                       // no duplicates, no stray | or {}
+assert.equal(poseSlot(['only one']), 'only one');
+assert.equal(new Set(BUILTIN_POSES.map(p => p.name)).size, BUILTIN_POSES.length);          // names are unique (ticks use them)
+assert.ok(BUILTIN_POSES.length >= 40 && BUILTIN_POSES.every(p => POSE_CATS.includes(p.cat) && p.tags && p.text && !/[{}|]/.test(p.tags + p.text)));
+const pr = 'maple, silver hair, {peace sign, v|hand on own hip, smile|arms behind back}, park';
+assert.deepEqual(findPoseSlot(pr), { start: pr.indexOf('{'), end: pr.indexOf('}') + 1, count: 3 });
+assert.equal(findPoseSlot('a {red|blue|green} dress, {cat|dog}'), null);                   // colors are not poses
+assert.equal(findPoseSlot('a {red|blue} dress, {cool thing|other}', ['other']).count, 2);  // matches a library pose
+assert.equal(putPose(pr, 'waving', 0, findPoseSlot(pr)).value, 'maple, silver hair, waving, park');
+assert.deepEqual(putPose('maple, smile', 'waving', 12), { value: 'maple, smile, waving', cursor: 20 });
+assert.equal(putPose('maple, smile', 'waving', 5).value, 'maple, waving, smile');
+assert.equal(putPose('', 'waving', 0).value, 'waving');
+assert.equal(putPose('a photo.\n', 'she waves', 9).value, 'a photo.\nshe waves');
+// PNG Info: infotext -> Studio's form, from real infotexts (Forge Neo with hires + ADetailer, and an A1111-style CivitAI one)
+const NEO = '1girl, maple, silver hair, smile, park, <lora:ANIMA_Soft_Style_v4:0.6>\nNegative prompt: lowres, bad hands\nSteps: 8, Sampler: ER SDE, Schedule type: Beta, CFG scale: 4.0, Shift: 3.0, Seed: 12345, Size: 512x512, Model: AnimaBase_v1.0, Model hash: 0c7c68c719, Module 1: Anima VAE, Module 2: Anima Encoder, Denoising strength: 0.5, RNG: CPU, ADetailer model: face_yolov8n.pt, ADetailer confidence: 0.3, ADetailer dilate erode: 4, ADetailer mask blur: 4, ADetailer denoising strength: 0.4, ADetailer inpaint only masked: True, ADetailer inpaint padding: 32, ADetailer use separate steps: True, ADetailer steps: 6, ADetailer Version: Neo, Hires Module 1: Use same choices, Hires upscale: 1.25, Lora hashes: "ANIMA_Soft_Style_v4: 41e243458987", Beta schedule alpha: 0.6, Beta schedule beta: 0.6, Hires Shift: 3.0, Hires upscaler: Latent, Hires steps: 4, Hires CFG Scale: 4.0, Version: neo-2.33';
+const CIV = 'score_9, abstractionism, 1girl <lora:Abstract Painting - Style [LoRA] - Pony V6 XL:0.8>\nNegative prompt: blurry, jpeg artifacts\nSteps: 35, Sampler: DPM++ 2M SDE, Schedule type: Karras, CFG scale: 5, Seed: 319863695, Size: 768x1152, Model hash: 67ab2fd8ec, Model: ponyDiffusionV6XL_v6, VAE hash: 27d98dcc64, VAE: sd_xl_0.9.vae.pt, Lora hashes: "Abstract Painting - Style [LoRA] - Pony V6 XL: ed4b441296ac", Version: f1.1.5-v1.10.1RC-latest-897-g7efd0947';
+const ctx = { models: [{ title: 'AnimaBase_v1.0.safetensors [0c7c68c719]', model_name: 'AnimaBase_v1.0', hash: '0c7c68c719' },
+  { title: 'WaiWalNutPlantMilkillustV10.safetensors', model_name: 'WaiWalNutPlantMilkillustV10', hash: null }],
+  modules: [{ model_name: 'Anima VAE.safetensors' }, { model_name: 'Anima Encoder.safetensors' }], loras: [{ name: 'ANIMA_Soft_Style_v4' }],
+  samplers: ['ER SDE', 'Euler', 'DPM++ 2M', 'DPM++ 2M SDE'], opts: { forge_checkpoint_anima: 'AnimaBase_v1.0.safetensors' }, archs: ['sd', 'xl', 'anima', 'krea'] };
+const neo = infotextToForm(NEO, ctx);
+assert.deepEqual(neo.form, { prompt: '1girl, maple, silver hair, smile, park, <lora:ANIMA_Soft_Style_v4:0.6>', negative: 'lowres, bad hands',
+  steps: 8, sampler: 'ER SDE', scheduler: 'Beta', cfg: 4, shift: 3, seed: 12345, width: 512, height: 512, clipSkip: 1, subseed: -1, subseedStrength: 0,
+  hr: true, hrMode: 'scale', hrScale: 1.25, hrResizeX: 0, hrResizeY: 0, hrUpscaler: 'Latent', hrSteps: 4, hrDenoise: 0.5, hrCfg: 4,
+  hrSampler: 'Use same sampler', hrScheduler: 'Use same scheduler', hrPrompt: '', hrNegative: '',
+  checkpoint: 'AnimaBase_v1.0.safetensors', modules: ['Anima VAE.safetensors', 'Anima Encoder.safetensors'], arch: 'anima',
+  ad: true, ad1On: true, ad1Model: 'face_yolov8n.pt', ad1Prompt: '', ad1Neg: '', ad1Conf: 0.3, ad1Denoise: 0.4, ad1Blur: 4, ad1Pad: 32, ad1Steps: 6,
+  ad1UseSteps: true, ad1UseCfg: false, ad2On: false });
+assert.deepEqual(neo.notes, []);
+assert.deepEqual(neo.loras, [{ name: 'ANIMA_Soft_Style_v4', weight: 0.6, installed: true }]);
+const civ = infotextToForm(CIV, ctx); // checkpoint and VAE not installed: kept, said so; no hires, no ADetailer
+assert.equal(civ.form.checkpoint, undefined); assert.equal(civ.form.modules, undefined); assert.equal(civ.form.arch, undefined);
+assert.equal(civ.form.hr, false); assert.equal(civ.form.ad, false); assert.equal(civ.form.scheduler, 'Karras'); assert.equal(civ.form.negative, 'blurry, jpeg artifacts');
+assert.match(civ.notes[0], /ponyDiffusionV6XL_v6.*isn't installed/);
+assert.deepEqual(civ.loras, [{ name: 'Abstract Painting - Style [LoRA] - Pony V6 XL', weight: 0.8, installed: false }]);
+assert.deepEqual(infotextToForm('Steps: 4, Sampler: DPM++ 2M Karras, Seed: 1, Size: 64x64', ctx).form.sampler, 'DPM++ 2M');              // old A1111 sampler names
+assert.equal(infotextToForm('a\nSteps: 4, Seed: 1, Size: 8x8, Hires resize: 1024x1536, Hires upscaler: Latent, Model: WaiWalNutPlantMilkillustV10, Clip skip: 2', ctx).form.hrResizeY, 1536);
+assert.equal(infotextToForm('a\nSteps: 4, Seed: 1, Size: 8x8, Model: WaiWalNutPlantMilkillustV10, Clip skip: 2', ctx).form.arch, 'xl');      // type guessed from the name
+assert.equal(infotextToForm('a\nSteps: 4, Seed: 1, Size: 8x8, Denoising strength: 0.3', ctx).form.i2iDenoise, 0.3);                         // no hires: image to image
+assert.ok(infotextToForm('', ctx).empty);
+assert.deepEqual(parseInfo('just a prompt'), { prompt: 'just a prompt', negative: '', params: {} });
+assert.deepEqual(splitParams('A: 1, B: "x, \\"y\\"", C: z'), { A: '1', B: 'x, "y"', C: 'z' });
+// the PNG text chunk, read without Forge (tEXt and compressed iTXt)
+const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length); b.write(type, 4, 'latin1'); data.copy(b, 8); return b; };
+const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('tEXt', Buffer.from('parameters\0a cat\nSteps: 4', 'latin1')),
+  chunk('iTXt', Buffer.concat([Buffer.from('note\0\x01\0\0\0', 'latin1'), zlib.deflateSync(Buffer.from('ünï'))])), chunk('IEND', Buffer.alloc(0))]);
+assert.deepEqual(await pngChunks(png), { parameters: 'a cat\nSteps: 4', note: 'ünï' });
+assert.deepEqual(await pngChunks(Buffer.from('not a png')), {});
+
+// CivitAI downloads: allowed hosts, safe names inside the folder, Forge's "sd version"
+assert.ok(allowedUrl('https://civitai.com/api/download/models/1') && allowedUrl('https://b2.civitai.com/file/x') && allowedUrl('https://civitai-delivery-worker-prod.5ac0637cfd0766c97916cefa3764fbdf.r2.cloudflarestorage.com/x'));
+for (const u of ['http://civitai.com/x', 'https://civitai.com.evil.io/x', 'https://evilcivitai.com/x', 'https://user@civitai.com/x', 'https://x.r2.cloudflarestorage.com/a', 'https://civitai.com:8080/x', 'file:///c:/x'])
+  assert.ok(!allowedUrl(u), u);
+assert.equal(safeName('Abstract Painting - Style [LoRA] - Pony V6 XL.safetensors'), 'Abstract Painting - Style [LoRA] - Pony V6 XL.safetensors');
+assert.equal(safeName('..\\..\\Windows\\evil.safetensors'), 'evil.safetensors');
+assert.equal(safeName('a:b*c?.safetensors'), 'a_b_c_.safetensors');
+assert.equal(safeName('CON.safetensors'), '_CON.safetensors');
+assert.equal(safeName('readme.txt'), null); assert.equal(safeName('hair.txt', 'Wildcards'), 'hair.txt'); assert.equal(safeName('pack.zip', 'Wildcards'), 'pack.zip'); assert.equal(safeName('x.exe', 'Wildcards'), null); assert.equal(safeName('model.safetensors.part'), null); assert.equal(safeName('.safetensors'), null);
+assert.ok(inside('C:\\F\\models\\Lora', 'C:\\F\\models\\Lora\\x.safetensors') && !inside('C:\\F\\models\\Lora', 'C:\\F\\models\\Lora\\..\\VAE\\x') && !inside('C:\\F\\models\\Lora', 'C:\\F\\models\\Lora'));
+assert.deepEqual(['Illustrious', 'Pony', 'SDXL 1.0', 'Anima', 'Krea 2', 'Flux.2 Klein 9B', 'Flux.1 D', 'Wan Video 14B t2v', 'SD 1.5', 'Qwen 2.1', 'Hunyuan 1'].map(sdVersion),
+  ['xl', 'xl', 'xl', 'anima', 'krea', 'klein', 'flux', 'wan', 'sd', 'qwen21', 'Unknown']);
+assert.ok(!isMature({ nsfwLevel: 2 }) && isMature({ nsfwLevel: 4 }));
+// Video: Forge's big answer split without one giant string, frame counts (4k+1), sizes (multiples of 16), Wan files, ffmpeg args
+const b64 = s => Buffer.from(s).toString('base64');
+const answer = Buffer.from(`{"images":["${b64('frame0')}", "${b64('frame1')}"],"parameters":{"prompt":"a \\"images\\" b"},"info":"{\\"seed\\": 7}"}`);
+const sp = splitImages(answer);
+assert.deepEqual(sp.images.map(String), ['frame0', 'frame1']); assert.equal(sp.parameters.prompt, 'a "images" b'); assert.equal(JSON.parse(sp.info).seed, 7);
+assert.deepEqual(splitImages(Buffer.from('{"images":[],"info":"x"}')).images, []);
+assert.equal(splitImages(Buffer.from('{"images":null,"info":"x"}')).images, null);
+assert.equal(splitImages(Buffer.from('{"detail":"nope"}')).detail, 'nope');
+assert.match(pickFilename('D', 'clip', 'Number Suffix', () => false, '.mp4'), /clip\.mp4$/);
+assert.deepEqual([1, 5, 6, 7, 80, 81, 82, 83, 84].map(snapFrames), [5, 5, 5, 9, 81, 81, 81, 85, 85]);
+assert.equal(framesFor(5), 81); assert.equal(framesFor(1), 17); assert.equal(framesFor(0.1), 5); assert.equal(secsOf(81), 5);
+for (let n = 5; n <= 161; n += 4) assert.equal(snapFrames(n), n);
+assert.deepEqual(videoSize('480p', 'auto', 832 / 1216), [528, 768]);   // portrait picture: same area as 832 × 480
+assert.deepEqual(videoSize('480p', 'auto', 16 / 9), [848, 480]);
+assert.deepEqual(videoSize('720p', 'auto', 1), [960, 960]);
+assert.deepEqual(videoSize('480p', 'landscape'), [832, 480]); assert.deepEqual(videoSize('720p', 'portrait', 2), [720, 1280]);
+assert.deepEqual(videoSize('480p', 'auto', 0), [832, 480]);              // Text → video: no picture to follow
+for (const a of [0.3, 0.56, 0.75, 1.33, 2.4, 9]) for (const r of ['480p', '720p']) assert.ok(videoSize(r, 'auto', a).every(v => v % 16 === 0 && v >= 16));
+const CK = ['wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors', 'wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors', 'wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors', 'Anima.safetensors'];
+const LO = ['wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise', 'wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise', 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise'];
+assert.deepEqual(wanModels('i2v', CK, LO), { high: CK[0], low: CK[1], lora: LO[0] });
+assert.deepEqual(wanModels('t2v', CK, LO), { high: CK[2], low: '', lora: LO[2] });                   // low noise still downloading
+assert.equal(withLora('she waves', LO[0]), `<lora:${LO[0]}:1>, she waves`);
+assert.equal(withLora(`<lora:${LO[0]}:0.8> she waves`, LO[0]), `<lora:${LO[0]}:0.8> she waves`);        // already there
+assert.equal(withLora('she waves', ''), 'she waves');
+// Video leaves image LoRAs out (the prompt box keeps them); Wan LoRAs stay
+const wanish = n => /wan|lightx2v/i.test(n);
+assert.deepEqual(splitLoras('<lora:Maple Anima Lora:0.8>, maple waves, <lora:wan_motion:1>', wanish), { prompt: 'maple waves, <lora:wan_motion:1>', dropped: ['Maple Anima Lora'] });
+assert.deepEqual(splitLoras('maple, <lora:a:1>, smiles <lora:a:0.5>', wanish), { prompt: 'maple, smiles', dropped: ['a'] });
+assert.deepEqual(splitLoras('she waves', wanish), { prompt: 'she waves', dropped: [] });
+// seed: an empty box (readForm gives '') or a bad value is Random; a number counts up per picture
+assert.equal(seedFor('', 3), -1); assert.equal(seedFor(NaN, 1), -1); assert.equal(seedFor(undefined), -1); assert.equal(seedFor(-1, 2), -1);
+assert.equal(seedFor(10, 2), 12); assert.equal(seedFor(0, 0), 0);
+const va = videoArgs({ out: 'C:\o\a b.mp4', info: 'x "y"\nSteps: 4' });
+assert.deepEqual(va.slice(va.indexOf('-f'), va.indexOf('-i') + 2), ['-f', 'image2pipe', '-framerate', '16', '-c:v', 'png', '-i', '-']);
+assert.ok(va.join(' ').includes('-c:v libx264') && va.join(' ').includes('-pix_fmt yuv420p') && va.at(-1) === 'C:\o\a b.mp4' && va.includes('description=x "y"\nSteps: 4'));
+const gif = exportArgs({ kind: 'gif', src: 's.mp4', out: 'o.gif', w: 512, h: 512, fps: 12 });
+assert.equal(gif[gif.indexOf('-filter_complex') + 1], 'fps=12,scale=512:512:force_original_aspect_ratio=increase:flags=lanczos,crop=512:512:(iw-ow)/2:0,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle');
+assert.deepEqual(gif.slice(gif.indexOf('-i'), gif.indexOf('-i') + 2), ['-i', 's.mp4']); assert.equal(gif.at(-1), 'o.gif');
+const webp = exportArgs({ kind: 'webp', src: 's.mp4', out: 'o.webp', fps: 16 });
+assert.equal(webp[webp.indexOf('-vf') + 1], 'fps=16'); assert.ok(webp.includes('libwebp_anim'));
+const mp4 = exportArgs({ kind: 'mp4', src: 's.mp4', out: 'o.mp4', w: 851, h: 315, fps: 8, at: 'middle' });
+assert.equal(mp4[mp4.indexOf('-vf') + 1], 'fps=8,scale=850:314:force_original_aspect_ratio=increase:flags=lanczos,crop=850:314:(iw-ow)/2:(ih-oh)/2');   // even sides for H.264
+assert.throws(() => exportArgs({ kind: 'avi', src: 's', out: 'o' }));
+
+// Model types from safetensors headers: synthetic headers for each of Forge's signatures, then the real model folders
+const hdr = (keys, meta) => ({ ...(meta && { __metadata__: meta }), ...Object.fromEntries(Object.entries(keys).map(([k, shape]) => [k, { dtype: 'BF16', shape, data_offsets: [0, 0] }])) });
+const ck = (keys, meta, name = 'x.safetensors') => classify({ kind: 'ckpt', name, header: hdr(keys, meta) });
+const MD = 'model.diffusion_model.';
+assert.deepEqual(ck({ [MD + 'input_blocks.0.0.weight']: [320, 4, 3, 3], [MD + 'input_blocks.1.1.transformer_blocks.0.attn2.to_k.weight']: [320, 768] }), { arch: 'sd', sub: '', how: 'keys' });
+assert.equal(ck({ [MD + 'input_blocks.0.0.weight']: [320, 4, 3, 3], [MD + 'label_emb.0.0.weight']: [1280, 2816] }).arch, 'xl');
+assert.deepEqual(ck({ 'conditioner.embedders.1.model.ln_final.weight': [1280] }, null, 'ponyDiffusionV6XL.safetensors'), { arch: 'xl', sub: 'Pony', how: 'keys' });
+assert.equal(ck({ [MD + 'double_blocks.0.img_attn.norm.key_norm.scale']: [128], [MD + 'img_in.weight']: [3072, 64] }).arch, 'flux');
+assert.equal(ck({ 'double_blocks.0.img_attn.norm.key_norm.scale': [128], 'img_in.weight': [3072, 128], 'double_stream_modulation_img.lin.weight': [1, 1] }).arch, 'klein');
+assert.deepEqual(ck({ 'head.modulation': [1, 2, 5120], 'patch_embedding.weight': [5120, 36, 1, 2, 2] }), { arch: 'wan', sub: 'I2V', how: 'keys' });
+assert.equal(ck({ 'head.modulation': [1, 2, 5120], 'patch_embedding.weight': [5120, 16, 1, 2, 2] }).sub, 'T2V');
+assert.equal(ck({ 'net.blocks.0.mlp.layer1.weight': [8192, 2048], 'net.llm_adapter.blocks.0.cross_attn.q_proj.weight': [1024, 1024] }).arch, 'anima');
+assert.equal(ck({ [MD + 'txtfusion.projector.weight']: [1, 12], [MD + 'first.weight']: [6144, 64] }).arch, 'krea');
+assert.equal(ck({ 'cap_embedder.1.weight': [3840, 2560], 'noise_refiner.0.attention.k_norm.weight': [128] }).arch, 'zit');
+assert.equal(ck({ 'cap_embedder.1.weight': [2304, 2304] }).arch, 'lumina');
+assert.equal(ck({ 'txt_norm.weight': [3584], 'img_in.weight': [3072, 64] }).arch, 'qwen');
+assert.equal(ck({ 'txt_in.text_norm.weight': [1], 'modulation.1.weight': [1] }).arch, 'qwen21');
+assert.equal(ck({ 'shared_block_modulation.weight': [1], 'layers.0.proj.ffn_up_gate.weight': [1] }).arch, 'moss');
+assert.equal(ck({ 'lq_proj.latent_proj.0.weight': [1, 16] }).arch, 'pid');
+assert.deepEqual(classify({ kind: 'ckpt', name: 'mystery.safetensors', header: hdr({ 'foo.bar': [1] }) }), { arch: '', sub: '', how: '' }); // Needs sorting
+assert.deepEqual(classify({ kind: 'ckpt', name: 'flux1-dev-Q4_K_S.gguf', header: null }), { arch: 'flux', sub: '', how: 'name' });     // .gguf: by name
+const lo = (keys, meta, name = 'x.safetensors', sidecar) => classify({ kind: 'lora', name, header: hdr(keys, meta), sidecar });
+assert.deepEqual(lo({ 'lora_unet_input_blocks_4_1_transformer_blocks_0_attn2_to_k.lora_down.weight': [16, 2048] }, { ss_sd_model_name: 'Illustrious-XL-v0.1.safetensors' }), { arch: 'xl', sub: 'Illustrious', how: 'keys' });
+assert.equal(lo({ 'lora_unet_input_blocks_1_1_transformer_blocks_0_attn2_to_k.lora_down.weight': [8, 768] }).arch, 'sd');
+assert.equal(lo({ 'lora_unet_down_blocks_3_resnets_0_conv1.lora_down.weight': [4, 1280, 3, 3] }).arch, 'sd');
+assert.equal(lo({ 'lora_unet_blocks_0_cross_attn_k_proj.alpha': [] }, { 'modelspec.architecture': 'stable-diffusion-v1/lora', ss_base_model_version: 'anima' }).arch, 'anima'); // wrong modelspec
+assert.equal(lo({ 'diffusion_model.blocks.0.cross_attn.k.lora_A.weight': [64, 5120] }, null, 'wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors').sub, 'I2V');
+assert.equal(lo({ 'diffusion_model.layers.0.attention.to_q.lora_A.weight': [32, 3840] }, null, 'detail.safetensors', { 'sd version': 'SDXL' }).arch, 'zit'); // sidecar says SDXL, the tensors don't
+assert.equal(lo({ 'lora_unet_double_blocks_0_img_attn_qkv.lora_down.weight': [16, 3072] }).arch, 'flux');
+assert.equal(lo({ 'lora_unet_down_blocks_1_attentions_0_proj_in.lora_down.weight': [8, 640] }, null, 'x.safetensors', { 'sd version': 'SD1' }).arch, 'sd');   // layout unclear: the sidecar decides
+assert.equal(lo({ 'weird.alpha': [] }, null, 'Krea2 skin.safetensors').arch, 'krea');                                                                  // only the name is left
+assert.equal(lo({ 'weird.alpha': [] }, { ss_base_model_version: 'sdxl_base_v1-0', ss_sd_model_name: 'noobaiXLNAIXL_epsilonPred11Version.safetensors' }).sub, 'NoobAI');
+const vae = (c, name) => classify({ kind: 'vae', name, header: hdr(c) }).arch;
+assert.equal(vae({ 'decoder.conv_in.weight': [512, 4, 3, 3] }, 'Illustrious VAE.safetensors'), 'xl');
+assert.equal(vae({ 'decoder.conv_in.weight': [512, 16, 3, 3] }, 'ae.safetensors'), 'flux');
+assert.equal(vae({ 'decoder.conv1.weight': [384, 16, 3, 3, 3] }, 'wan_2.1_vae.safetensors'), 'wan');
+assert.equal(vae({ 'decoder.conv1.weight': [384, 16, 3, 3, 3] }, 'qwenImageVAESharpKrea2.safetensors'), 'krea');
+assert.equal(vae({ 'decoder.conv1.weight': [384, 16, 3, 3, 3] }, 'Anima VAE.safetensors'), 'anima');
+const te = (c, name = 'te.safetensors') => classify({ kind: 'te', name, header: hdr(c) }).arch;
+assert.equal(te({ 'shared.weight': [256384, 4096] }), 'wan'); assert.equal(te({ 'shared.weight': [32128, 4096] }), 'flux');
+assert.equal(te({ 'model.embed_tokens.weight': [151936, 1024] }), 'anima'); assert.equal(te({ 'model.language_model.embed_tokens.weight': [151936, 2560] }), 'krea');
+assert.equal(archFromText('Wan Video 2.2 I2V-A14B'), 'wan'); assert.equal(archFromText('ZImageTurbo'), 'zit'); assert.equal(archFromText('SD 1.5'), 'sd'); assert.equal(archFromText('Waifu'), '');
+// a real file's header is read without reading the weights: 8 bytes of length, then the JSON
+const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-')), sf = path.join(tmp2, 'a.safetensors'), json = Buffer.from(JSON.stringify(hdr({ 'head.modulation': [1, 2, 5120] })));
+const len = Buffer.alloc(8); len.writeBigUInt64LE(BigInt(json.length)); fs.writeFileSync(sf, Buffer.concat([len, json, Buffer.alloc(64)]));
+assert.ok(readHeader(sf)['head.modulation']);
+const bad = Buffer.alloc(8); bad.writeBigUInt64LE(200n * 1024n * 1024n); fs.writeFileSync(path.join(tmp2, 'b.safetensors'), bad); // claims a 200 MB header: refused
+assert.equal(readHeader(path.join(tmp2, 'b.safetensors')), null); assert.equal(readHeader(path.join(tmp2, 'missing.safetensors')), null);
+fs.rmSync(tmp2, { recursive: true });
+// Undo: one step per change, nothing for a change that changes nothing, redo cleared by a new change, capped
+const hi = makeHistory(3);
+hi.reset('a'); assert.equal(hi.undoLabel, ''); assert.equal(hi.undo(), null);
+assert.ok(hi.push('b', 'Edited the prompt')); assert.ok(!hi.push('b', 'same again'));
+hi.push('c', 'Applied preset “Maple – Krea real”'); assert.equal(hi.undoLabel, 'Applied preset “Maple – Krea real”');
+assert.equal(hi.undo(), 'b'); assert.equal(hi.redoLabel, 'Applied preset “Maple – Krea real”'); assert.equal(hi.undo(), 'a'); assert.equal(hi.undo(), null);
+assert.equal(hi.redo(), 'b'); hi.push('d', 'x'); assert.equal(hi.redo(), null); assert.equal(hi.current, 'd');
+hi.push('e', 'y'); hi.push('f', 'z'); assert.equal(hi.size, 4); // 3 steps back at most
+assert.equal(hi.undo(), 'e'); assert.equal(hi.undo(), 'd'); assert.equal(hi.undo(), 'b'); assert.equal(hi.undo(), null);
+hi.replace('B'); assert.equal(hi.current, 'B'); assert.equal(hi.redo(), 'd');
+
+// Errors in plain words: Forge's memory error, a dead Forge (the page then shows it as off), Forge's unknown text, Studio's own words
+const oom = explainError(new Error('Forge 500: {"error":"OutOfMemoryError","detail":"","body":"","errors":"CUDA out of memory. Tried to allocate 2.00 GiB"}'));
+assert.equal(oom.title, 'Your graphics card ran out of memory'); assert.ok(oom.advice.length > 1 && !oom.offline); assert.match(oom.raw, /Tried to allocate/);
+const dead = explainError(new Error("Can't reach Forge at http://127.0.0.1:7860 (is it running with --api?) connect ECONNREFUSED 127.0.0.1:7860"));
+assert.equal(dead.title, 'Forge isn’t answering'); assert.equal(dead.offline, true);
+assert.equal(explainError(Object.assign(new Error('502 Bad Gateway'), { status: 502 })).offline, true);
+const odd = explainError(new Error('Forge 500: {"error":"RuntimeError","detail":"","body":"","errors":"The size of tensor a (77) must match the size of tensor b (154)"}'));
+assert.equal(odd.title, 'Forge reported a problem'); assert.deepEqual(odd.advice, ['The size of tensor a (77) must match the size of tensor b (154)']);
+const cut = explainError(new Error('Forge 500: {"error":"RuntimeError","errors":"Something odd \\"here\\" and the rest was cut off at 2000 charac'));
+assert.equal(cut.advice[0], 'Something odd "here" and the rest was cut off at 2000 charac'); // JSON cut in the middle: still readable
+assert.equal(explainError(new Error('Forge 500: {"error":"ValueError","errors":"Could not find checkpoint with name \\"nope.safetensors\\""}')).title, 'Forge can’t find that model');
+assert.equal(explainError(new Error('Forge 500: {"errors":"Could not find upscaler named \\"x\\""}')).title, 'Forge doesn’t know that upscaler');
+assert.equal(explainError(Object.assign(new Error('RuntimeError'), { status: 500, body: { error: 'RuntimeError', errors: 'controlnet model not found' } })).title, 'ControlNet has no model that fits');
+const own = explainError(new Error('Paint over the part to redo first (mask brush or color brush)'));
+assert.equal(own.title, 'Paint over the part to redo first (mask brush or color brush)'); assert.deepEqual(own.advice, []);
+assert.equal(explainError('TypeError: Failed to fetch').title, 'Studio itself isn’t running'); assert.equal(explainError('TypeError: Failed to fetch').studio, true); // offline: a running job waits for Studio
+// Incognito: what reaches studio-data.json. Incognito pictures never; while on, the settings from switch-on; presets as they are now.
+const live = { settings: { autoSave: false, startup: 'blank' }, presets: [{ name: 'new' }], history: [{ file: 'a', incog: true }, { file: 'b' }] };
+const disk = forDisk(live, { settings: { autoSave: true, startup: 'continue' } });
+assert.deepEqual(disk.history, [{ file: 'b' }]); assert.deepEqual(disk.settings, { autoSave: true, startup: 'continue' }); assert.deepEqual(disk.presets, [{ name: 'new' }]);
+assert.deepEqual(forDisk(live, null).settings, live.settings); assert.equal(live.history.length, 2); // off: settings as they are; the live data is untouched
+// Recent prompts: newest first, the same prompt + negative moves up, slots kept as typed, at most 20; the two lists only merge for showing
+let rl = []; for (const [p, at] of [['a {x|y}', 1], ['b', 2], ['c', 3]]) rl = addRecent(rl, { prompt: p, negative: '', at });
+assert.deepEqual(rl.map(r => r.prompt), ['c', 'b', 'a {x|y}']);
+rl = addRecent(rl, { prompt: 'a {x|y}', negative: '', at: 4 }); assert.deepEqual(rl.map(r => r.prompt), ['a {x|y}', 'c', 'b']);
+assert.equal(addRecent(rl, { prompt: 'b', negative: 'n', at: 5 }).length, 4); // another negative: another entry
+for (let i = 0; i < 30; i++) rl = addRecent(rl, { prompt: 'p' + i, negative: '', at: 10 + i }); assert.equal(rl.length, RECENT_MAX);
+const mem = [{ prompt: 'secret', negative: '', at: 100, priv: true }, { prompt: 'p29', negative: '', at: 99, priv: true }];
+const shownR = mergeRecent(rl, mem); assert.deepEqual(shownR.slice(0, 3).map(r => [r.prompt, !!r.priv]), [['secret', true], ['p29', true], ['p28', false]]);
+assert.equal(shownR.length, RECENT_MAX); assert.ok(!rl.some(r => r.priv)); // merging never changes the stored list
+// Background pictures: the type from the first bytes only; the options cleaned, the file name always the server's
+const by = (...a) => Buffer.from([...a, ...Array(12).fill(0)]);
+assert.equal(imageType(by(0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10)), 'png'); assert.equal(imageType(by(0xff, 0xd8, 0xff, 0xe0)), 'jpg');
+assert.equal(imageType(Buffer.from('GIF89a......')), 'gif'); assert.equal(imageType(Buffer.from('RIFFxxxxWEBPVP8 ')), 'webp');
+assert.equal(imageType(Buffer.from('not a picture, just text.png')), null); assert.equal(imageType(Buffer.from('RIFFxxxxWAVE')), null); assert.equal(imageType(Buffer.alloc(0)), null);
+const cb = cleanBackground({ kind: 'image', file: '../studio-data.json', color: 'red; x: url(y)', c1: '#AABBCC', angle: 999, blur: -5, dim: 3, glass: 'yes', fit: 'stretch' }, 'bg-1.png');
+assert.deepEqual(cb, { kind: 'image', color: '#f4d9e6', c1: '#aabbcc', c2: '#cfe3ff', angle: 360, fit: 'cover', blur: 0, dim: 0.9, glass: false, file: 'bg-1.png' });
+assert.equal(cleanBackground({ kind: 'image', file: 'bg-1.png' }).kind, 'default'); // no picture on the server: no picture
+assert.equal(cleanBackground({ kind: 'script' }).kind, 'default'); assert.equal(cleanBackground(null).dim, 0.35); assert.equal(cleanBackground({ kind: 'gradient', glass: true }).glass, true);
+// LoRA chips: only the weight of the one tag changes; extra :parts, slots and the text around stay as typed
+const lp = 'a {red|blue} hat, <lora:one:0.5>, <lora:Some Name:0.7>, <lora:x:0.8:0.6>, <lora:bare>, cat';
+assert.deepEqual(findLoras(lp).map(t => [t.name, t.weight, t.rest]), [['one', '0.5', ''], ['Some Name', '0.7', ''], ['x', '0.8', ':0.6'], ['bare', undefined, '']]);
+assert.equal(setLoraWeight(lp, 1, 1.1), 'a {red|blue} hat, <lora:one:0.5>, <lora:Some Name:1.1>, <lora:x:0.8:0.6>, <lora:bare>, cat');
+assert.equal(setLoraWeight(lp, 2, '1.25'), lp.replace('<lora:x:0.8:0.6>', '<lora:x:1.25:0.6>'));
+assert.equal(setLoraWeight(lp, 3, 0.9), lp.replace('<lora:bare>', '<lora:bare:0.9>'));
+assert.equal(setLoraWeight(lp, 9, 1), lp); // no such tag: unchanged
+assert.equal(removeLora('<lora:Some Name:0.7>, cat', 0), 'cat');
+assert.equal(removeLora('cat, <lora:a:1>', 0), 'cat, ');
+assert.equal(removeLora('x {<lora:a:1>|<lora:b:0.8>} y', 0), 'x {|<lora:b:0.8>} y'); // the slot stays a slot
+assert.equal(setLoraWeight('x {<lora:a:1>|<lora:b:0.8>} y', 1, 0.5), 'x {<lora:a:1>|<lora:b:0.5>} y');
+assert.equal(removeLora('__colors__, (smile:1.2), <lora:a:1>,\n<lora:b>', 1), '__colors__, (smile:1.2), <lora:a:1>,\n');
+// Tag suggestions: the word at the caret, where no list belongs, and what goes in
+assert.deepEqual(tagWord('1girl, long h', 13), { start: 7, word: 'long h' });
+assert.deepEqual(tagWord('{red h|blue}', 6), { start: 1, word: 'red h' });
+assert.equal(tagWord('1girl, l', 8), null); // shorter than 2
+assert.equal(tagWord('a woman stands in the rain', 26), null); // a sentence
+assert.equal(tagWord('<lora:Maple An', 14), null); assert.equal(tagWord('x, __col', 8), null); assert.equal(tagWord('__a__ __b', 9), null);
+assert.equal(tagInsert('long_hair', ''), 'long hair, '); assert.equal(tagInsert('red_hair', '|'), 'red hair');
+assert.equal(tagInsert('yorha_no._2_type_b_(cosplay)', '}'), 'yorha no. 2 type b \\(cosplay\\)'); assert.equal(tagInsert('smile', ':'), 'smile');
+// The tag list: names, quoted names, aliases, order (starts with, then contains, then alias), the limit
+assert.deepEqual(parseTagLine('long_hair,0,4350743,"/lh,longhair"'), { t: 'long_hair', c: 0, n: 4350743, a: ['/lh', 'longhair'] });
+assert.deepEqual(parseTagLine('"don\'t_say_""lazy""",0,1076,don\'t_say_lazy'), { t: 'don\'t_say_"lazy"', c: 0, n: 1076, a: ["don't_say_lazy"] });
+assert.deepEqual(parseTagLine('x,1,5,'), { t: 'x', c: 1, n: 5, a: [] });
+const tix = indexTags('1girl,0,600,"1girls,sole_female"\nlong_hair,0,435,"/lh,longhair"\nvery_long_hair,0,200,\nlong_sleeves,0,150,\nhair_ornament,0,100,"hairpin_x"\n"a_""b""",0,5,\n');
+assert.deepEqual(searchTags(tix, 'long').map(x => x.t), ['long_hair', 'long_sleeves', 'very_long_hair']);
+assert.deepEqual(searchTags(tix, 'long', 2).map(x => x.t), ['long_hair', 'long_sleeves']);
+assert.deepEqual(searchTags(tix, 'hairp'), [{ t: 'hair_ornament', c: 0, n: 100, alias: 'hairpin_x' }]);
+assert.deepEqual(searchTags(tix, 'sole').map(x => [x.t, x.alias]), [['1girl', 'sole_female']]);
+assert.equal(searchTags(tix, 'a_"b').length, 1);
+assert.equal(tagQuery('Long H'), 'long_h'); assert.equal(tagQuery('a'), ''); assert.equal(tagQuery('x'.repeat(41)), ''); assert.equal(tagQuery(null), '');
+assert.deepEqual(searchTags(tix, tagQuery('../../x')), []);
+{ // Character cards: the head per model type, swapping only the card's own pieces; slots and other tags stay as typed
+const card = { name: 'Maple', trigger: 'Maple', negative: 'bad hands',
+  types: { anima: { lora: 'Maple Anima Lora', weight: 1.1 }, xl: { lora: 'Maple Illustrious Lora', weight: 0.9, negative: 'bad hands, lowres' }, krea: { lora: '', weight: 1, trigger: 'a young woman' } },
+  outfits: [{ name: 'A', text: 'black halter top, skirt', alt: { anima: 'She wears a black halter top.' } }, { name: 'B', text: 'school uniform', alt: {} }],
+  expressions: [{ name: 'Smile', text: 'smile', alt: {} }, { name: 'Light', text: 'light smile', alt: {} }] };
+assert.equal(cardHead(card, 'anima'), '<lora:Maple Anima Lora:1.1>, Maple');
+assert.equal(cardHead(card, 'krea'), 'a young woman'); assert.equal(cardHead(card, 'sd'), 'Maple');
+assert.equal(blockText(card.outfits[0], 'anima'), 'She wears a black halter top.'); assert.equal(blockText(card.outfits[0], 'xl'), 'black halter top, skirt');
+assert.equal(cardNegative(card, 'xl'), 'bad hands, lowres'); assert.equal(cardNegative(card, 'anima'), 'bad hands');
+assert.deepEqual(applyCard('', 0, card, 'anima'), { text: '<lora:Maple Anima Lora:1.1>, Maple', caret: 34 });
+const slot = 'masterpiece, {red|blue} hat, __colors__, <lora:Other:0.5>';
+let r = applyCard(slot, slot.length, card, 'anima');
+assert.equal(r.text, '<lora:Maple Anima Lora:1.1>, Maple, ' + slot);
+r = applyCard(r.text, r.text.length, card, 'xl'); // a type change replaces only the tag
+assert.equal(r.text, '<lora:Maple Illustrious Lora:0.9>, Maple, ' + slot);
+assert.equal(findLoras(applyCard('<lora:maple anima lora:0.7>, Maple, cat', 0, card, 'anima').text).find(l => /maple/i.test(l.name)).weight, '0.7'); // same LoRA: your weight stays
+r = applyCard('<lora:Maple Anima Lora:1.1>, Maple, cat', 40, card, 'krea'); // no LoRA for Krea: the tag goes, its trigger comes
+assert.equal(r.text, 'a young woman, cat');
+r = applyCard('<lora:Maple Anima Lora:1>, Maple, {a|b}, x', 999, card, 'xl', { outfit: 0 }); // outfit A at the caret (the end)
+assert.equal(r.text, '<lora:Maple Illustrious Lora:0.9>, Maple, {a|b}, x, black halter top, skirt');
+r = applyCard(r.text, 0, card, 'xl', { outfit: 1 }); // an outfit change replaces only the outfit text
+assert.equal(r.text, '<lora:Maple Illustrious Lora:0.9>, Maple, {a|b}, x, school uniform');
+r = applyCard('Maple, cat, light smile', 0, card, 'sd', { expression: 0 }); // the longer wording is found first
+assert.equal(r.text, 'Maple, cat, smile');
+assert.equal(applyCard('Maple, smiles, cat', 0, card, 'sd', { expression: 0 }).text, 'smile, Maple, smiles, cat'); // only whole parts count
+{ // the chosen wording inside a longer one of the same card is not "already there": the longer one is replaced
+  const c2 = { ...card, expressions: [{ name: 'S', text: 'smile', alt: {} }, { name: 'O', text: 'smile, open mouth', alt: {} }] };
+  assert.equal(applyCard('Maple, cat, smile, open mouth', 0, c2, 'sd', { expression: 0 }).text, 'Maple, cat, smile');
+  assert.equal(applyCard('Maple, cat, smile', 0, c2, 'sd', { expression: 0 }).text, 'Maple, cat, smile');
+  assert.equal(applyCard('Maple, cat, smile', 0, c2, 'sd', { expression: 1 }).text, 'Maple, cat, smile, open mouth');
+}
+r = applyCard('Maple, cat, She wears a black halter top. bare legs', 0, card, 'xl', { outfit: 0 }); // the Anima wording becomes the general one
+assert.equal(r.text, '<lora:Maple Illustrious Lora:0.9>, Maple, cat, black halter top, skirt bare legs');
+assert.equal(applyNegative('', card, 'anima'), 'bad hands'); assert.equal(applyNegative('nsfw, bad hands', card, 'xl'), 'nsfw, bad hands, lowres');
+assert.equal(applyNegative('nsfw, bad hands, lowres', card, 'anima'), 'nsfw, bad hands, lowres'); // already holds it
+assert.deepEqual(splitParts('a, {b, c|d} ,e,, f'), ['a', '{b, c|d}', 'e', 'f']);
+assert.equal(findPart('<lora:Maple:1>, Maple', 'Maple'), 16);
+// a draft card from made-up presets of two types (presets are never changed)
+const ps = [
+  { name: 'S a1', arch: 'anima', prompt: '<lora:S Anima:1.1>, S, best, solo, smile, She wears a top.', negative: 'bad, worse' },
+  { name: 'S a2', arch: 'anima', prompt: '<lora:S Anima:1.1>, S, best, solo, angry, She wears a top.', negative: 'bad, worst' },
+  { name: 'S x1', arch: 'xl', prompt: '<lora:S XL:0.9>, S, best, {a|b}, black top', negative: 'bad, worse' },
+  { name: 'S k', arch: 'krea', prompt: 'A photo of a woman, she smiles', negative: '3d' }];
+const before = JSON.stringify(ps), draft = cardFromPresets(ps, 'S');
+assert.equal(JSON.stringify(ps), before);
+assert.deepEqual(draft.types.anima, { lora: 'S Anima', weight: 1.1 });
+assert.deepEqual(draft.types.xl, { lora: 'S XL', weight: 0.9, negative: 'bad, worse' });
+assert.deepEqual(draft.types.krea, { lora: '', weight: 1, trigger: 'A photo of a woman', negative: '3d' });
+assert.equal(draft.trigger, 'S'); assert.equal(draft.negative, 'bad');
+assert.deepEqual(draft.outfits, [{ name: 'From presets', text: 'best, solo, She wears a top.', alt: { xl: 'best, {a|b}, black top', krea: 'she smiles' } }]);
+// quality / style tags every preset shares stay out of the outfit (and never become the trigger)
+const qd = cardFromPresets([
+  { name: 'Q 1', arch: 'xl', prompt: '<lora:Q:1>, Q, masterpiece, best quality, score_9, score_8_up, absurdres, very aesthetic, newest, anime coloring, 1girl, red dress, smile', negative: 'bad' },
+  { name: 'Q 2', arch: 'xl', prompt: '<lora:Q:1>, Q, masterpiece, best quality, score_9, score_8_up, absurdres, very aesthetic, newest, anime coloring, 1girl, red dress, angry', negative: 'bad' }], 'Q');
+assert.equal(qd.trigger, 'Q'); assert.deepEqual(qd.outfits, [{ name: 'From presets', text: '1girl, red dress', alt: {} }]);
+assert.equal(cardFromPresets([{ name: 'Q 3', arch: 'xl', prompt: 'masterpiece, best quality, a cat', negative: '' }], 'Q').trigger, '');
+assert.ok(isQuality('Best Quality') && isQuality('score_7_up') && !isQuality('red dress') && !isQuality('quality control'));
+// cleaners: only known keys and types, a fresh id, no paths, nothing spread from the file
+const dirty = JSON.parse('{"__proto__": {"x": 1}, "name": "  N  ", "evil": 1, "id": "keep?", "types": {"anima": {"lora": "C:\\\\x\\\\Maple<1>.safetensors", "weight": "9", "bad": 1}, "nope": {"lora": "a"}, "__proto__": {"lora": "b"}}, "outfits": [{"name": "o", "text": "t\\u0007x", "alt": {"anima": "w", "nope": "z"}, "x": 1}, {}]}');
+const cc = cleanCard(dirty, ['anima', 'xl']);
+assert.deepEqual(Object.keys(cc), ['id', 'name', 'trigger', 'negative', 'types', 'outfits', 'expressions']);
+assert.match(cc.id, /^c-/); assert.notEqual(cc.id, 'keep?'); assert.equal(cc.name, 'N');
+assert.deepEqual(cc.types, { anima: { lora: 'Maple1.safetensors', weight: 1 } });
+assert.deepEqual(cc.outfits, [{ name: 'o', text: 'tx', alt: { anima: 'w' } }]);
+assert.equal({}.x, undefined);
+const BASE0 = { prompt: '', steps: 20, eta: '', hr: false, checkpoint: '', modules: [], ad1Model: 'face_yolov8n.pt', sampler: 'Euler a' };
+const cp = cleanPreset(JSON.parse('{"name": "P", "arch": "zzz", "folder": "F", "civitaiKey": "k", "saveFolder": "\\\\\\\\evil\\\\x", "__proto__": {"steps": 1}, "steps": "30", "eta": 0.5, "hr": "yes", "prompt": "a {b|c}", "checkpoint": "C:\\\\x\\\\model.safetensors", "modules": ["\\\\\\\\srv\\\\vae.safetensors", "te.safetensors"], "ad1Model": "/x/y.pt", "sampler": 3}'), BASE0, ['anima']);
+assert.deepEqual(cp, { name: 'P', arch: '', prompt: 'a {b|c}', eta: 0.5, checkpoint: 'model.safetensors', modules: ['vae.safetensors', 'te.safetensors'], ad1Model: 'y.pt', folder: 'F' });
+const lib = readLibrary(JSON.stringify({ app: 'forge-studio', settings: { saveFolder: '\\\\evil\\x' }, presets: [{ name: 'Q', steps: 5 }, 'x'], characters: [{ name: 'C' }] }), BASE0, []);
+assert.deepEqual(lib.presets, [{ name: 'Q', arch: '', steps: 5 }]); assert.equal(lib.characters[0].name, 'C'); assert.equal('settings' in lib, false);
+assert.equal(readLibrary('{nope', BASE0, []), null); assert.equal(readLibrary('{"app":"other","presets":[]}', BASE0, []), null);
+assert.throws(() => sheetPng('data:image/png;base64,AAAA'), { code: 400 }); assert.throws(() => sheetPng('data:image/png;base64,' + Buffer.from('GIF89a' + 'x'.repeat(30)).toString('base64')), { code: 400 });
+assert.equal(sheetPng('data:image/png;base64,' + Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(20)]).toString('base64')).length, 28);
+assert.deepEqual(sheetCells([0, 1], [0]), [{ o: 0, e: 0 }, { o: 1, e: 0 }]); assert.deepEqual(sheetCells([], [2, 3]), [{ o: null, e: 2 }, { o: null, e: 3 }]);
+}
+// gallery bulk actions (album names, export folder, what goes to the Recycle Bin, PowerShell's stdin) and the compare table
+{
+  assert.equal(albumName('  Best '), 'Best'); assert.equal(albumName(''), null); assert.equal(albumName('x'.repeat(61)), null); assert.equal(albumName('a\nb'), null); assert.equal(albumName(5), null);
+  const roots = ['C:\\Studio', 'C:\\Forge'];
+  assert.equal(exportOk('D:\\Pics\\Export', roots), true); assert.equal(exportOk('C:\\Studio\\..\\Other', roots), true);
+  for (const bad of ['C:\\Studio', 'c:\\studio\\public', 'C:\\Forge\\outputs\\..\\x', 'C:\\Studio\\', '\\\\server\\share\\x', '//server/share', 'relative\\x', '\\\\?\\C:\\x', 5]) assert.equal(exportOk(bad, roots), false, String(bad));
+  const all = () => true, h = { file: 'D:\\Pics\\a.mp4', poster: 'D:\\Pics\\a.poster.png', exports: [{ file: 'D:\\Pics\\a 12fps.gif' }, { file: '\\\\srv\\x.gif' }] };
+  assert.deepEqual(recycleFiles(h, all), ['D:\\Pics\\a.mp4', 'D:\\Pics\\a.poster.png', 'D:\\Pics\\a 12fps.gif']);
+  assert.deepEqual(recycleFiles({ file: 'C:\\Windows\\win.ini' }, all), []); // not a picture or video
+  assert.deepEqual(recycleFiles(h, f => f.endsWith('.mp4')), ['D:\\Pics\\a.mp4']); // only what Studio knows
+  assert.equal(psJson(["it's $x; \u2013 \u00fc"]), '["it\'s $x; \\u2013 \\u00fc"]');
+  const d = infoDiff(['a cat, red hat\nSteps: 20, Seed: 1, Size: 64x48', 'a cat, red hat\nSteps: 20, Seed: 2, Size: 64x48']);
+  assert.deepEqual(d.rows.map(r => r.key), ['Seed']); assert.deepEqual(d.rows[0].values, ['1', '2']);
+  const e = infoDiff(['a cat, red hat\nSteps: 20, Seed: 1, Size: 64x48', 'a cat,blue hat\nSteps: 30, Seed: 1, Size: 64x48', '']);
+  assert.deepEqual(e.rows.map(r => r.key), ['Prompt', 'Steps']); assert.equal(e.compared, 2);
+  assert.deepEqual(e.rows[0].parts, [[['a cat', false], [', ', false], ['red hat', true]], [['a cat', false], [',', false], ['blue hat', true]], null]);
+  assert.deepEqual(e.rows[1].values, ['20', '30', undefined]);
+  assert.deepEqual(infoDiff(['x\nSteps: 1, Seed: 1, Size: 1x1', '']).rows, []);
+}
+// update check versions, Forge's folder checks
+assert.equal(newerVersion('v1.2.0', '1.10.0'), false); assert.equal(newerVersion('1.10.0', 'v1.2.0'), true);
+assert.equal(newerVersion('1.0.0', '1.0.0'), false); assert.equal(newerVersion('v1.0', '1.0.0'), false); assert.equal(newerVersion('1.0.1', '1.0'), true);
+assert.equal(newerVersion('2', '1.9.9'), true); assert.equal(newerVersion('', '1.0.0'), false); assert.equal(newerVersion('release-x', '1.0.0'), false);
+{
+  const seen = [], has = new Set(['C:\\Forge', 'C:\\Forge\\launch.py', 'C:\\Other']), ex = f => (seen.push(f), has.has(f));
+  for (const bad of ['\\\\server\\share', '//server/share', '\\\\?\\C:\\Forge', 'Forge', '', null, 'C:\\a\0b']) assert.ok(forgeDirProblem(bad, ex), String(bad));
+  assert.deepEqual(seen, []); // no file call for any of them
+  assert.match(forgeDirProblem('C:\\Nope', ex), /no folder/); assert.match(forgeDirProblem('C:\\Other', ex), /not Forge/);
+  assert.equal(forgeDirProblem('C:\\Forge\\', ex), ''); assert.equal(forgeDirProblem('C:/Forge', ex), '');
+  assert.equal(forgeDirFrom([{ filename: 'C:\\AI\\Forge\\models\\Stable-diffusion\\x.safetensors' }]), 'C:\\AI\\Forge');
+  assert.equal(forgeDirFrom([{ filename: 'D:/Forge/Models/Stable-diffusion/x.safetensors' }]), 'D:\\Forge');
+  // the usual places: standard folder, "forge" folders in a base, nested same-name and \webui folders; only real Forge folders count
+  const fx = new Set(['C:\\sd-webui-forge-classic-neo\\sd-webui-forge-classic-neo\\webui.bat', 'D:\\Apps\\Forge Studio\\server.mjs',
+    'D:\\Apps\\webui_forge_cu121\\webui\\launch.py', 'D:\\Apps\\sd-webui-forge-x\\sd-webui-forge-x\\webui.bat']);
+  const fex = f => fx.has(f) || [...fx].some(x => x.startsWith(f + '\\'));
+  const dirs = { 'D:\\Apps': ['Forge Studio', 'webui_forge_cu121', 'sd-webui-forge-x', 'Other'], 'D:\\Apps\\webui_forge_cu121': ['webui', 'system'], 'D:\\Apps\\sd-webui-forge-x': ['sd-webui-forge-x'] };
+  assert.deepEqual(findForgeDirs(['D:\\Apps'], fex, d => dirs[d] || []), ['C:\\sd-webui-forge-classic-neo\\sd-webui-forge-classic-neo', 'D:\\Apps\\webui_forge_cu121\\webui', 'D:\\Apps\\sd-webui-forge-x\\sd-webui-forge-x']);
+  assert.deepEqual(findForgeDirs(['D:\\Nope'], () => false, () => []), []);
+  for (const m of [[], null, [{ filename: '\\\\srv\\f\\models\\x' }], [{ filename: 'C:\\x.safetensors' }], [{ filename: 5 }]]) assert.equal(forgeDirFrom(m), '');
+}
+// the launcher (forge-proc.mjs)
+{
+  const bat = '@echo off\r\n\r\nset PYTHON=C:\\Py\\python.exe\r\n:: set GIT=\r\n:: set VENV_DIR=\r\n:: set COMMANDLINE_ARGS=--old\r\nset COMMANDLINE_ARGS=--cuda-malloc --api\r\n\r\n:: --xformers --sage\r\ncall webui.bat\r\n';
+  const none = { args: '', venv: '', git: '', python: '', skipVenv: '' };
+  assert.deepEqual(parseUserBat(bat), { ...none, args: '--cuda-malloc --api', python: 'C:\\Py\\python.exe' });
+  assert.deepEqual(parseUserBat('set "COMMANDLINE_ARGS=--a"\nREM set COMMANDLINE_ARGS=--no\nrem\nset COMMANDLINE_ARGS=%COMMANDLINE_ARGS% --b\nset VENV_DIR=D:\\venv\n@set GIT=C:\\git\\git.exe\nset SKIP_VENV=1\n'),
+    { ...none, args: '--a --b', venv: 'D:\\venv', git: 'C:\\git\\git.exe', skipVenv: '1' });
+  assert.deepEqual(parseUserBat(''), none); assert.deepEqual(parseUserBat(undefined), none);
+  assert.equal(parseUserBat('set COMMANDLINE_ARGS_X=--x\nset COMMANDLINE_ARGS=\n').args, '');
+  assert.equal(extraProblem(''), ''); assert.equal(extraProblem('--pin-shared-memory --cuda-stream'), '');
+  assert.equal(extraProblem('--api --api-log --ckpt-dir "D:\\My models" --gradio-debug --no-hashing'), ''); // --api is an option of its own, not the start of --api-auth
+  for (const bad of ['--listen', '--xformers --share', '--port 7861', '--port=7861', '--server-name 0.0.0.0', '--nowebui', '--API-AUTH a:b', '--gradio-auth x', '--ngrok tok', 'a'.repeat(301), '--a\n--listen', 5, null,
+    '"--listen"', '--li"sten"', "'--share'", '--lis\\ten', '--liste', '--shar', '--server-nam=0.0.0.0', '--serv 0.0.0.0', '--now', '--ngrok-options {}', '--gradio-auth-path f', '--x --', '--api-a u:p'])
+    assert.ok(extraProblem(bad), String(bad));
+  assert.equal(forgeArgs({ user: '--cuda-malloc --api', port: 7860 }), '--cuda-malloc --api --port 7860 --no-prompt-history --nowebui --server-name 127.0.0.1');
+  assert.equal(forgeArgs({ user: ' --listen', extra: '--x ', port: 7999, page: true }), '--listen --x --api --port 7999 --no-prompt-history --server-name 127.0.0.1'); // page mode too: Forge prefers it to --listen
+  { // which Python: webui.bat's rule
+    const D = 'C:\\Für Forge', has = (...f) => p => f.includes(p), u = o => ({ ...none, ...o });
+    assert.deepEqual(forgePython(u({}), D, {}, has(D + '\\venv\\Scripts\\python.exe')), { py: D + '\\venv\\Scripts\\python.exe', venv: D + '\\venv' });
+    assert.deepEqual(forgePython(u({}), D, {}, has()), { py: '', venv: D + '\\venv' }); // needs setup
+    assert.deepEqual(forgePython(u({ venv: 'D:\\envs\\f' }), D, {}, has('D:\\envs\\f\\Scripts\\python.exe')).py, 'D:\\envs\\f\\Scripts\\python.exe');
+    assert.deepEqual(forgePython(u({ venv: '%~dp0v2' }), D, {}, has(D + '\\v2\\Scripts\\python.exe')).py, D + '\\v2\\Scripts\\python.exe');
+    assert.deepEqual(forgePython(u({}), D, { VENV_DIR: 'E:\\v' }, has('E:\\v\\Scripts\\python.exe')).py, 'E:\\v\\Scripts\\python.exe'); // set outside the .bat
+    // no venv: VENV_DIR=- or SKIP_VENV=1 → PYTHON, default python from Forge's folder or PATH
+    assert.deepEqual(forgePython(u({ venv: '-', python: '"C:\\Py 3\\python.exe"' }), D, {}, has('C:\\Py 3\\python.exe')), { py: 'C:\\Py 3\\python.exe', venv: '' });
+    assert.deepEqual(forgePython(u({ skipVenv: '1', python: '%~dp0py\\python' }), D, {}, has(D + '\\py\\python.exe')), { py: D + '\\py\\python.exe', venv: '' });
+    assert.deepEqual(forgePython(u({ venv: '-' }), D, { PATH: 'C:\\x;;C:\\Py' }, has('C:\\Py\\python.exe')), { py: 'C:\\Py\\python.exe', venv: '' });
+    assert.deepEqual(forgePython(u({ venv: '-' }), D, { PATH: 'C:\\Py' }, has('C:\\Py\\python.exe', D + '\\python.exe')).py, D + '\\python.exe'); // cmd looks in the folder first
+    assert.deepEqual(forgePython(u({}), D, { SKIP_VENV: '1', PATH: 'C:\\x' }, has()), { py: '', venv: '' });
+    assert.deepEqual(forgePython(u({ venv: '-', python: 'C:\\Py\\python.exe' }), D, { VENV_DIR: 'E:\\v' }, has('C:\\Py\\python.exe')).py, 'C:\\Py\\python.exe'); // the .bat wins
+  }
+  const log = 'Startup\r\n\x1b[32mINFO\x1b[0m:     Uvicorn running on http://127.0.0.1:7860\nINFO:     127.0.0.1:52144 - "GET /sdapi/v1/progress HTTP/1.1" 200 OK\n' +
+    '  0%|   | 0/8\r 50%|##  | 4/8\r100%|####| 8/8\r\nDone\n';
+  assert.equal(cleanLog(log), 'Startup\nINFO:     Uvicorn running on http://127.0.0.1:7860\n100%|####| 8/8\nDone');
+  assert.equal(cleanLog('a\nb\nc\nd', 2), 'c\nd');
+  assert.equal(cleanLog('  0%|  | 0/32 [00:00<?, ?it/s]INFO:     127.0.0.1:50191 - "GET /sdapi/v1/progress HTTP/1.1" 200 OK\r\n 50%|# | 16/32\rINFO:     127.0.0.1:1 - "GET /x HTTP/1.1" 200 OK\nnext'),
+    ' 50%|# | 16/32\nnext'); // request lines glued to a progress bar; the bar's newest state only
+  assert.equal(cleanLog('Hires:  10%|a\nHires:  90%|b\nx 5%|c\n 7%|d\n 9%|e\nend'), 'Hires:  90%|b\nx 5%|c\n 9%|e\nend');
+  const now = 1e9;
+  assert.equal(pageOpen({ at: now - PAGE_TTL + 1 }, now), true); assert.equal(pageOpen({ at: now - PAGE_TTL }, now), false);
+  assert.equal(pageOpen({ at: now - PAGE_TTL * 10, sleep: true }, now), true); assert.equal(pageOpen({ at: now - SLEEP_TTL, sleep: true }, now), false);
+  assert.deepEqual(closeDue({ open: 0, hadPage: false, emptySince: 0, now }), { emptySince: 0, due: false }); // no page yet: never "closed"
+  assert.deepEqual(closeDue({ open: 1, hadPage: true, emptySince: now - 99e3, now }), { emptySince: 0, due: false }); // a page (re)opened
+  assert.deepEqual(closeDue({ open: 0, hadPage: true, emptySince: 0, now }), { emptySince: now, due: false });
+  assert.equal(closeDue({ open: 0, hadPage: true, emptySince: now - CLOSE_AFTER + 1, now }).due, false); // a reload says hello well inside this
+  assert.equal(closeDue({ open: 0, hadPage: true, emptySince: now - CLOSE_AFTER, now }).due, true);
+  assert.equal(closeDue({ open: 0, hadPage: true, emptySince: now - CLOSE_AFTER, now, generating: 1 }).due, false); // the picture is finished first
+  assert.equal(closeDue({ open: 0, hadPage: true, emptySince: now - CLOSE_AFTER - BUSY_WAIT, now, generating: 1 }).due, true); // …for 10 minutes at most
+  const F = 'C:\\Forge';
+  assert.equal(isForge({ exe: 'C:\\Forge\\venv\\Scripts\\python.exe', cmd: '"C:\\Forge\\venv\\Scripts\\Python.exe" launch.py' }, F), true);
+  assert.equal(isForge({ exe: 'c:\\forge\\VENV\\Scripts\\python.exe', cmd: 'python.exe launch.py --api' }, 'C:\\Forge\\'), true);
+  assert.equal(isForge({ exe: 'C:\\Py\\python.exe', cmd: 'python launch.py' }, F), false); // the real Python is outside: its launcher is the one
+  assert.equal(isForge({ exe: 'C:\\Forge2\\venv\\Scripts\\python.exe', cmd: 'python launch.py' }, F), false);
+  assert.equal(isForge({ exe: 'C:\\Forge\\venv\\Scripts\\python.exe', cmd: 'python other.py' }, F), false);
+  assert.equal(isForge({ exe: null, cmd: null }, F), false);
+  assert.equal(isForge({ exe: 'D:\\envs\\f\\Scripts\\python.exe', cmd: 'python launch.py' }, F, 'd:\\ENVS\\f\\Scripts\\python.exe'), true); // a venv elsewhere
+  assert.equal(isForge({ exe: 'C:\\Py\\python.exe', cmd: 'python launch.py' }, F, 'C:\\Py\\python.exe'), true); // no venv
+  assert.equal(isForge({ exe: 'C:\\Py\\python.exe', cmd: 'python C:\\forge\\launch.py' }, F), true); // the folder's launch.py named in full
+  assert.equal(isForge({ exe: 'C:\\Py\\python.exe', cmd: 'python C:\\Forge2\\launch.py' }, F), false);
+  const procs = [{ pid: 10, ppid: 1, created: 500 }, { pid: 11, ppid: 10, created: 501 }, { pid: 12, ppid: 10, created: 400 }, { pid: 13, ppid: 99, created: 600 }];
+  assert.deepEqual(killList(procs, 10), [10, 11]); // 12 is older than 10: its parent was another process with that PID
+  assert.deepEqual(killList(null, 10), [10]); assert.deepEqual(killList(procs, 77), [77]);
+}
+{ // extension install: a fixed list of official repositories; nothing from the page becomes a URL or a folder
+  assert.deepEqual(Object.fromEntries(Object.entries(EXTENSIONS).map(([k, v]) => [k, v.repo])), { adetailer: 'Haoming02/ADetailer-Neo', dynprompts: 'adieyal/sd-dynamic-prompts',
+    couple: 'Haoming02/sd-forge-couple', layerdiffuse: 'lllyasviel/sd-forge-layerdiffuse', detaildaemon: 'muerrilla/sd-webui-detail-daemon' });
+  const x = extInfo('detaildaemon');
+  assert.equal(x.url, 'https://github.com/muerrilla/sd-webui-detail-daemon.git'); assert.equal(x.zipPath, '/muerrilla/sd-webui-detail-daemon/zip/HEAD'); assert.equal(x.folder, 'sd-webui-detail-daemon');
+  for (const bad of ['controlnet', 'toString', '__proto__', '../x', 'https://github.com/evil/x', '', null, undefined, 1, ['adetailer']]) assert.equal(extInfo(bad), null);
+  assert.equal(presentAs(['ADetailer-Neo-main', 'x'], 'ADetailer-Neo'), 'ADetailer-Neo-main');
+  assert.equal(presentAs(['sd-dynamic-prompts'], 'sd-dynamic-prompts'), 'sd-dynamic-prompts');
+  assert.equal(presentAs(['sd-dynamic-promptsX', 'other'], 'sd-dynamic-prompts'), '');
+}
+{ // Other extensions: which scripts get a panel, and the exact args sent
+  const info = [
+    { name: 'fancy tweaks', is_alwayson: true, is_img2img: false, args: [
+      { label: 'Fancy Tweaks Enabled', value: false }, { label: 'Strength', value: 0.5, minimum: 0, maximum: 2, step: 0.1 }, { label: null, value: 3 },
+      { label: 'Style', value: 'soft', choices: ['soft', 'hard'] }, { label: 'Note', value: '' }, { label: 'Reference', value: null }, { label: 'Range', value: [0.1, 0.9], minimum: 0, maximum: 1 },
+      { label: 'Keep colors', value: true }] },
+    { name: 'fancy tweaks', is_alwayson: true, is_img2img: true, args: [{ label: 'Fancy Tweaks Enabled', value: false }] },
+    { name: 'adetailer', is_alwayson: true, is_img2img: false, args: [{ label: 'ADetailer', value: false }] },
+    { name: 'dynamic prompts v2.17.1', is_alwayson: true, is_img2img: false, args: [{ label: 'x', value: true }] },
+    { name: 'seed', is_alwayson: true, is_img2img: false, args: [{ label: 'Seed', value: -1 }] },
+    { name: 'extra options', is_alwayson: true, is_img2img: false, args: [] },
+    { name: 'no args here', is_alwayson: true, is_img2img: false, args: [] },
+    { name: 'x/y/z plot', is_alwayson: false, is_img2img: false, args: [{ label: 'X type', value: 'Seed' }] },
+  ];
+  const list = autoScripts(info, ['adetailer', 'dynamic prompts', 'x/y/z plot']);
+  assert.deepEqual(list.map(e => [e.name, e.slug, !!e.t2i, !!e.i2i]), [['fancy tweaks', 'fancy_tweaks', true, true]]);
+  const s = list[0].t2i;
+  assert.deepEqual(s.args.map(argKind), ['switch', 'slider', 'number', 'select', 'text', null, null, 'switch']);
+  const k = i => `ext_fancy_tweaks_${i}`;
+  assert.deepEqual(autoArgs(s, { [k(1)]: 1.4, [k(2)]: '', [k(3)]: 'hard', [k(4)]: 'hi {a|b}', [k(7)]: false }, 'fancy_tweaks'), [true, 1.4, 3, 'hard', 'hi {a|b}', null, [0.1, 0.9], false]);
+  assert.deepEqual(autoArgs(s, {}, 'fancy_tweaks'), [true, 0.5, 3, 'soft', '', null, [0.1, 0.9], true]); // no fields yet: Forge's defaults
+  assert.deepEqual(autoArgs({ name: 'n', args: [{ label: 'Mode', value: 2, choices: [1, 2, 3] }] }, { ext_n_0: '3' }, 'n'), [3]); // a number choice stays a number
+  assert.deepEqual(autoArgs({ name: 'n', args: [{ label: 'Use it', value: false }] }, { ext_n_0: true }, 'n'), [true]); // a plain first switch is a field
+  assert.equal(slugOf('Sparse Attention Integrated!'), 'sparse_attention_integrated');
+  assert.deepEqual(autoScripts([{ name: 'a b', is_alwayson: true, args: [{ value: 1 }] }, { name: 'a-b', is_alwayson: true, args: [{ value: 1 }] }], []).map(e => e.slug), ['a_b', 'a_b_2']);
+}
+{ // which detail tools work with which model type
+  assert.equal(compat('xl', 'adetailer'), 'ok'); assert.equal(compat('anima', 'adetailer'), 'some'); assert.equal(compat('anima', 'hires'), 'ok');
+  for (const a of ['flux', 'krea', 'klein']) assert.deepEqual(['adetailer', 'hires', 'daemon'].map(t => compat(a, t)), ['bad', 'bad', 'ok']);
+  assert.equal(compat('qwen', 'adetailer'), 'bad'); assert.equal(compat('zit', 'adetailer'), ''); assert.equal(compat('', 'hires'), ''); assert.equal(compat('wan', 'adetailer'), '');
+  assert.equal(worksWith('adetailer', a => a), 'Works with: sd, xl, and usually anima. Not with flux, krea, klein, qwen.');
+  assert.equal(worksWith('hires', a => a), 'Works with: sd, xl, anima. Not with flux, krea, klein.');
+  assert.equal(worksWith('daemon', a => a), 'Works with: every model type.');
+}
+{ // broken-picture check: real pictures shrunk to 192 px by shrink() (test-pictures.json: RGB, deflated) and made-up ones
+  const pics = JSON.parse(fs.readFileSync(new URL('./test-pictures.json', import.meta.url), 'utf8')), rgba = (rgb, n) => { const p = new Uint8Array(n * 4).fill(255); for (let i = 0; i < n; i++) p.set(rgb.subarray(i * 3, i * 3 + 3), i * 4); return p; };
+  const look = {}, st = {};
+  for (const [k, { w, h, rgb }] of Object.entries(pics)) { const p = rgba(zlib.inflateSync(Buffer.from(rgb, 'base64')), w * h); look[k] = brokenLook(p, w, h); st[k] = pictureStats(p, w, h); }
+  assert.equal(look['glitter-15-real-insta-sofa-v2'], 'glitter'); assert.ok(st['glitter-15-real-insta-sofa-v2'].glitter > .125); // the faintest of 6 glitter ones (.130-.234)
+  assert.equal(look['rainbow-badjpg-2'], 'rainbow'); assert.ok(st['rainbow-badjpg-2'].dC > 55); // rainbow ones: dC 55-80, 1.5-1.75 × dY
+  assert.equal(look['good-v2-09-c1'], ''); assert.ok(st['good-v2-09-c1'].glitter < .09); // holographic cosplay: the most glitter-like of 40 good ones (next: .02)
+  assert.equal(look['good-03-anime-cyberpunk-rider'], ''); assert.ok(st['good-03-anime-cyberpunk-rider'].dC < 34); // rain and neon: the most colourful edges of 40 good ones
+  const fill = (w, h, f) => { const p = new Uint8Array(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) p.set([...f(x, y), 255], (y * w + x) * 4); return p; };
+  assert.equal(brokenLook(fill(192, 128, () => [0, 0, 0]), 192, 128), 'black');
+  assert.equal(brokenLook(fill(192, 128, (x, y) => [(x * y) % 4, 0, 1]), 192, 128), 'black'); // nearly black
+  assert.equal(brokenLook(fill(192, 128, (x, y) => (x * 7 + y * 13) % 97 ? [3, 4, 12] : [255, 250, 235]), 192, 128), ''); // a starry night
+  assert.equal(brokenLook(fill(192, 128, () => [128, 128, 128]), 192, 128), ''); // one flat colour
+  const flat = [[230, 40, 40], [40, 200, 60], [40, 80, 230], [250, 220, 40], [240, 120, 200], [60, 210, 220]];
+  assert.equal(brokenLook(fill(192, 128, (x, y) => flat[(Math.floor(x / 24) + Math.floor(y / 32)) % 6]), 192, 128), ''); // flat cartoon colours
+  assert.equal(brokenLook(fill(192, 128, (x, y) => flat[(x * 5 + y * 3 + ((x * y) >> 2)) % 6]), 192, 128), 'rainbow'); // per-pixel colour noise
+  const big = shrink(fill(1248, 1824, (x, y) => [x % 2 ? 200 : 100, y >= 912 ? 255 : 0, 7]), 1248, 1824); // 6.5 × 9.5 pixels per square: an average
+  assert.deepEqual([big.w, big.h, ...big.px.slice(0, 4), big.px[(191 * 131) * 4 + 1]], [131, 192, 150, 0, 7, 255, 255]);
+  const small = shrink(fill(64, 48, () => [60, 60, 60]), 64, 48); assert.deepEqual([small.w, small.h, small.px[0]], [64, 48, 60]); // never made bigger
+}
+// The page: ids are unique, every Settings id that code and links use is still there, each Settings tab has its panel
+{
+  const html = fs.readFileSync(new URL('./public/index.html', import.meta.url), 'utf8');
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(ids.filter((x, i) => ids.indexOf(x) !== i), []);
+  for (const id of ('settings updNote updNoteText updOpen updClose stabs sAutoSave sFolder sName sReplace sExample sSave sOpen sIncog sIncogForge sIncogPurge sStartup shareExport shareImport shareFile sTags ' +
+    'sBg sBgKind sBgColor sBgDrop sBgFit sBgReset sChimeTest sChime sNotify sCivKey sCivSave sCivClear sCivState sForge sForgeRun sForgeWhy sForgeStart sForgeRestart sForgeStop sForgePage ' +
+    'sForgeAuto sForgeWebui sOnClose sQuit sOpenAs sForgeExtra sForgeExtraSet sForgeArgs sForgeReveal sForgeLog sShortcut sFound sFoundDir sFoundUse sForgeDir sForgeSet sForgeState ' +
+    'sModelScan sModelsSeg sModelsTodo sModelSearch sModelList sVersion sUpd sUpdates sUpdState sUpdCheck sUpdShow sWelcome').split(' ')) assert.ok(ids.includes(id), `#${id} is gone`);
+  const tabs = [...html.matchAll(/<button data-tab="([\w-]+)"/g)].map(m => m[1]), panels = [...html.matchAll(/class="stab" data-tab="([\w-]+)"/g)].map(m => m[1]);
+  assert.ok(tabs.length > 1); assert.deepEqual(tabs, panels);
+  const secs = [...html.matchAll(/<(?:details|div)[^>]* data-sec="([^"]+)"/g)].map(m => m[1]).filter(s => s !== 'uniqueId'); // uniqueId: the how-to comment
+  assert.equal(new Set(secs).size, secs.length);
+}
+console.log('ok');

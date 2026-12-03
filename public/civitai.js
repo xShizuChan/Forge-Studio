@@ -1,0 +1,270 @@
+// Forge Studio: CivitAI browser. Search and filter CivitAI's models (through server.mjs, which caches and checks what is
+// already installed), open one for its pictures, versions, trigger words, files and example settings, and download a
+// file into Forge's models folder with live progress. A module loaded after app.js; uses its helpers ($, api, toast…).
+
+// ---------- CivitAI descriptions are HTML: rebuild them from an allow-list (text, simple formatting, safe links) ----------
+const KEEP = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'BLOCKQUOTE', 'CODE', 'PRE', 'HR', 'A']);
+function safeHtml(html) {
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html'), out = document.createDocumentFragment(); // DOMParser never runs scripts
+  const copy = (from, to) => {
+    for (const n of from.childNodes) {
+      if (n.nodeType === 3) { to.append(n.textContent); continue; }
+      if (n.nodeType !== 1 || /^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|TEMPLATE|SVG|MATH|NOSCRIPT)$/i.test(n.tagName)) continue;
+      if (!KEEP.has(n.tagName)) { copy(n, to); if (/^(DIV|TABLE|TR|FIGURE)$/.test(n.tagName)) to.append(document.createElement('br')); continue; }
+      const tag = /^H[1-5]$/.test(n.tagName) ? 'H4' : n.tagName, el = document.createElement(tag);
+      if (tag === 'A') {
+        let href = ''; try { const u = new URL(n.getAttribute('href') || '', 'https://civitai.com/'); if (u.protocol === 'https:' || u.protocol === 'http:') href = u.href; } catch {}
+        if (!href) { copy(n, to); continue; }
+        Object.assign(el, { href, target: '_blank', rel: 'noopener noreferrer nofollow' });
+      }
+      copy(n, el); to.append(el);
+    }
+  };
+  copy(doc.body, out);
+  return out;
+}
+
+if (globalThis.document) setup();
+
+function setup() {
+  const FAV_BASES = ['Illustrious', 'NoobAI', 'Pony', 'SDXL 1.0', 'Anima', 'Krea 2', 'Flux.2 Klein 9B', 'Flux.2 Klein 4B', 'Flux.2 D', 'Flux.1 D', 'ZImageTurbo', 'Qwen',
+    'Wan Video 2.2 T2V-A14B', 'Wan Video 2.2 I2V-A14B', 'Wan Video 14B t2v', 'SD 1.5'];
+  const TYPE_LABEL = { Checkpoint: 'Checkpoint', LORA: 'LoRA', LoCon: 'LoCon', DoRA: 'DoRA', TextualInversion: 'Embedding', VAE: 'VAE', Controlnet: 'ControlNet', Upscaler: 'Upscaler', Wildcards: 'Wildcards' };
+  let f = { query: '', type: '', bases: [], sort: 'Highest Rated', period: 'AllTime', mature: false };
+  try { f = { ...f, ...JSON.parse(store.get('civitai') || '{}') }; } catch {}
+  if (!Array.isArray(f.bases)) f.bases = []; if (f.base) { f.bases = [f.base]; delete f.base; } // one base model, from before several could be ticked
+  let items = [], next = null, loading = false, seq = 0, started = false, open = null, ver = 0, pic = 0, allBases = [];
+  const revealed = new Set(); // mature pictures clicked open (by url)
+  const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
+  const fmtSize = kb => kb >= 1048576 ? (kb / 1048576).toFixed(2) + ' GB' : kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : Math.round(kb) + ' KB';
+  const thumb = (u, w = 450) => u.replace(/\/original=true\//, `/width=${w}/`);
+  const mature = img => (+img?.nsfwLevel || 0) > 2;
+  const blurOn = () => D.settings.civitaiBlur !== false; // Settings: on unless turned off
+  const hidden = img => mature(img) && blurOn() && !revealed.has(img.url);
+  let blurWas = blurOn();
+  const syncBlur = () => { const b = blurOn(); if (b && !blurWas) revealed.clear(); blurWas = b; }; // switching blur back on hides every picture clicked open
+
+  // ---------- filters ----------
+  const fill = () => {
+    $('#cvQuery').value = f.query; $('#cvType').value = f.type; $('#cvSort').value = f.sort; $('#cvPeriod').value = f.period;
+    $$('#cvNsfw button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'all') === f.mature));
+    $('#cvBlurRow').hidden = !f.mature; $('#cvBlur').checked = blurOn();
+    $('#cvNsfw').title = f.mature && !blurOn() ? 'Mature pictures are shown as they are' : 'Mature pictures stay blurred until you click them';
+    baseSummary();
+  };
+  // Base models: tick several (CivitAI takes baseModels more than once); the ticked ones show as chips. None ticked = any.
+  async function bases() {
+    try { allBases = (await api('/studio/civitai/enums')).BaseModel || []; } catch {}
+    drawBases();
+  }
+  function drawBases() {
+    const fav = FAV_BASES.filter(b => !allBases.length || allBases.includes(b)), rest = allBases.filter(b => !fav.includes(b));
+    const box = b => `<label><input type="checkbox" value="${esc(b)}"${f.bases.includes(b) ? ' checked' : ''}> ${esc(b)}</label>`;
+    $('#cvBaseList').innerHTML = `<h3>Yours and popular</h3>${fav.map(box).join('')}` + (rest.length ? `<h3>All</h3>${rest.map(box).join('')}` : '');
+    baseSummary();
+  }
+  function baseSummary() { // the button and the chips (ticking a box doesn't redraw the list, so it keeps its scroll place)
+    $$('#cvBaseList input').forEach(x => x.checked = f.bases.includes(x.value));
+    $('#cvBaseBtn span').textContent = !f.bases.length ? 'Any base model' : f.bases.length === 1 ? f.bases[0] : `${f.bases.length} base models`;
+    $('#cvBaseChips').innerHTML = f.bases.map(b => `<button class="chip" data-unbase="${esc(b)}" title="Remove this base model">${esc(b)} ${icon('x')}</button>`).join('');
+    $('#cvBaseAny').disabled = !f.bases.length;
+  }
+  const changed = () => { store.set('civitai', JSON.stringify(f)); load(true); };
+  let typing; $('#cvQuery').oninput = e => { clearTimeout(typing); typing = setTimeout(() => { f.query = e.target.value.trim(); changed(); }, 450); };
+  $('#cvQuery').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(typing); f.query = e.target.value.trim(); changed(); } };
+  for (const [id, k] of [['#cvType', 'type'], ['#cvSort', 'sort'], ['#cvPeriod', 'period']]) $(id).onchange = e => { f[k] = e.target.value; changed(); };
+  let baseWait; // ticking several in a row: one search once you stop
+  $('#cvBaseList').onchange = e => {
+    const b = e.target.value; f.bases = e.target.checked ? [...new Set([...f.bases, b])] : f.bases.filter(x => x !== b);
+    baseSummary(); clearTimeout(baseWait); baseWait = setTimeout(() => { baseWait = 0; changed(); }, 600);
+  };
+  $('#cvBasePop').addEventListener('toggle', e => { if (e.newState === 'closed' && baseWait) { clearTimeout(baseWait); baseWait = 0; changed(); } });
+  $('#cvBaseAny').onclick = () => { f.bases = []; baseSummary(); clearTimeout(baseWait); baseWait = 0; changed(); };
+  $('#cvBaseChips').onclick = e => { const b = e.target.closest('[data-unbase]'); if (!b) return; f.bases = f.bases.filter(x => x !== b.dataset.unbase); baseSummary(); changed(); };
+  $('#cvNsfw').onclick = e => { const b = e.target.closest('button'); if (!b) return; f.mature = b.dataset.v === 'all'; fill(); changed(); };
+  $('#cvBlur').onchange = async e => { // saved in Settings right away, like the auto-save switch
+    D.settings.civitaiBlur = e.target.checked; syncBlur(); fill(); if (items.length) draw(); if ($('#cvDlg').open) drawModel();
+    try { await persist('settings'); } catch (err) { toast('Could not save that: ' + err.message, 'bad'); }
+  };
+
+  // ---------- the grid ----------
+  async function load(reset) {
+    if (loading && !reset) return;
+    const my = ++seq; loading = true;
+    if (reset) { items = []; next = null; $('#cvGrid').innerHTML = skeleton(); }
+    $('#cvMore').hidden = true; $('#cvStatus').textContent = reset ? '' : 'Loading…';
+    const q = new URLSearchParams({ sort: f.sort, period: f.period, mature: f.mature ? '1' : '0' });
+    if (f.query) q.set('query', f.query); if (f.type) q.set('types', f.type); if (!reset && next) q.set('cursor', next);
+    for (const b of f.bases) q.append('baseModels', b); // server.mjs passes each one on to CivitAI
+    try {
+      const r = await api('/studio/civitai/models?' + q);
+      if (my !== seq) return; // a newer search started meanwhile
+      const seen = new Set(items.map(m => m.id));
+      items.push(...r.items.filter(m => !seen.has(m.id))); next = r.next;
+      draw(); $('#cvStatus').textContent = '';
+    } catch (e) {
+      if (my !== seq) return;
+      if (reset) $('#cvGrid').innerHTML = `<div class="empty">${icon('search')}<b>CivitAI didn't answer</b><span>${esc(e.message)}</span></div>`;
+      $('#cvStatus').textContent = reset ? '' : 'Could not load more: ' + e.message;
+    } finally { if (my === seq) { loading = false; $('#cvMore').hidden = !next || !items.length; } }
+  }
+  const skeleton = () => Array(12).fill('<div class="cvcard skel"><div class="cvthumb"></div><div class="cvbody"><i></i><i></i></div></div>').join('');
+  const preview = m => m.versions.flatMap(v => v.images)[0] || null; // a newer version may have no SFW picture yet
+  function media(img, cls = '') {
+    if (!img) return `<span class="cvnone">${icon('image')}No preview</span>`;
+    const blur = hidden(img) ? ' blur' : '';
+    return img.type === 'video'
+      ? `<video class="${cls}${blur}" muted loop playsinline preload="none" data-src="${esc(img.url)}"></video><span class="cvplay" aria-hidden="true">▶</span>`
+      : `<img class="${cls}${blur}" loading="lazy" src="${esc(thumb(img.url))}" alt="">`;
+  }
+  function draw() {
+    if (!items.length) { $('#cvGrid').innerHTML = `<div class="empty">${icon('search')}<b>Nothing found</b><span>Try other words, or another type or base model.</span></div>`; return; }
+    $('#cvGrid').innerHTML = items.map((m, i) => { const v = m.versions[0] || {}, img = preview(m); return (
+      `<article class="cvcard${m.installed ? ' have' : ''}" data-i="${i}">` +
+      `<button class="cvthumb" data-open="${i}" aria-label="${esc(m.name)}">${media(img)}${img && hidden(img) ? `<span class="cvmature">Mature · click to show</span>` : ''}` +
+      `<span class="cvbadges"><span class="tag">${esc(TYPE_LABEL[m.type] || m.type)}</span>${v.baseModel ? `<span class="tag">${esc(v.baseModel)}</span>` : ''}</span>` +
+      (m.installed ? `<span class="cvhave">${icon('check')}Installed</span>` : '') + '</button>' +
+      `<div class="cvbody"><b title="${esc(m.name)}">${esc(m.name)}</b><span class="hint">${m.creator ? 'by ' + esc(m.creator) : ''}</span>` +
+      `<span class="cvstats hint"><span title="Downloads">${icon('save')}${fmtN(m.stats.downloads)}</span><span title="Likes">${icon('heart')}${fmtN(m.stats.likes)}</span></span></div></article>`); }).join('');
+    watchVideos($('#cvGrid'));
+  }
+  // videos load only when on screen, and play while hovered
+  const vio = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && !e.target.src) { e.target.preload = 'metadata'; e.target.src = e.target.dataset.src + '#t=0.1'; vio.unobserve(e.target); } }), { rootMargin: '200px' });
+  const watchVideos = box => box.querySelectorAll('video[data-src]').forEach(v => vio.observe(v));
+  for (const box of ['#cvGrid', '#cvdBody']) {
+    $(box).addEventListener('pointerover', e => { const v = e.target.closest('.cvthumb, .cvstage')?.querySelector('video'); if (v && !v.classList.contains('blur')) { if (!v.src) v.src = v.dataset.src; v.play().catch(() => {}); } });
+    $(box).addEventListener('pointerout', e => { const t = e.target.closest('.cvthumb, .cvstage'); if (t && !t.contains(e.relatedTarget)) t.querySelector('video')?.pause(); });
+  }
+  $('#cvGrid').addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.replaceWith(Object.assign(document.createElement('span'), { className: 'cvnone', textContent: 'No preview' })); }, true);
+  $('#cvGrid').onclick = e => {
+    const b = e.target.closest('[data-open]'); if (!b) return;
+    const m = items[+b.dataset.open], img = preview(m);
+    if (img && hidden(img)) { revealed.add(img.url); return draw(); } // first click shows a mature picture
+    openModel(m);
+  };
+  $('#cvMore').onclick = () => load(false);
+  new IntersectionObserver(es => { if (es[0].isIntersecting && next && !loading && $('#civitai').classList.contains('on')) load(false); }, { rootMargin: '400px' }).observe($('#cvMore'));
+
+  // ---------- details drawer ----------
+  function openModel(m) {
+    open = m; ver = 0; pic = 0;
+    $('#cvdName').textContent = m.name; $('#cvdBy').textContent = [TYPE_LABEL[m.type] || m.type, m.creator && 'by ' + m.creator].filter(Boolean).join(' · ');
+    $('#cvdLink').href = `https://civitai.com/models/${m.id}`;
+    drawModel(); $('#cvDlg').showModal(); $('#cvdBody').scrollTop = 0;
+  }
+  function drawModel() {
+    const m = open, v = m.versions[ver], imgs = v.images, img = imgs[pic], body = $('#cvdBody');
+    const words = v.trainedWords.flatMap(w => w.split(',')).map(w => w.trim()).filter(Boolean);
+    body.innerHTML =
+      `<div class="cvstage">${img ? (img.type === 'video' ? `<video class="${hidden(img) ? 'blur' : ''}" muted loop playsinline autoplay src="${esc(img.url)}"></video>`
+        : `<img class="${hidden(img) ? 'blur' : ''}" src="${esc(thumb(img.url, 1024))}" alt="">`) + (hidden(img) ? '<span class="cvmature">Mature · click to show</span>' : '') : `<span class="cvnone">${icon('image')}No preview</span>`}` +
+      (imgs.length > 1 ? `<button class="lbnav prev" data-pic="-1" aria-label="Previous picture">${icon('left')}</button><button class="lbnav next" data-pic="1" aria-label="Next picture">${icon('right')}</button><span class="lbcount">${pic + 1} / ${imgs.length}</span>` : '') + '</div>' +
+      (imgs.length > 1 ? `<div class="strip cvstrip">${imgs.map((x, i) => `<button class="thumb${i === pic ? ' on' : ''}" data-goto="${i}" aria-label="Picture ${i + 1}">${x.type === 'video' ? `<span class="cvnone">▶</span>` : `<img loading="lazy" class="${hidden(x) ? 'blur' : ''}" src="${esc(thumb(x.url, 160))}" alt="">`}</button>`).join('')}</div>` : '') +
+      `<div class="cvmeta"><span class="tag">${esc(v.baseModel || '?')}</span><span class="hint">${icon('save')}${fmtN(m.stats.downloads)} downloads · ${icon('heart')}${fmtN(m.stats.likes)}</span>${m.tags.slice(0, 8).map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` +
+      (m.versions.length > 1 ? `<span class="lbl">Version</span><select id="cvdVer">${m.versions.map((x, i) => `<option value="${i}"${i === ver ? ' selected' : ''}>${esc(x.name)} · ${esc(x.baseModel)}${x.files.some(f => f.installed) ? ' · installed' : ''}</option>`).join('')}</select>` : '') +
+      (words.length ? `<div class="fieldhead"><span>Trigger words</span><button class="mini" id="cvdAddWords">+ Add to prompt</button><button class="mini" id="cvdCopyWords">${icon('copy')}Copy</button></div><div class="chips">${words.map(w => `<button class="chip" data-word="${esc(w)}" title="Copy">${esc(w)}</button>`).join('')}</div>` : '') +
+      `<div class="fieldhead"><span>Files</span><span class="hint">${m.folder ? `go to Forge's ${esc(m.folder)} folder` : ''}</span></div>` +
+      `<div class="cvfiles">${v.files.map(fl => fileRow(m, v, fl)).join('') || '<p class="hint">No downloadable model file in this version.</p>'}</div>` +
+      `<div id="cvdEx"></div>` +
+      (v.description ? `<div class="fieldhead"><span>About this version</span></div><div class="cvdesc" id="cvdVerDesc"></div>` : '') +
+      (m.description ? `<div class="fieldhead"><span>Description</span></div><div class="cvdesc" id="cvdDesc"></div>` : '');
+    if (v.description) $('#cvdVerDesc').append(safeHtml(v.description));
+    if (m.description) $('#cvdDesc').append(safeHtml(m.description));
+    example(v);
+  }
+  function fileRow(m, v, fl) {
+    const what = [fl.format, fl.fp, fl.size, fl.type !== 'Model' && fl.type].filter(Boolean).join(' · ');
+    const why = !m.folder && fl.type !== 'VAE' ? `Studio can't put a ${TYPE_LABEL[m.type] || m.type} into Forge` : fl.scan ? 'CivitAI flagged this file' : '';
+    const job = jobs.find(j => j.name === fl.name && ['waiting', 'downloading'].includes(j.state));
+    return `<div class="cvfile"><span><b>${esc(fl.name)}</b><span class="hint">${esc(what)}${what ? ' · ' : ''}${fmtSize(fl.sizeKB)}${fl.primary ? ' · main file' : ''}</span></span>` +
+      (fl.installed ? `<span class="ok">${icon('check')}Installed</span>` : job ? `<span class="hint">${job.state === 'waiting' ? 'Waiting…' : 'Downloading…'}</span>`
+        : why ? `<span class="hint">${esc(why)}</span>` : `<button class="primary sm" data-dl="${fl.id}">${icon('save')}Download</button>`) + '</div>';
+  }
+  // example settings from the version's first picture that has them
+  async function example(v) {
+    const box = $('#cvdEx'), my = v;
+    try {
+      const r = await api(`/studio/civitai/version/${v.id}?mature=${f.mature ? 1 : 0}`);
+      if (open?.versions[ver] !== my) return;
+      const meta = r.images.find(i => i.meta?.prompt || i.meta?.steps)?.meta; if (!meta) return;
+      const rows = [['Sampler', meta.sampler], ['Steps', meta.steps], ['CFG', meta.cfgScale], ['Clip skip', meta.clipSkip], ['Size', meta.Size], ['Seed', meta.seed]].filter(x => x[1] !== undefined && x[1] !== '');
+      box.innerHTML = `<div class="fieldhead"><span>Example settings</span><span class="hint">from one of its pictures</span>${meta.prompt ? '<button class="mini" id="cvdUsePrompt">Use this prompt</button>' : ''}</div>` +
+        `<dl class="pigrid">${rows.map(([k, x]) => `<div><dt>${k}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl>` + (meta.prompt ? `<p class="block cvprompt">${esc(meta.prompt)}</p>` : '');
+      box._meta = meta;
+    } catch {}
+  }
+  $('#cvdBody').addEventListener('change', e => { if (e.target.id === 'cvdVer') { ver = +e.target.value; pic = 0; drawModel(); } });
+  $('#cvdBody').addEventListener('click', e => {
+    const t = e.target, v = open.versions[ver];
+    const step = t.closest('[data-pic]'), go = t.closest('[data-goto]');
+    if (step || go) { pic = go ? +go.dataset.goto : (pic + +step.dataset.pic + v.images.length) % v.images.length; return drawModel(); }
+    if (t.closest('.cvstage') && v.images[pic] && hidden(v.images[pic])) { revealed.add(v.images[pic].url); return drawModel(); }
+    const w = t.closest('[data-word]'); if (w) return copy(w.dataset.word, 'Trigger word');
+    const words = v.trainedWords.flatMap(x => x.split(',')).map(x => x.trim()).filter(Boolean).join(', ');
+    if (t.closest('#cvdCopyWords')) return copy(words, 'Trigger words');
+    if (t.closest('#cvdAddWords')) { const p = $('#prompt'); p.selectionStart = p.selectionEnd = p.value.length; insertAt(p, (p.value.trim() && !/[,\s]$/.test(p.value) ? ', ' : '') + words); return toast('Trigger words added to the prompt'); }
+    if (t.closest('#cvdUsePrompt')) { const m = $('#cvdEx')._meta; window.Undo?.mark('Used a CivitAI example prompt'); writeForm({ prompt: m.prompt, ...(m.negativePrompt !== undefined && { negative: m.negativePrompt }) }); $('#cvDlg').close(); show('create'); return toast('Prompt loaded'); }
+    const dl = t.closest('[data-dl]'); if (dl) download(open, v, v.files.find(x => x.id === +dl.dataset.dl), dl);
+  });
+  addEventListener('keydown', e => { if ($('#cvDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest('input, select, textarea')) { const n = open.versions[ver].images.length; if (n > 1) { pic = (pic + (e.key === 'ArrowLeft' ? -1 : 1) + n) % n; drawModel(); } } });
+
+  // ---------- downloads ----------
+  let jobs = [], polling = null, announced = new Set();
+  async function download(m, v, fl, btn) {
+    if (fl.sizeKB > 1048576 && !await ask(`${fl.name} is ${fmtSize(fl.sizeKB)}. Download it into Forge's ${m.folder || 'VAE'} folder?`, { title: 'Big download', ok: 'Download' })) return;
+    btn.disabled = true;
+    try { await api('/studio/civitai/download', { method: 'POST', body: { versionId: v.id, fileId: fl.id, mature: f.mature } }); toast(`Downloading ${fl.name}`); trayHidden = false; tray(false); poll(); }
+    catch (e) { btn.disabled = false; toast(e.message, 'bad'); }
+  }
+  let trayHidden = false;
+  $('#cvTrayHide').onclick = () => { trayHidden = true; tray(false); };
+  function tray(show) { // re-opened so it sits above an open dialog
+    const t = $('#cvTray'), on = t.matches(':popover-open');
+    try { if (on && (!show || $('dialog[open]'))) t.hidePopover(); if (show && (!on || $('dialog[open]'))) t.showPopover(); } catch {}
+  }
+  async function poll() {
+    clearTimeout(polling);
+    try { jobs = await api('/studio/civitai/downloads'); } catch { polling = setTimeout(poll, 3000); return; }
+    for (const j of jobs) if (!announced.has(j.id) && ['done', 'failed'].includes(j.state)) {
+      announced.add(j.id);
+      if (j.state === 'done') { toast(`Installed ✓ ${j.name}`); markInstalled(j.name); loadLists(true).catch(() => {}); }
+      else toast(`${j.name}: ${j.error}`, 'bad');
+    }
+    drawTray();
+    if (jobs.some(j => ['waiting', 'downloading'].includes(j.state))) polling = setTimeout(poll, 1000);
+  }
+  function markInstalled(name) {
+    for (const m of items) for (const v of m.versions) for (const fl of v.files) if (fl.name === name) { fl.installed = true; m.installed = true; }
+    if ($('#civitai').classList.contains('on')) draw();
+    if ($('#cvDlg').open) drawModel();
+  }
+  function drawTray() {
+    const want = !trayHidden && jobs.length > 0; if (want !== $('#cvTray').matches(':popover-open')) tray(want);
+    $('#cvJobs').innerHTML = jobs.map(j => { const pct = j.total ? Math.min(100, j.got / j.total * 100) : 0, active = ['waiting', 'downloading'].includes(j.state); return (
+      `<div class="cvjob ${j.state}"><div class="row between"><b title="${esc(j.name)}">${esc(j.name)}</b><button class="icon ghost sm" data-cancel="${j.id}" title="${active ? 'Cancel and delete the part downloaded' : 'Clear from the list'}" aria-label="${active ? 'Cancel' : 'Clear'}">${icon('x')}</button></div>` +
+      `<div class="cvbar"><i style="width:${j.state === 'done' ? 100 : pct.toFixed(1)}%"></i></div>` +
+      `<span class="hint">${{ waiting: 'Waiting for a free slot…', downloading: `${fmtSize(j.got / 1024)}${j.total ? ` of ${fmtSize(j.total / 1024)}` : ''}${j.speed ? ` · ${fmtSize(j.speed / 1024)}/s` : ''}`,
+        done: `Installed in ${esc(j.folder)}${j.note ? ' · ' + esc(j.note) : ''}`, failed: esc(j.error || 'Failed'), cancelled: 'Cancelled' }[j.state]}</span></div>`); }).join('');
+    if ($('#cvDlg').open) for (const b of $$('#cvdBody [data-dl]')) b.disabled = jobs.some(j => j.name === open.versions[ver].files.find(x => x.id === +b.dataset.dl)?.name && ['waiting', 'downloading'].includes(j.state));
+  }
+  $('#cvJobs').onclick = async e => { const b = e.target.closest('[data-cancel]'); if (!b) return; await api('/studio/civitai/cancel', { method: 'POST', body: { id: +b.dataset.cancel } }).catch(err => toast(err.message, 'bad')); poll(); };
+
+  // ---------- Settings: the API key (the page only knows whether one is saved) ----------
+  const keyState = () => { $('#sCivState').textContent = D.settings.civitaiKeySet ? 'A key is saved ✓' : 'No key saved. Most downloads work without one.'; $('#sCivClear').disabled = !D.settings.civitaiKeySet; };
+  async function setKey(key) {
+    try { const r = await api('/studio/civitai/key', { method: 'POST', body: { key } }); D.settings.civitaiKeySet = r.civitaiKeySet; $('#sCivKey').value = ''; keyState(); toast(key ? 'CivitAI key saved ✓' : 'CivitAI key removed'); }
+    catch (e) { toast(e.message, 'bad'); }
+  }
+  $('#sCivSave').onclick = () => { const k = $('#sCivKey').value.trim(); if (!k) return toast('Paste your key first'); setKey(k); };
+  $('#sCivClear').onclick = async () => { if (await ask('Remove the saved CivitAI API key?', { danger: true, ok: 'Remove' })) setKey(''); };
+
+  fill();
+  window.Civitai = {
+    keyState,
+    shown() { // first visit: filters and the first page; afterwards just keep what's there
+      syncBlur(); keyState(); fill(); // the blur switch follows Settings (another tab may have changed it)
+      if (started) return; started = true;
+      bases(); load(true); poll();
+    },
+  };
+}

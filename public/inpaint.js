@@ -1,0 +1,251 @@
+// Forge Studio: the start image for Image → Image and Inpaint, and the mask editor (mask brush, color brush for
+// "inpaint sketch", eraser, undo/redo, invert, zoom and pan; mouse, pen and touch). A module loaded after app.js and
+// extensions.js; it uses their helpers ($, toast, store, mode, syncUI…) and offers window.Inpaint to app.js.
+// The two mask helpers at the top touch no DOM, so test.mjs can import them.
+
+// Binary dilation with a square (2r+1) window, like the PIL MaxFilter Forge runs over inpaint-sketch strokes.
+// Two 1-D passes with a running count, so the cost doesn't grow with r.
+export function dilate(bin, w, h, r) {
+  if (r <= 0) return bin;
+  const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
+  const pass = (src, dst, n, lines, step, lineStep) => {
+    for (let l = 0; l < lines; l++) {
+      const o = l * lineStep; let count = 0; // set pixels in the window i-r … i+r
+      for (let i = 0; i < Math.min(r, n); i++) if (src[o + i * step]) count++;
+      for (let i = 0; i < n; i++) {
+        if (i + r < n && src[o + (i + r) * step]) count++;
+        if (i - r - 1 >= 0 && src[o + (i - r - 1) * step]) count--;
+        dst[o + i * step] = count ? 255 : 0;
+      }
+    }
+  };
+  pass(bin, tmp, w, h, 1, w); pass(tmp, out, h, w, w, 1);
+  return out;
+}
+// The mask Forge gets: mask-brush strokes, plus color strokes grown by r (Forge's inpaint sketch does the same).
+// mask / sketch are RGBA pixel arrays (only alpha counts, cut at 128 like Forge). Returns 0/255 per pixel.
+export function buildMask(mask, sketch, w, h, r) {
+  const n = w * h, m = new Uint8Array(n), s = new Uint8Array(n);
+  let painted = false, sketched = false;
+  for (let i = 0; i < n; i++) {
+    if (mask[i * 4 + 3] > 128) m[i] = 255, painted = true;
+    if (sketch[i * 4 + 3] > 128) s[i] = 255, sketched = true;
+  }
+  if (sketched) { const d = dilate(s, w, h, r); for (let i = 0; i < n; i++) if (d[i]) m[i] = 255; }
+  return { mask: m, any: painted || sketched, sketched };
+}
+export const sketchGrow = (w, h) => Math.floor(0.015 * Math.min(w, h)); // Forge: int(0.015 * short side)
+
+if (globalThis.document) setup();
+
+function setup() {
+  const card = $('#initCard'), view = $('#ipView'), stack = $('#ipStack'), base = $('#ipBase'), cvM = $('#ipMask'), cvS = $('#ipSketch'), cur = $('#ipCursor');
+  const ctxM = cvM.getContext('2d'), ctxS = cvS.getContext('2d');
+  const MASK = '#ff2e88';                                  // how the mask shows on screen; only its shape is sent
+  const before = [cvM, cvS].map(() => document.createElement('canvas')); // both layers as they were when a stroke began
+  let img = null;                                          // the start image: { url, w, h }
+  let tool = store.get('ipTool', 'mask'), brush = +store.get('ipSize', 48) || 48;
+  let z = 1, tx = 0, ty = 0, fitted = true, space = false;
+  let hist = [], fut = [], enc = null;                     // undo / redo steps; enc = encoded image + mask until the next edit
+  const pts = new Map(); let stroke = null, pan = null;
+
+  // ---------- the start image ----------
+  const readUrl = blob => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(blob); });
+  async function setImage(src) { // a data URL, File/Blob, or a same-origin URL (gallery image)
+    try {
+      const url = typeof src === 'string' && !src.startsWith('data:') ? await readUrl(await (await fetch(src)).blob()) : typeof src === 'string' ? src : await readUrl(src);
+      const im = new Image(); im.src = url; await im.decode();
+      img = { url, w: im.naturalWidth, h: im.naturalHeight };
+    } catch { return toast('Could not read that image', 'bad'); }
+    for (const c of [cvM, cvS]) { c.width = img.w; c.height = img.h; }
+    stack.style.width = img.w + 'px'; stack.style.height = img.h + 'px'; base.src = img.url;
+    hist = []; fut = []; changed(); card.classList.add('has');
+    $('#initInfo').textContent = `${img.w} × ${img.h}`;
+    fit(); syncUI();
+  }
+  function clearImage() { img = null; base.removeAttribute('src'); card.classList.remove('has'); $('#initInfo').textContent = ''; changed(); syncUI(); }
+  function readFile(file) { if (!file?.type.startsWith('image/')) return toast('That is not an image', 'bad'); setImage(file); }
+  card.addEventListener('change', e => { if (e.target.type === 'file') { readFile(e.target.files[0]); e.target.value = ''; } });
+  card.addEventListener('dragover', e => e.preventDefault());
+  card.addEventListener('drop', e => { // a file, or a picture dragged from the strip / gallery (same origin only)
+    e.preventDefault();
+    if (e.dataTransfer.files[0]) return readFile(e.dataTransfer.files[0]);
+    const u = (e.dataTransfer.getData('text/uri-list') || '').split('\n')[0].trim();
+    try { if (u && new URL(u, location.href).origin === location.origin) return setImage(u); } catch {}
+    toast('Drop an image file or a picture from Studio', 'bad');
+  });
+  document.addEventListener('paste', e => { // Ctrl+V with an image on the clipboard (text pastes into boxes as usual)
+    const file = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+    if (!file || !$('#create').classList.contains('on') || $('dialog[open]')) return;
+    e.preventDefault();
+    if (mode === 'txt2img') setMode('img2img'); else if (mode === 'video') window.Video?.wantImage();
+    setImage(file); toast('Start image pasted');
+  });
+  $('#initClear').onclick = clearImage;
+
+  // ---------- view: fit, zoom, pan ----------
+  const apply = () => {
+    stack.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+    $('#ipZoom').textContent = Math.round(z * 100) + '%';
+  };
+  function fit() {
+    if (!img) return;
+    const vw = view.clientWidth, vh = view.clientHeight; if (!vw || !vh) return;
+    z = Math.min(vw / img.w, vh / img.h); tx = (vw - img.w * z) / 2; ty = (vh - img.h * z) / 2; fitted = true; apply();
+  }
+  function zoomAt(cx, cy, f) { // keep the image point under (cx, cy) in place
+    const r = view.getBoundingClientRect(), x = cx - r.left, y = cy - r.top, nz = Math.min(16, Math.max(0.05, z * f));
+    tx = x - (x - tx) * nz / z; ty = y - (y - ty) * nz / z; z = nz; fitted = false; apply(); showCursor();
+  }
+  new ResizeObserver(() => { if (fitted) fit(); }).observe(view);
+  view.addEventListener('wheel', e => { if (mode !== 'inpaint' || !img) return; e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+  $('#ipFit').onclick = fit;
+
+  // ---------- painting ----------
+  const toImg = e => { const r = view.getBoundingClientRect(); return { x: (e.clientX - r.left - tx) / z, y: (e.clientY - r.top - ty) / z }; };
+  const layers = () => tool === 'erase' ? [ctxM, ctxS] : [tool === 'color' ? ctxS : ctxM];
+  function seg(a, b, e) {
+    const w = brush * (e.pointerType === 'pen' && e.pressure > 0 ? 0.25 + 0.75 * e.pressure : 1);
+    for (const c of layers()) {
+      c.globalCompositeOperation = tool === 'erase' ? 'destination-out' : 'source-over';
+      c.strokeStyle = tool === 'color' ? $('#ipColor').value : MASK; c.lineWidth = w; c.lineCap = c.lineJoin = 'round';
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x + 0.01, b.y); c.stroke(); // +0.01: a dot still draws
+    }
+    const bx = stroke.box, p = w / 2 + 2;
+    bx[0] = Math.min(bx[0], a.x - p, b.x - p); bx[1] = Math.min(bx[1], a.y - p, b.y - p);
+    bx[2] = Math.max(bx[2], a.x + p, b.x + p); bx[3] = Math.max(bx[3], a.y + p, b.y + p);
+  }
+  function startStroke(e) {
+    [cvM, cvS].forEach((c, i) => { const b = before[i]; if (b.width !== c.width || b.height !== c.height) { b.width = c.width; b.height = c.height; }
+      const bc = b.getContext('2d', { willReadFrequently: true }); bc.clearRect(0, 0, b.width, b.height); bc.drawImage(c, 0, 0); });
+    const p = toImg(e); stroke = { last: p, box: [Infinity, Infinity, -Infinity, -Infinity] }; seg(p, p, e);
+  }
+  function endStroke() {
+    if (!stroke) return;
+    const [x0, y0, x1, y1] = stroke.box.map(Math.round), x = Math.max(0, x0), y = Math.max(0, y0), w = Math.min(img.w, x1) - x, h = Math.min(img.h, y1) - y;
+    stroke = null;
+    if (w > 0 && h > 0) record({ x, y, w, h, data: before.map(b => b.getContext('2d').getImageData(x, y, w, h)) });
+  }
+  function cancelStroke() { // a second finger came down: that was a pinch, not a line
+    if (!stroke) return;
+    [ctxM, ctxS].forEach((c, i) => { c.globalCompositeOperation = 'copy'; c.drawImage(before[i], 0, 0); c.globalCompositeOperation = 'source-over'; });
+    stroke = null;
+  }
+
+  // ---------- undo / redo: each step keeps both layers inside the area it changed ----------
+  const snap = (x, y, w, h) => ({ x, y, w, h, data: [ctxM, ctxS].map(c => c.getImageData(x, y, w, h)) });
+  function record(step) { hist.push(step); if (hist.length > 30) hist.shift(); fut = []; changed(); }
+  function swap(from, to) {
+    const s = from.pop(); if (!s) return;
+    to.push(snap(s.x, s.y, s.w, s.h)); [ctxM, ctxS].forEach((c, i) => c.putImageData(s.data[i], s.x, s.y)); changed();
+  }
+  const undo = () => swap(hist, fut), redo = () => swap(fut, hist);
+  function whole(fn) { if (!img) return; record(snap(0, 0, img.w, img.h)); fn(); changed(); }
+  $('#ipUndo').onclick = undo; $('#ipRedo').onclick = redo;
+  $('#ipClear').onclick = () => whole(() => { ctxM.clearRect(0, 0, img.w, img.h); ctxS.clearRect(0, 0, img.w, img.h); });
+  $('#ipInvert').onclick = () => whole(() => { // swap painted and unpainted (mask brush only)
+    const d = ctxM.getImageData(0, 0, img.w, img.h), a = d.data;
+    for (let i = 0; i < a.length; i += 4) { a[i] = 255; a[i + 1] = 46; a[i + 2] = 136; a[i + 3] = a[i + 3] > 128 ? 0 : 255; }
+    ctxM.putImageData(d, 0, 0);
+  });
+  function changed() { enc = null; $('#ipUndo').disabled = !hist.length; $('#ipRedo').disabled = !fut.length; }
+
+  // ---------- pointer: one pointer paints (or pans), two pinch-zoom and pan ----------
+  const panning = e => tool === 'pan' || space || e.button === 1;
+  view.addEventListener('pointerdown', e => {
+    if (mode !== 'inpaint' || !img || e.button === 2) return;
+    e.preventDefault(); view.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) { cancelStroke(); const [a, b] = [...pts.values()]; pan = { pinch: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, z, tx, ty }; return; }
+    if (pts.size > 2) return;
+    if (panning(e)) pan = { x: e.clientX, y: e.clientY, tx, ty }; else startStroke(e);
+  });
+  view.addEventListener('pointermove', e => {
+    showCursor(e);
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pan?.pinch) {
+      const [a, b] = [...pts.values()], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const nz = Math.min(16, Math.max(0.05, pan.z * Math.hypot(a.x - b.x, a.y - b.y) / pan.pinch)), r = view.getBoundingClientRect();
+      z = nz; tx = mx - r.left - (pan.mx - r.left - pan.tx) * nz / pan.z; ty = my - r.top - (pan.my - r.top - pan.ty) * nz / pan.z; fitted = false; apply();
+    } else if (pan) { tx = pan.tx + e.clientX - pan.x; ty = pan.ty + e.clientY - pan.y; fitted = false; apply(); }
+    else if (stroke) for (const ce of e.getCoalescedEvents?.() || [e]) { const p = toImg(ce); seg(stroke.last, p, ce); stroke.last = p; }
+  });
+  const up = e => {
+    if (!pts.delete(e.pointerId)) return;
+    if (stroke) endStroke();
+    if (!pts.size) pan = null; else if (pan?.pinch) { const [p] = pts.values(); pan = { x: p.x, y: p.y, tx, ty }; } // one finger left: keep panning
+  };
+  view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+  view.addEventListener('pointerleave', () => { cur.hidden = true; showCursor.at = null; });
+  view.addEventListener('contextmenu', e => { if (mode === 'inpaint') e.preventDefault(); });
+  function showCursor(e) { // the brush outline, at its real size
+    if (e) showCursor.at = e;
+    const p = showCursor.at, r = view.getBoundingClientRect();
+    cur.hidden = !p || !img || mode !== 'inpaint' || p.pointerType === 'touch' || tool === 'pan' || space;
+    view.style.cursor = cur.hidden ? '' : 'none';
+    if (cur.hidden) return;
+    Object.assign(cur.style, { left: p.clientX - r.left + 'px', top: p.clientY - r.top + 'px', width: brush * z + 'px', height: brush * z + 'px' });
+  }
+
+  // ---------- toolbar ----------
+  function setTool(t) {
+    tool = t; store.set('ipTool', t);
+    $$('#ipToolSeg [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+    view.dataset.tool = t; showCursor();
+  }
+  function setBrush(v) { brush = Math.round(Math.min(600, Math.max(2, v))); store.set('ipSize', brush); $('#ipSize').value = brush; $('#ipSizeVal').textContent = brush; showCursor(); }
+  const setOpacity = v => { store.set('ipOpacity', v); $('#ipOpacity').value = v; cvM.style.opacity = v / 100; };
+  $('#ipToolSeg').onclick = e => { const b = e.target.closest('[data-tool]'); if (b) setTool(b.dataset.tool); };
+  $('#ipSize').oninput = e => setBrush(+e.target.value);
+  $('#ipOpacity').oninput = e => setOpacity(+e.target.value);
+  $('#ipColor').value = store.get('ipColor', '#e8b796');
+  $('#ipColor').oninput = e => { store.set('ipColor', e.target.value); if (tool !== 'color') setTool('color'); };
+  setTool(tool); setBrush(brush); setOpacity(+store.get('ipOpacity', 55));
+
+  // Keys while inpainting (taken before app.js sees them, so [ ] size the brush instead of folding the sidebar).
+  addEventListener('keydown', e => {
+    if (mode !== 'inpaint' || !img || !$('#create').classList.contains('on') || $('dialog[open]') || e.target.closest?.('input:not([type=range]), textarea, select')) return;
+    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    let hit = true;
+    if (k === '[' || k === ']') setBrush(brush * (k === '[' ? 0.85 : 1 / 0.85));
+    else if (mod && k === 'z') e.shiftKey ? redo() : undo();
+    else if (mod && k === 'y') redo();
+    else if (mod || e.altKey) hit = false;
+    else if (k === ' ') { if (!space) { space = true; showCursor(); } }
+    else if ({ b: 'mask', p: 'color', e: 'erase', h: 'pan' }[k]) setTool({ b: 'mask', p: 'color', e: 'erase', h: 'pan' }[k]);
+    else if (k === 'f') fit();
+    else hit = false;
+    if (hit) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  addEventListener('keyup', e => { if (e.key === ' ' && space) { space = false; showCursor(); } });
+
+  // ---------- what goes to Forge ----------
+  const r16 = v => Math.max(64, Math.round(v / 16) * 16);
+  // Size Forge works at: the start image × scale (rounded to 16), or the Size section's width × height.
+  const workSize = f => !img ? null : f.i2iSizeMode === 'size' ? [f.width, f.height] : [r16(img.w * (+f.i2iScale || 1)), r16(img.h * (+f.i2iScale || 1))];
+  function encode() {
+    if (enc) return enc;
+    const { mask, any, sketched } = buildMask(ctxM.getImageData(0, 0, img.w, img.h).data, ctxS.getImageData(0, 0, img.w, img.h).data, img.w, img.h, sketchGrow(img.w, img.h));
+    const c = document.createElement('canvas'); c.width = img.w; c.height = img.h; const x = c.getContext('2d');
+    let init = img.url; // untouched unless color was painted, so pixels outside the mask stay exactly as they were
+    if (sketched) { x.drawImage(base, 0, 0); x.drawImage(cvS, 0, 0); init = c.toDataURL('image/png'); }
+    const d = x.createImageData(img.w, img.h), px = new Uint32Array(d.data.buffer); // one RGBA pixel per entry
+    for (let i = 0; i < mask.length; i++) px[i] = mask[i] ? 0xffffffff : 0xff000000; // opaque white / black
+    x.putImageData(d, 0, 0);
+    return enc = { init, mask: any ? c.toDataURL('image/png') : null };
+  }
+  function fields(f, m) {
+    if (!img) throw new Error('Add a start image first: drop, paste or choose one');
+    const [width, height] = workSize(f);
+    const out = { init_images: [img.url], denoising_strength: m === 'inpaint' ? f.ipDenoise : f.i2iDenoise, resize_mode: +f.i2iResize || 0, width, height };
+    if (m !== 'inpaint') return out;
+    const e = encode();
+    if (!e.mask) throw new Error('Paint over the part to redo first (mask brush or color brush)');
+    return { ...out, init_images: [e.init], mask: e.mask, mask_blur: Math.round(+f.ipBlur || 0), inpainting_fill: +f.ipFill, inpaint_full_res: f.ipArea === 'masked',
+      inpaint_full_res_padding: Math.round(+f.ipPad || 0), inpainting_mask_invert: +f.ipInvert || 0 };
+  }
+  // The picture's size afterwards: Only masked pastes the redrawn part back into the start image.
+  const resultSize = (f, m) => !img ? null : m === 'inpaint' && f.ipArea === 'masked' ? [img.w, img.h] : workSize(f);
+
+  window.Inpaint = { has: () => !!img, image: () => img, setImage, fields, workSize, resultSize, fit: () => requestAnimationFrame(fit) };
+}

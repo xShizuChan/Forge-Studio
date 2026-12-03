@@ -1,0 +1,340 @@
+// Forge Studio: pose tools. The pose library (each pose as Danbooru tags for Anima / Illustrious and as a sentence for
+// Krea 2 and other natural-language models), "copy a pose from a picture" (ControlNet OpenPose on SDXL; img2img or a
+// two-step Illustrious → redraw route for Anima and Krea 2), and a small OpenPose skeleton editor.
+// A module loaded after app.js and extensions.js (uses $, toast, writeForm, cnSetImage…). The helpers at the top touch
+// no DOM, so test.mjs can import them.
+
+// ---------- built-in poses: [category, name, tags, sentence] ----------
+export const POSE_CATS = ['Standing', 'Sitting', 'Lying', 'Action', 'Cute / idol', 'Hands & gestures', 'Camera & framing'];
+const P = (cat, list) => list.map(([name, tags, text]) => ({ cat, name, tags, text }));
+export const BUILTIN_POSES = [
+  ...P('Standing', [
+    ['Hand on hip', 'standing, hand on own hip, contrapposto, smile', 'she stands with one hand on her hip and her weight on one leg, smiling'],
+    ['Arms crossed', 'standing, crossed arms, confident, smirk', 'she stands with her arms crossed, looking confident with a slight smirk'],
+    ['Glance over the shoulder', 'looking back, from behind, over shoulder, hand on own hip, smile', 'she stands turned three-quarters away, glancing back over her shoulder with a soft smile, one hand on her hip'],
+    ['Leaning forward', 'leaning forward, hands on own knees, smile, looking at viewer', 'she leans forward toward the camera with her hands on her knees, smiling cheekily'],
+    ['Hands behind back', 'standing, arms behind back, leaning forward, smile', 'she stands with her hands clasped behind her back, leaning forward slightly'],
+    ['Against a wall', 'against wall, leaning back, hands in pockets', 'she leans back against a wall with her hands in her pockets'],
+    ['On one leg', 'standing on one leg, leg up, smile', 'she balances on one leg with the other knee raised, smiling'],
+    ['Stretching', 'arms up, stretching, closed eyes', 'she stretches both arms high above her head with her eyes closed'],
+    ['Hand in hair', 'hand in own hair, head tilt, light smile', 'she runs one hand through her hair, tilting her head with a light smile'],
+  ]),
+  ...P('Sitting', [
+    ['On a stool, legs crossed', 'sitting, stool, crossed legs, leaning back, arm support', 'she sits on a tall stool with one leg crossed over the other, leaning back on her hands'],
+    ['Hugging knees', 'sitting, hugging own legs, knees up, head on knees', 'she sits on the floor hugging her knees to her chest, resting her chin on them'],
+    ['Seiza', 'seiza, sitting, hands on own lap', 'she kneels in seiza, sitting back on her heels with her hands resting in her lap'],
+    ['Wariza', 'wariza, sitting, hands between legs', 'she sits on the floor with her legs folded out to each side and her hands between her knees'],
+    ['Backwards on a chair', 'sitting backwards, chair, arms on backrest, head rest', 'she sits backwards on a chair with her arms folded on the backrest, resting her chin on them'],
+    ['Chin in hand', 'sitting, table, head rest, hand on own cheek, looking at viewer', 'she sits at a table resting her cheek on one hand, looking at the camera'],
+    ['Legs dangling', 'sitting, on ledge, legs dangling, hands on ledge', 'she sits on a ledge with her legs dangling and her hands resting on the edge'],
+    ['Squatting', 'squatting, hands on own knees, looking at viewer', 'she squats down low with her hands resting on her knees, looking up at the camera'],
+    ['Cross-legged', 'sitting, indian style, hands on own knees', 'she sits cross-legged on the floor with her hands on her knees'],
+  ]),
+  ...P('Lying', [
+    ['On her back', 'lying, on back, arms up, hair spread out', 'she lies on her back with her arms above her head and her hair spread out around her'],
+    ['On her stomach, feet up', 'lying, on stomach, legs up, crossed ankles, head rest', 'she lies on her stomach with her feet kicked up behind her and her chin resting in her hands'],
+    ['On her side', 'lying, on side, head rest, hand on own head', 'she lies on her side, propping her head up on one hand'],
+    ['Curled up asleep', 'lying, on side, fetal position, sleeping, closed eyes', 'she lies curled up on her side, sleeping peacefully'],
+    ['Leaning back on elbows', 'reclining, leaning back, on elbows, knees up', 'she reclines on her elbows with her knees bent, looking toward the camera'],
+    ['Upside down', 'lying, on back, upside-down, looking at viewer, smile', 'she lies on her back with her head toward the camera, seen upside down, smiling'],
+  ]),
+  ...P('Action', [
+    ['Twirl', 'twirling, skirt flip, spinning, looking back, laughing', 'she twirls playfully, her skirt flaring out and her hair swinging, laughing over her shoulder at the camera'],
+    ['Walking', 'walking, looking at viewer, swinging arms', 'she walks toward the camera with a relaxed stride'],
+    ['Running', 'running, motion blur, floating hair', 'she runs forward, her hair flowing behind her'],
+    ['Jumping', 'jumping, arms up, midair, open mouth', 'she leaps into the air with both arms raised, mouth open in excitement'],
+    ['Dancing', 'dancing, arm up, leg up, dynamic pose', 'she dances with one arm raised and one leg lifted, full of motion'],
+    ['Fighting stance', 'fighting stance, clenched hands, serious', 'she takes a fighting stance with her fists raised and a serious expression'],
+    ['Reaching out', 'reaching towards viewer, outstretched arm, foreshortening', 'she reaches one hand out toward the camera, her fingers close to the lens'],
+    ['High kick', 'kicking, high kick, leg up', 'she throws a high kick, one leg raised above her waist'],
+    ['Hair in the wind', 'wind, floating hair, holding own hair, looking away', 'she holds her hair back as the wind blows it, looking off to the side'],
+  ]),
+  ...P('Cute / idol', [
+    ['Peace sign and wink', 'peace sign, v, one eye closed, head tilt, ;d', 'she makes a peace sign next to her face with one hand and winks, tilting her head'],
+    ['Heart hands', 'heart hands, blush, smile, leaning to the side', 'she holds both hands in a heart shape in front of her chest, leaning to one side'],
+    ['Blowing a kiss', 'blowing kiss, standing on one leg, knee up', 'she blows a kiss toward the camera, one knee bent inward and her heel lifted'],
+    ['Tugging her braid', 'holding own braid, looking up, looking at viewer', 'she playfully tugs on the end of her braid with both hands, looking up at the camera'],
+    ['Cat paws', 'paw pose, :3, head tilt', 'she curls her hands into little cat paws near her face, grinning playfully'],
+    ['Shush', 'finger to mouth, shushing, one eye closed', 'she raises one finger to her lips in a playful shushing gesture'],
+    ['Waving', 'waving, open mouth, :d', 'she waves happily at the camera with a big open smile'],
+    ['Hands on cheeks', 'hands on own cheeks, blush, happy', 'she presses both hands to her cheeks, blushing and smiling'],
+    ['Idol on stage', 'idol, holding microphone, singing, arm up, wink', 'she holds a microphone and sings, raising her free arm toward the crowd'],
+  ]),
+  ...P('Hands & gestures', [
+    ['Thumbs up', 'thumbs up, smile', 'she gives a cheerful thumbs up'],
+    ['Pointing at you', 'pointing at viewer, smirk', 'she points straight at the camera with a playful smirk'],
+    ['Hand on heart', 'hand on own chest, closed eyes, gentle smile', 'she rests one hand over her heart with a gentle smile'],
+    ['OK sign', 'ok sign, one eye closed', 'she makes an OK sign with one hand and winks'],
+    ['Warm cup', 'holding cup, both hands, steam, looking at viewer', 'she holds a warm cup in both hands close to her face'],
+    ['Laughing behind a hand', 'covering own mouth, laughing, closed eyes', 'she laughs and covers her mouth with one hand'],
+    ['Salute', 'salute, smile, one eye closed', 'she gives a playful salute with a wink'],
+    ['Thinking', 'hand on own chin, thinking, looking up', 'she rests a finger on her chin, looking up thoughtfully'],
+  ]),
+  ...P('Camera & framing', [
+    ['Full body', 'full body', 'a full-body shot showing her from head to toe'],
+    ['Cowboy shot', 'cowboy shot', 'framed from the thighs up'],
+    ['Upper body', 'upper body', 'an upper-body shot from the waist up'],
+    ['Close-up', 'portrait, close-up, face focus', 'a close-up portrait focused on her face'],
+    ['From above', 'from above, looking up, looking at viewer', 'seen from a high angle above her as she looks up at the camera'],
+    ['From below', 'from below, looking down, looking at viewer', 'seen from a low angle below her as she looks down at the camera'],
+    ['From the side', 'from side, profile', 'seen from the side in profile'],
+    ['From behind', 'from behind, looking back', 'seen from behind as she glances back'],
+    ['Tilted camera', 'dutch angle', 'shot at a tilted, dutch angle'],
+    ['Selfie', 'selfie, holding phone, arm out, pov', 'she takes a selfie, holding the phone out at arm\'s length'],
+  ]),
+];
+
+// Tags for the Danbooru-trained types (Anima, SDXL / Illustrious / NoobAI, SD 1.5), sentences for the rest (Krea 2, Flux, Qwen…).
+export const poseForm = (arch, checkpoint = '') => ['anima', 'xl', 'sd'].includes(arch) || (!arch && !/krea|flux|qwen|klein/i.test(checkpoint)) ? 'tags' : 'text';
+const clean = s => String(s).replace(/[{}|]/g, ' ').replace(/\s+/g, ' ').trim(); // these would break a {a|b} slot
+// One pose as plain text, several as a Dynamic Prompts slot that picks one per image.
+export function poseSlot(options) {
+  const o = [...new Set(options.map(clean).filter(Boolean))];
+  return o.length > 1 ? `{${o.join('|')}}` : o[0] || '';
+}
+// The first {a|b} slot in the prompt that holds poses: an option matches a library pose, or most options use pose words.
+const POSE_WORDS = /\b(stand(s|ing)?|sit(s|ting)?|seiza|wariza|lie(s)?|lying|kneel(s|ing)?|squat(s|ting)?|lean(s|ing)?|crouch|reclin\w*|pose|posing|arms?|hands?|legs?|knees?|hips?|shoulder|crossed|twirl\w*|walk(s|ing)?|run(s|ning)?|jump\w*|danc\w*|wav(e|es|ing)|peace sign|v sign|wink\w*|salute|kiss|from (above|below|side|behind)|looking (back|at|up|down|away)|over shoulder|cowboy shot|full body|upper body|close-up|head tilt|tilting)\b/i;
+export function findPoseSlot(prompt, known = []) {
+  const set = new Set(known.map(k => clean(k).toLowerCase()));
+  for (const m of prompt.matchAll(/\{([^{}]*\|[^{}]*)\}/g)) {
+    const opts = m[1].split('|').map(o => o.replace(/^\s*[\d.]+::/, '').trim()).filter(Boolean); // {2::a|b} weights
+    if (opts.some(o => set.has(clean(o).toLowerCase())) || opts.filter(o => POSE_WORDS.test(o)).length * 2 > opts.length)
+      return { start: m.index, end: m.index + m[0].length, count: opts.length };
+  }
+  return null;
+}
+// Put a pose into the prompt: over the slot if one is given, else at the cursor, with commas around it as needed.
+export function putPose(prompt, piece, at, slot) {
+  if (slot) return { value: prompt.slice(0, slot.start) + piece + prompt.slice(slot.end), cursor: slot.start + piece.length };
+  const before = prompt.slice(0, at), after = prompt.slice(at);
+  const sep = !before.trim() || /\n[ \t]*$/.test(before) ? '' : /[,.;:!?]\s*$/.test(before) ? (/\s$/.test(before) ? '' : ' ') : ', ';
+  const tail = after.trim() && !/^\s*[,.;\n]/.test(after) ? ', ' : '';
+  return { value: before + sep + piece + tail + after.replace(/^[ \t]+/, tail ? '' : '$&'), cursor: (before + sep + piece).length };
+}
+
+if (globalThis.document) setup();
+
+function setup() {
+  const dlg = $('#poseDlg');
+  const read = (k, d) => { try { return JSON.parse(store.get(k)) ?? d; } catch { return d; } };
+  let tab = 'lib', cat = 'All', form = store.get('poseForm', 'auto'), ticks = new Set(read('poseTicks', [])), editing = null, ref = null, slotChoice = 'replace';
+  const poses = () => D.poses?.length ? D.poses : BUILTIN_POSES; // the user's own list once they change anything
+  const familyOf = f => f.arch || (isKrea(f) ? 'krea' : /anima/i.test(f.checkpoint) ? 'anima' : '');
+  const curForm = () => form === 'auto' ? poseForm(readForm().arch, readForm().checkpoint) : form;
+  const known = () => poses().flatMap(p => [p.tags, p.text]);
+  const slotNow = () => findPoseSlot($('#prompt').value, known());
+  // The prompt without its random pose slot: when the pose comes from a picture, the slot would fight it.
+  const dropSlot = p => { const s = findPoseSlot(p, known()); if (!s) return p; const a = p.slice(0, s.start).replace(/[,\s]*$/, ''); return a + (a ? p.slice(s.end) : p.slice(s.end).replace(/^[,\s]+/, '')); };
+
+  // ---------- library ----------
+  function render() {
+    const words = $('#poseSearch').value.toLowerCase().split(/\s+/).filter(Boolean), fm = curForm(), list = poses();
+    $('#poseCats').innerHTML = ['All', ...POSE_CATS, 'Ticked'].map(c => `<button data-c="${esc(c)}"${c === cat ? ' class="on"' : ''}>${esc(c)}${c === 'Ticked' && ticks.size ? ` (${ticks.size})` : ''}</button>`).join('');
+    const a = readForm().arch;
+    $$('#poseForm button').forEach(b => { b.classList.toggle('on', b.dataset.f === form); if (b.dataset.f === 'auto') b.textContent = `Auto: ${poseForm(a, readForm().checkpoint) === 'tags' ? 'tags' : 'sentences'}${a ? ` for ${archLabel(a)}` : ''}`; });
+    const shown = list.map((p, i) => [p, i]).filter(([p]) => (cat === 'All' || (cat === 'Ticked' ? ticks.has(p.name) : p.cat === cat))
+      && words.every(w => `${p.name} ${p.tags} ${p.text} ${p.cat}`.toLowerCase().includes(w)));
+    $('#poseList').innerHTML = (editing === -1 ? editor({ cat: cat in { All: 1, Ticked: 1 } ? POSE_CATS[0] : cat, name: '', tags: '', text: '' }, -1) : '') + shown.map(([p, i]) => editing === i ? editor(p, i) :
+      `<div class="poserow"><input type="checkbox" data-tick="${i}" aria-label="Tick ${esc(p.name)} for a random slot"${ticks.has(p.name) ? ' checked' : ''}>` +
+      `<button class="posepick" data-i="${i}" title="Add this pose to the prompt"><b>${esc(p.name)}</b><span class="hint">${esc(fm === 'tags' ? p.tags : p.text)}</span></button>` +
+      `<button class="mini" data-edit="${i}">Edit</button></div>`).join('')
+      || '<div class="empty"><b>No pose matches that</b><span>Try another word, or press + New pose.</span></div>';
+    const slot = slotNow();
+    $('#poseSlotRow').hidden = !slot;
+    if (slot) $('#poseSlotText').textContent = `Your prompt already has a random pose slot (${plural(slot.count, 'choice')}).`;
+    $$('#poseSlotSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === slotChoice));
+    $('#poseRandom').disabled = ticks.size < 2;
+    $('#poseRandom').textContent = ticks.size < 2 ? 'Random from ticked (tick 2 or more)' : `Random from ${ticks.size} ticked`;
+  }
+  const editor = (p, i) => `<div class="poseedit" data-i="${i}">
+    <div class="two"><label><span class="lbl">Name</span><input class="pe-name" value="${esc(p.name)}"></label>
+      <div><label class="lbl">Category</label><select class="pe-cat">${POSE_CATS.map(c => `<option${c === p.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>
+    <label class="lbl">Tags (Anima, Illustrious)</label><input class="pe-tags" value="${esc(p.tags)}" placeholder="leaning forward, hands on own knees, smile">
+    <label class="lbl">Sentence (Krea 2)</label><textarea class="pe-text" rows="2" placeholder="she leans forward toward the camera with her hands on her knees">${esc(p.text)}</textarea>
+    <div class="row small"><button class="primary pe-save" type="button">Save</button><button class="ghost pe-cancel" type="button">Cancel</button>${i >= 0 ? '<button class="ghost danger pe-del" type="button">Delete</button>' : ''}</div></div>`;
+  async function saveList(list, msg) {
+    D.poses = list; editing = null; render();
+    try { if (await persist('poses')) toast(msg); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
+  }
+  function insert(piece, what) {
+    const ta = $('#prompt'), slot = slotChoice === 'replace' ? slotNow() : null;
+    const r = putPose(ta.value, piece, ta.selectionEnd ?? ta.value.length, slot);
+    window.Undo?.mark(`Added pose: ${what}`);
+    ta.value = r.value; ta.selectionStart = ta.selectionEnd = r.cursor; remember(); syncUI();
+    dlg.close(); toast(slot ? `Pose slot replaced: ${what}` : `Added: ${what}`);
+  }
+  $('#poseList').addEventListener('change', e => {
+    const i = e.target.dataset.tick; if (i === undefined) return;
+    const n = poses()[+i].name; e.target.checked ? ticks.add(n) : ticks.delete(n);
+    store.set('poseTicks', JSON.stringify([...ticks])); render();
+  });
+  $('#poseList').addEventListener('click', e => {
+    const pick = e.target.closest('.posepick'), ed = e.target.closest('[data-edit]'), box = e.target.closest('.poseedit');
+    if (pick) { const p = poses()[+pick.dataset.i]; return insert(clean(curForm() === 'tags' ? p.tags : p.text), p.name); }
+    if (ed) { editing = +ed.dataset.edit; return render(); }
+    if (!box) return;
+    const i = +box.dataset.i, list = [...poses()];
+    if (e.target.closest('.pe-cancel')) { editing = null; return render(); }
+    if (e.target.closest('.pe-del')) { ask(`Delete the pose “${list[i].name}”?`, { danger: true }).then(ok => { if (ok) { ticks.delete(list[i].name); list.splice(i, 1); saveList(list, 'Pose deleted'); } }); return; }
+    if (!e.target.closest('.pe-save')) return;
+    const p = { cat: box.querySelector('.pe-cat').value, name: box.querySelector('.pe-name').value.trim(), tags: clean(box.querySelector('.pe-tags').value), text: clean(box.querySelector('.pe-text').value) };
+    if (!p.name || !(p.tags || p.text)) return toast('Give it a name and tags or a sentence', 'bad');
+    if (list.some((x, j) => j !== i && x.name === p.name)) return toast('Another pose already has that name', 'bad');
+    if (i >= 0 && ticks.delete(list[i].name)) ticks.add(p.name);
+    if (!p.tags) p.tags = p.text; if (!p.text) p.text = p.tags;
+    if (i >= 0) list[i] = p; else list.unshift(p);
+    saveList(list, `Pose “${p.name}” saved`);
+  });
+  $('#poseCats').onclick = e => { const b = e.target.closest('[data-c]'); if (b) { cat = b.dataset.c; render(); } };
+  $('#poseForm').onclick = e => { const b = e.target.closest('[data-f]'); if (b) { form = b.dataset.f; store.set('poseForm', form); render(); } };
+  $('#poseSlotSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { slotChoice = b.dataset.v; render(); } };
+  $('#poseSearch').oninput = render;
+  $('#poseNew').onclick = () => { editing = -1; $('#poseList').scrollTop = 0; render(); };
+  $('#poseReset').onclick = async () => { if (await ask('Put the built-in pose list back? Poses you added or changed are removed.', { danger: true, ok: 'Restore' })) saveList([], 'Built-in poses restored'); };
+  $('#poseClear').onclick = () => { ticks.clear(); store.set('poseTicks', '[]'); render(); };
+  $('#poseRandom').onclick = () => {
+    const fm = curForm(), list = poses().filter(p => ticks.has(p.name));
+    insert(poseSlot(list.map(p => fm === 'tags' ? p.tags : p.text)), `random pick of ${list.length} poses`);
+  };
+
+  // ---------- tabs ----------
+  function setTab(t) {
+    tab = t; $$('#poseTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+    $$('#poseDlg [data-pane]').forEach(p => p.hidden = p.dataset.pane !== t);
+    $('#poseSearch').parentElement.hidden = t !== 'lib';
+    if (t === 'copy') drawHow(); if (t === 'draw') { drawHow(); skel.size(); }
+  }
+  $('#poseTabs').onclick = e => { const b = e.target.closest('[data-t]'); if (b) setTab(b.dataset.t); };
+  function open(t = 'lib') { editing = null; $('#poseSearch').value = ''; render(); setTab(t); if (!dlg.open) dlg.showModal(); }
+  $('#poseBtn').onclick = () => open();
+
+  // ---------- copy a pose from a picture ----------
+  // SDXL / SD: ControlNet OpenPose. Anima / Krea 2 / others: img2img from the picture, or make the pose with Illustrious
+  // + OpenPose first and redraw that in the original model (Neo has no pose ControlNet for them).
+  const DENOISE = { anima: 0.6, krea: 0.65 };
+  const poseModule = () => ['dw_openpose_full', 'openpose_full', 'openpose'].find(m => cnAll.module.includes(m)) || 'None';
+  function poseModel(fam) { // an installed OpenPose ControlNet for that family, by name
+    const pose = cnAll.model.filter(m => /pose|union/i.test(m)), xlish = m => /xl|illustrious|noob|pony/i.test(m);
+    return (fam === 'sd' ? pose.find(m => !xlish(m)) : pose.find(m => xlish(m) && /pose/i.test(m)) || pose.find(xlish)) || null;
+  }
+  const xlReady = () => forgeOpts.forge_checkpoint_xl && poseModel('xl');
+  function drawHow() {
+    const f = readForm(), fam = familyOf(f), name = archLabel(f.arch) || 'this model', cnFam = fam === 'xl' || fam === 'sd', model = cnFam && poseModel(fam);
+    const missing = `<p class="note">No OpenPose ControlNet for ${fam === 'sd' ? 'SD 1.5' : 'SDXL'} is installed. Put one (for example <b>controlnet-openpose-sdxl-1.0</b>) in Forge's <code>models\\ControlNet</code> folder, then press Refresh in the Model section.</p>`;
+    const two = `<button class="ghost" data-act="two" type="button"${xlReady() ? '' : ' disabled'}>Two steps: Illustrious + OpenPose, then redraw in ${esc(name)}</button>
+      <p class="hint">Step 1 makes the pose with your SDXL / Illustrious / NoobAI model, which can follow a skeleton. Then press <b>Redraw in ${esc(name)}</b> under the picture: your own settings and prompt come back and redraw it through Image → Image. If the redraw loses the pose, lower Denoise to about 0.5.${xlReady() ? '' : ' Needs an SDXL / Illustrious / NoobAI model type with a checkpoint, and an OpenPose ControlNet for SDXL.'}</p>`;
+    $('#poseHow').innerHTML = cnFam
+      ? `<p class="hint">${esc(name)} can copy a pose closely with <b>ControlNet OpenPose</b>: it finds the skeleton in the picture and the new image follows it. Your prompt still decides who and what.</p>
+        ${model ? `<button class="primary" data-act="cn" type="button">Use as pose reference</button><p class="hint">Sets ControlNet unit 1 to ${esc(poseModule())} + ${esc(model)} and shows the skeleton it found. The first time, Forge downloads the pose detector (a few hundred MB).</p>` : missing}`
+      : `<p class="hint">${esc(name)} has no reliable pose ControlNet in Forge Neo, so it can't follow a skeleton. Two ways that work:</p>
+        <button class="primary" data-act="i2i" type="button">Pose from this picture via Image → Image</button>
+        <p class="hint">Starts from your picture and redraws it at denoise ${DENOISE[fam] || 0.65}. Keeps the pose and layout, but also some of its colors and shapes. Describe the pose in the prompt too.</p>${two}`;
+    $('#skelHow').innerHTML = cnFam
+      ? (model ? `<button class="primary" data-act="skel-cn" type="button">Use in ControlNet</button>` : missing)
+      : `<p class="hint">${esc(name)} can't follow a skeleton directly.</p>${two.replace('data-act="two"', 'data-act="skel-two"')}`;
+    for (const b of $$('#poseHow [data-act]')) b.disabled ||= !ref;
+  }
+  function setRef(url) {
+    ref = url; const img = $('#poseRefImg');
+    img.hidden = !url; if (url) img.src = url; $('#poseRefDrop').classList.toggle('has', !!url); $('#poseRefMap').hidden = true; drawHow();
+  }
+  const readFile = file => { if (!file?.type.startsWith('image/')) return toast('That is not an image', 'bad'); const r = new FileReader(); r.onload = () => setRef(r.result); r.readAsDataURL(file); };
+  $('#poseRefDrop').addEventListener('change', e => readFile(e.target.files[0]));
+  $('#poseRefDrop').addEventListener('dragover', e => e.preventDefault());
+  $('#poseRefDrop').addEventListener('drop', e => {
+    e.preventDefault(); if (e.dataTransfer.files[0]) return readFile(e.dataTransfer.files[0]);
+    const u = (e.dataTransfer.getData('text/uri-list') || '').split('\n')[0].trim();
+    try { if (u && new URL(u, location.href).origin === location.origin) return fetch(u).then(r => r.blob()).then(readFile); } catch {}
+  });
+  // ControlNet unit 1: OpenPose type, the given preprocessor ('None' for a ready skeleton) and model, this image.
+  async function toControlNet(url, module, fam) {
+    const model = poseModel(fam); if (!model) { toast('No OpenPose ControlNet model is installed for this model type', 'bad'); return false; }
+    writeForm({ cn: true, cn1On: true, cn1Type: cnTypes?.OpenPose ? 'OpenPose' : 'All' }); cnFilter(1);
+    writeForm({ cn1Module: module, cn1Model: model, cn1Weight: 1, cn1Start: 0, cn1End: 1, cn1Resize: 'Crop and Resize' });
+    cnSetImage(1, url);
+    revealSec('controlnet'); // un-hides, opens, and leaves Simple view if needed (app.js)
+    return true;
+  }
+  $('#poseDlg').addEventListener('click', async e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const f = readForm(), fam = familyOf(f), act = b.dataset.act, url = act.startsWith('skel') ? skel.url() : ref;
+    if (!url) return toast('Choose a picture first');
+    if (act === 'cn' || act === 'skel-cn') {
+      if (!await toControlNet(url, act === 'cn' ? poseModule() : 'None', fam)) return;
+      if (act === 'skel-cn') { dlg.close(); return toast('Skeleton set in ControlNet unit 1. Press Generate.'); }
+      b.disabled = true; toast('ControlNet set. Looking for the pose…');
+      try { $('#poseRefMap').src = await cnPreview(1); $('#poseRefMap').hidden = false; toast('Pose found. Press Generate when ready.'); }
+      catch (err) { toast('ControlNet is set, but the skeleton preview failed: ' + err.message, 'bad'); }
+      b.disabled = false; return;
+    }
+    if (act === 'i2i') {
+      dlg.close(); show('create'); setMode('img2img'); await window.Inpaint.setImage(url);
+      const p = dropSlot(f.prompt);
+      writeForm({ i2iDenoise: DENOISE[fam] || 0.65, i2iSizeMode: 'size', i2iResize: '1', prompt: p });
+      return toast(`Start image set at denoise ${DENOISE[fam] || 0.65}, at your Size section's size${p !== f.prompt ? '. Your random pose slot was taken out of the prompt' : ''}. Press Generate.`);
+    }
+    if (act === 'two' || act === 'skel-two') startTwoStep(url, act === 'two' ? poseModule() : 'None', f);
+  });
+
+  // ---------- two steps: make the pose with Illustrious + OpenPose, then redraw it in the original model ----------
+  let job = null; // { back: the form to restore, mode, cnPrev, t, label, fam }
+  function startTwoStep(url, module, f) {
+    job = { back: f, mode, cnPrev: cnImg[1] || null, t: Date.now(), label: archLabel(f.arch) || 'your model', fam: familyOf(f) };
+    // Step 1 is only about the pose: no hires, ADetailer or Couple, no LoRAs made for the other model, no pose slot.
+    setMode('txt2img');
+    writeForm({ ...typeDefaults('xl'), width: f.width, height: f.height, prompt: dropSlot(f.prompt).replace(/<lora:[^>]*>\s*,?\s*/g, ''), hr: false, ad: false, fc: false, dd: false });
+    toControlNet(url, module, 'xl');
+    selPreset = null; renderPresets(); dlg.close(); show('create'); drawJob();
+    toast('Step 1 set up with SDXL / Illustrious / NoobAI. Press Generate.');
+  }
+  function drawJob() {
+    $('#poseJob').hidden = !job;
+    if (job) $('#poseJobText').innerHTML = `<b>Pose, step 1 of 2.</b> Press Generate: Illustrious follows the pose. When one looks right, press <b>Redraw in ${esc(job.label)}</b>.`;
+    const en = shown, ok = job && en && Date.parse(en.time) >= job.t;
+    $('#pvRedraw').hidden = !ok; if (ok) $('#pvRedraw').textContent = `Redraw in ${job.label}`;
+  }
+  $('#poseJobCancel').onclick = () => { const j = job; job = null; setMode(j.mode); writeForm(j.back); cnSetImage(1, j.cnPrev); drawJob(); toast('Back to your settings'); };
+  $('#pvRedraw').onclick = async () => {
+    const j = job, en = shown; if (!j || !en) return;
+    job = null; writeForm(j.back); cnSetImage(1, j.cnPrev); setMode('img2img'); drawJob();
+    await window.Inpaint.setImage(stillUrl(en));
+    const p = dropSlot(j.back.prompt);
+    writeForm({ i2iDenoise: DENOISE[j.fam] || 0.65, i2iSizeMode: 'scale', i2iScale: 1, prompt: p });
+    $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast(`Your ${j.label} settings and prompt are back${p !== j.back.prompt ? ' (without the random pose slot)' : ''}, with the pose picture as start image. Press Generate.`);
+  };
+
+  // ---------- skeleton editor: 18 OpenPose points on black, drawn the way the OpenPose preprocessor draws them ----------
+  const skel = (() => {
+    const cv = $('#skel'), ctx = cv.getContext('2d');
+    const START = [[.5, .15], [.5, .24], [.41, .25], [.37, .37], [.35, .48], [.59, .25], [.63, .37], [.65, .48], [.45, .51], [.44, .69], [.44, .87], [.55, .51], [.56, .69], [.56, .87], [.48, .135], [.52, .135], [.46, .145], [.54, .145]];
+    const LIMBS = [[1, 2], [1, 5], [2, 3], [3, 4], [5, 6], [6, 7], [1, 8], [8, 9], [9, 10], [1, 11], [11, 12], [12, 13], [1, 0], [0, 14], [14, 16], [0, 15], [15, 17]];
+    const COLORS = [[255, 0, 0], [255, 85, 0], [255, 170, 0], [255, 255, 0], [170, 255, 0], [85, 255, 0], [0, 255, 0], [0, 255, 85], [0, 255, 170], [0, 255, 255], [0, 170, 255], [0, 85, 255], [0, 0, 255], [85, 0, 255], [170, 0, 255], [255, 0, 255], [255, 0, 170], [255, 0, 85]];
+    const MIRROR = [0, 1, 5, 6, 7, 2, 3, 4, 11, 12, 13, 8, 9, 10, 15, 14, 17, 16]; // left ↔ right
+    let pts = read('skel', null); if (!Array.isArray(pts) || pts.length !== 18) pts = START.map(p => [...p]);
+    let drag = -1;
+    const rgb = (c, k = 1) => `rgb(${c.map(v => Math.round(v * k)).join(',')})`;
+    function draw() {
+      const W = cv.width, H = cv.height, s = Math.min(W, H) / 512, P = pts.map(([x, y]) => [x * W, y * H]);
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.lineCap = 'round';
+      LIMBS.forEach(([a, b], i) => { ctx.strokeStyle = rgb(COLORS[i], 0.6); ctx.lineWidth = 8 * s; ctx.beginPath(); ctx.moveTo(...P[a]); ctx.lineTo(...P[b]); ctx.stroke(); });
+      P.forEach((p, i) => { ctx.fillStyle = rgb(COLORS[i]); ctx.beginPath(); ctx.arc(p[0], p[1], 4 * s, 0, 7); ctx.fill(); });
+    }
+    function size() { const f = readForm(); cv.width = Math.max(64, f.width || 832); cv.height = Math.max(64, f.height || 1216); draw(); }
+    const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, r]; };
+    cv.addEventListener('pointerdown', e => {
+      const [x, y, r] = at(e); let best = 28; drag = -1; // grab the nearest point within 28 screen pixels
+      pts.forEach(([px, py], i) => { const d = Math.hypot((px - x) * r.width, (py - y) * r.height); if (d < best) { best = d; drag = i; } });
+      if (drag >= 0) { cv.setPointerCapture(e.pointerId); e.preventDefault(); }
+    });
+    cv.addEventListener('pointermove', e => { if (drag < 0) return; const [x, y] = at(e); pts[drag] = [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]; draw(); });
+    const up = () => { if (drag >= 0) store.set('skel', JSON.stringify(pts)); drag = -1; };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    $('#skelReset').onclick = () => { pts = START.map(p => [...p]); store.set('skel', JSON.stringify(pts)); draw(); };
+    $('#skelMirror').onclick = () => { pts = MIRROR.map(i => [1 - pts[i][0], pts[i][1]]); store.set('skel', JSON.stringify(pts)); draw(); };
+    return { size, url: () => (size(), cv.toDataURL('image/png')) };
+  })();
+
+  // "Pose" under the preview / in an open image: that picture as the pose reference.
+  window.Poses = { openCopy: url => { open('copy'); fetch(url).then(r => r.blob()).then(readFile); }, drawPreview: drawJob, refresh: () => { editing = null; render(); } };
+}

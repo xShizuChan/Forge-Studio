@@ -1,0 +1,1048 @@
+// Forge Studio: a small local server. Serves the web page, forwards /sdapi/* to Forge,
+// and does the things a browser can't (save files, open Explorer). Node stdlib only.
+import http from 'node:http';
+import https from 'node:https';
+import os from 'node:os';
+import net from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { pipeline } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { setup as civitaiSetup } from './civitai.mjs';
+import { scan as scanModels } from './models.mjs';
+import { loadTags, searchTags, tagQuery } from './tags.mjs';
+import { makeForge, extraProblem, pageOpen, closeDue } from './forge-proc.mjs';
+import { installState, installExtension } from './extinstall.mjs';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const FORGE = new URL(process.env.FORGE_URL || 'http://127.0.0.1:7860');
+const PORT = Number(process.env.PORT || 7900); // away from 7860+, which Forge counts up through when it starts twice
+const DATA = path.join(ROOT, 'studio-data.json');
+const DEFAULTS = path.join(ROOT, 'default-data.json');
+const PUBLIC = path.join(ROOT, 'public');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
+const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
+const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
+export const VERSION = '1.0.0';
+// Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
+const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
+// Forge's folder (read only: models, tags, wildcards, CivitAI downloads go into its model folders). The FORGE_DIR environment
+// variable wins over the setting (Settings → Forge, or the welcome guide); without either, the one Forge found in the usual
+// places (findForgeDirs), else Forge Neo's standard folder.
+const STD_FORGE_DIR = 'C:\\sd-webui-forge-classic-neo\\sd-webui-forge-classic-neo';
+const FORGE_BASES = ['C:\\', 'D:\\', os.homedir(), ...['Desktop', 'Documents', 'Downloads'].map(d => path.join(os.homedir(), d)), path.dirname(ROOT)];
+let foundForge = null; // the folders findForgeDirs found, looked up once (again when Settings or the welcome guide ask)
+const foundOne = () => { foundForge ??= findForgeDirs(FORGE_BASES); return foundForge.length === 1 ? foundForge[0] : ''; };
+const forgeDir = () => process.env.FORGE_DIR || data.settings.forgeDir || foundOne() || STD_FORGE_DIR;
+const modelDirs = () => ['Lora', 'Stable-diffusion'].map(d => path.join(forgeDir(), 'models', d));
+// Started by "Forge Studio.vbs" (the desktop shortcut): no console window, so closing Studio's page is what ends Studio.
+const HIDDEN = process.env.STUDIO_HIDDEN === '1';
+
+// ---------- data file (settings, presets, prompt library, gallery history) ----------
+function loadData() {
+  if (!fs.existsSync(DATA)) fs.copyFileSync(DEFAULTS, DATA);
+  const d = JSON.parse(fs.readFileSync(DATA, 'utf8'));
+  return { ...JSON.parse(fs.readFileSync(DEFAULTS, 'utf8')), ...d }; // new keys from later versions get their defaults
+}
+let data = loadData();
+data.settings.saveFolder ||= path.join(os.homedir(), 'Pictures', 'Forge Studio'); // a fresh install: this PC's Pictures folder
+data.rev ||= {}; // per collection: bumped on every write, so a stale tab can't overwrite a newer copy (PUT /studio/data)
+// Incognito (POST /studio/incognito): null, or { settings } = the settings as they were at switch-on. While it is on, the
+// file gets those settings and no incognito pictures, whoever calls saveData(); switching off puts them back in memory too.
+let incog = null;
+// This run of the server: a page that sees another one knows Studio restarted (incognito ended, unsaved pictures gone).
+const BOOT = globalThis.crypto.randomUUID();
+export const forDisk = (d, inc) => ({ ...d, history: d.history.filter(h => !h.incog), ...(inc && { settings: inc.settings }) });
+// A setting the server itself changes (CivitAI key, Forge's folders): kept in incognito too (no personal content).
+function keep(key, value) {
+  for (const s of [data.settings, incog?.settings].filter(Boolean)) if (value === undefined) delete s[key]; else s[key] = structuredClone(value);
+}
+function saveData() {
+  fs.writeFileSync(DATA + '.tmp', JSON.stringify(forDisk(data, incog), null, 2));
+  fs.renameSync(DATA + '.tmp', DATA); // atomic-ish: never leaves a half-written file
+}
+
+// ---------- Forge calls (http.request: no 5-minute fetch timeout on long generations) ----------
+// raw: resolve the response as a Buffer (a video's frames can be hundreds of MB, more than one JS string holds).
+function forge(method, p, body, raw) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(new URL(p, FORGE), { method, headers: { 'content-type': 'application/json' } }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        if (res.statusCode >= 400) return reject(new Error(`Forge ${res.statusCode}: ${buf.toString('utf8', 0, 2000)}`));
+        if (raw) return resolve(buf);
+        const text = buf.toString('utf8');
+        try { resolve(JSON.parse(text)); } catch { resolve(text); }
+      });
+    });
+    req.on('error', e => reject(new Error(`Can't reach Forge at ${FORGE.origin} (is it running with --api?) ${e.message}`)));
+    if (body !== undefined) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+// Is anything listening on Forge's port? A plain TCP connect (no HTTP, so Forge's log gets no line per check).
+// The port opens some seconds before the API answers: the page loads its lists before it calls Forge connected.
+const forgeUp = () => new Promise(ok => {
+  const s = net.connect(+FORGE.port || 80, FORGE.hostname.replace(/^\[|\]$/g, ''));
+  const end = up => { s.destroy(); ok(up); };
+  s.setTimeout(1000, () => end(false)); s.on('connect', () => end(true)); s.on('error', () => end(false));
+});
+
+// ---------- file naming, like Forge's "Images filename pattern" + "replace action" ----------
+const pad = n => String(n).padStart(2, '0');
+const clean = s => String(s).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+export function fillTokens(pattern, t) {
+  const d = t.date;
+  const map = {
+    date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    time: `${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`,
+    seed: t.seed, preset: t.preset || 'custom', model: (t.model || '').replace(/\.[^.]+$/, ''),
+  };
+  return pattern.replace(/\[(\w+)\]/g, (m, k) => (k in map ? clean(map[k]) : m));
+}
+// The filled file name pattern as one safe Windows name: no \ / : * ? " < > |, no trailing dots or spaces, not CON, NUL, COM1…
+export function fileBase(s) {
+  let n = clean(s).replace(/[. ]+$/, '');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(n)) n = '_' + n;
+  return n || 'image';
+}
+// tails: other files that take the same name (a video's ".poster.png", " 128x128 12fps.gif"): a name is used only if all are free.
+export function pickFilename(dir, base, action, exists = fs.existsSync, ext = '.png', tails = []) {
+  const taken = b => [ext, ...tails].some(t => exists(path.join(dir, b + t)));
+  if (action === 'Override') return path.join(dir, base + ext);
+  let b = base;
+  for (let n = 1; taken(b); n++) b = `${base}-${n}`;
+  return path.join(dir, b + ext);
+}
+// Local paths only: an absolute path on a drive letter. \\server\share, //server, \\?\ and \\.\ are refused before any
+// file call, because just touching \\host\… makes Windows log in to that host (and hand it a password hash).
+export const localPath = f => typeof f === 'string' && !f.includes('\0') && /^[a-z]:[\\/]/i.test(f) && /^[a-z]:\\/i.test(path.win32.resolve(f));
+// Is target inside folder (strings only, no file calls; Windows paths ignore case)? The folder itself is not.
+const within = (folder, target) => { const r = path.win32.relative(folder.toLowerCase(), target.toLowerCase()); return !!r && !r.startsWith('..') && !path.win32.isAbsolute(r); };
+
+// ---------- unsaved images (auto-save off): kept in ./unsaved until Studio restarts, like Forge's gallery ----------
+const UNSAVED = path.join(ROOT, 'unsaved');
+const INCOG = path.join(UNSAVED, 'incognito'); // incognito pictures: wiped when Studio closes and again at the next start
+const rm = f => { try { fs.rmSync(f, { force: true, maxRetries: 3 }); } catch (e) { console.error(`Could not delete ${f}: ${e.message}`); } }; // a locked file is left, never fatal
+// Forge's own copy of a clip goes to unsaved\forge-<start time> (see generate). Only files written within a few hours of
+// that time are this job's; anything newer was put there by Forge itself (its video folder pointed here) and is kept.
+// Simplification: time-window guess, a per-job file list from Forge would be exact (its API doesn't report the path).
+function dropForgeTmp(dir) {
+  const t0 = +/forge-(\d+)$/.exec(dir)?.[1] || 0;
+  let names = []; try { names = fs.readdirSync(dir); } catch { return; }
+  for (const n of names) {
+    const f = path.join(dir, n);
+    try { const st = fs.statSync(f); if (st.isFile() && st.mtimeMs >= t0 - 6e4 && st.mtimeMs < t0 + 3 * 36e5) rm(f); } catch {}
+  }
+  try { fs.rmdirSync(dir); } catch (e) { if (e.code !== 'ENOENT') console.warn(`Kept ${dir}: it holds files Forge saved there. Move them somewhere safe.`); }
+}
+const filesOf = h => [h.file, h.poster, ...(h.exports || []).map(x => x.file)];
+const dropFiles = h => { for (const f of filesOf(h)) if (localPath(f) && within(UNSAVED, f)) rm(f); };
+// The incognito folder is Studio's own: everything in it goes (a clip's forge-* folder by dropForgeTmp's rule).
+function wipeIncog() {
+  let names = []; try { names = fs.readdirSync(INCOG); } catch { return; }
+  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(INCOG, n)); else rm(path.join(INCOG, n));
+  try { fs.rmdirSync(INCOG); } catch {}
+}
+// At start: delete the files of unsaved gallery entries (and Studio's forge-* temp folders), and the incognito folder.
+function clearUnsaved() {
+  const gone = data.history.filter(h => h.saved === false);
+  data.history = data.history.filter(h => h.saved !== false);
+  for (const h of gone) dropFiles(h);
+  wipeIncog();
+  let names = []; try { names = fs.readdirSync(UNSAVED); } catch {}
+  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(UNSAVED, n));
+  if (gone.length) saveData();
+}
+// Save into the chosen folder using the name rules (used by auto-save and the Save button). tails: see pickFilename.
+function saveTarget(entry, ext = '.png', tails = []) {
+  const s = data.settings, tok = { date: new Date(entry.time), seed: entry.seed, preset: entry.preset, model: entry.model };
+  const dir = fillTokens(s.saveFolder, tok);
+  fs.mkdirSync(dir, { recursive: true });
+  return pickFilename(dir, fileBase(fillTokens(s.filenamePattern, tok)), s.replaceAction, fs.existsSync, ext, tails);
+}
+// Move a file. overwrite false: never replaces anything (link + unlink, or an exclusive copy across drives); EEXIST if taken.
+function move(from, to, overwrite) {
+  if (overwrite) { try { return fs.renameSync(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; } fs.copyFileSync(from, to); return fs.unlinkSync(from); }
+  try { fs.linkSync(from, to); } catch (e) { if (e.code === 'EEXIST') throw e; fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); }
+  rm(from);
+}
+const posterOf = f => f.replace(/\.mp4$/i, '.poster.png'); // a video's first frame, next to it (gallery thumbnail, "Use in")
+function saveEntry(entry) {
+  const was = path.parse(entry.file).name, ext = path.extname(entry.file), over = data.settings.replaceAction === 'Override';
+  const tails = [...(entry.poster ? ['.poster.png'] : []), ...(entry.exports || []).map(x => path.basename(x.file).slice(was.length))]; // "<name> 128x128 12fps.gif"
+  let to;
+  for (let tries = 0; ; tries++) { // Number Suffix: if a name gets taken between the check and the move, pick the next one
+    to = saveTarget(entry, ext, tails);
+    try { move(entry.file, to, over); break; } catch (e) { if (e.code !== 'EEXIST' || tries > 20) throw e; }
+  }
+  const dir = path.dirname(to), now = path.parse(to).name;
+  const follow = (from, t) => { // poster and exports follow the new name; never onto an existing file
+    let dest = path.join(dir, now + t);
+    for (let n = 1; ; n++) try { move(from, dest, over); return dest; } catch (e) { if (e.code !== 'EEXIST' || n > 20) throw e; dest = path.join(dir, `${now}${t.replace(/(\.[^.]+)$/, `-${n}$1`)}`); }
+  };
+  entry.file = to; entry.saved = true; // the main file has moved: record that even if a sidecar fails below
+  try {
+    if (entry.poster) entry.poster = follow(entry.poster, '.poster.png');
+    for (const x of entry.exports || []) x.file = follow(x.file, path.basename(x.file).slice(was.length));
+  } finally { saveData(); }
+  return entry;
+}
+
+// Forge's infotext is "prompt\nNegative prompt: …\nSteps: …, Seed: …". Split it back up.
+export function parseInfotext(t = '') {
+  const m = /\n(Steps: [^\n]*)$/.exec(t), head = m ? t.slice(0, m.index) : t, n = head.indexOf('\nNegative prompt: ');
+  const seed = m && /(?:^|, )Seed: (-?\d+)/.exec(m[1]);
+  return { prompt: n < 0 ? head : head.slice(0, n), negative: n < 0 ? '' : head.slice(n + 18), seed: seed ? Number(seed[1]) : undefined };
+}
+// Which returned images to keep. images = [grids…, pictures…, extras…]: grids come before index_of_first_image,
+// extras (ControlNet maps, LayerDiffuse previews) after the last infotext. A batch's grid is a duplicate, so it is
+// dropped; a script's grid (X/Y/Z, Prompt matrix) is the result, so it is kept.
+export function keepIndexes(count, info, isScript) {
+  const first = info.index_of_first_image || 0, texts = info.infotexts?.length || 0;
+  return [...Array(count).keys()].filter(i => (i >= first || isScript) && (!texts || i < texts));
+}
+// Forge's answer is {"images": ["<base64>", ...], "parameters": ..., "info": "..."}. A video's frames together can be bigger
+// than one JS string, so each base64 string is decoded straight from the Buffer and the rest is parsed without them.
+export function splitImages(buf) {
+  const at = buf.indexOf('"images"'), head = at < 0 ? null : /^"images"\s*:\s*\[/.exec(buf.toString('latin1', at, at + 40));
+  if (!head) return JSON.parse(buf.toString('utf8'));
+  const images = [];
+  let i = at + head[0].length;
+  for (;;) {
+    while (i < buf.length && buf[i] !== 0x22 && buf[i] !== 0x5d) i++; // the next " (an image) or ] (the end)
+    if (buf[i] !== 0x22) break;
+    const end = buf.indexOf(0x22, i + 1); // base64 has no quotes or escapes
+    images.push(Buffer.from(buf.toString('latin1', i + 1, end), 'base64'));
+    i = end + 1;
+  }
+  return { ...JSON.parse(Buffer.concat([buf.subarray(0, at), Buffer.from('"images":[]'), buf.subarray(i + 1)]).toString('utf8')), images };
+}
+
+// ---------- ffmpeg: the clip (PNG frames piped in, no temp files) and the GIF / WebP / MP4 exports ----------
+const HEAD = ['-hide_banner', '-loglevel', 'error', '-y'];
+export function videoArgs({ fps = 16, out, info = '' }) {
+  return [...HEAD, '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', '-',
+    '-c:v', 'libx264', '-crf', '16', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+    ...(info ? ['-metadata', `description=${info.slice(0, 4000)}`] : []), out];
+}
+// w x h: scale to cover, then crop (a square pfp from a portrait clip): centered across, and at the top, middle or
+// bottom (at: top keeps a character's face). 0 x 0 keeps the clip's size.
+export function exportArgs({ kind, src, out, w = 0, h = 0, fps = 16, at = 'top' }) {
+  if (kind === 'mp4') { w -= w % 2; h -= h % 2; } // H.264 4:2:0 needs even sides
+  const y = { top: '0', middle: '(ih-oh)/2', bottom: 'ih-oh' }[at] || '0';
+  const vf = `fps=${fps}` + (w && h ? `,scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${w}:${h}:(iw-ow)/2:${y}` : '');
+  const tail = {
+    gif: ['-filter_complex', `${vf},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, '-loop', '0'],
+    webp: ['-vf', vf, '-c:v', 'libwebp_anim', '-quality', '80', '-compression_level', '5', '-loop', '0'],
+    mp4: ['-vf', vf, '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'],
+  }[kind];
+  if (!tail) throw new Error('Unknown export: ' + kind);
+  return [...HEAD, '-i', src, ...tail, '-an', out];
+}
+let hasFfmpeg;
+const ffmpegOk = () => hasFfmpeg ??= !spawnSync(FFMPEG, ['-version'], { windowsHide: true }).error;
+const NO_FFMPEG = 'ffmpeg was not found. Install it and make sure "ffmpeg" works in a new terminal, then restart Studio.';
+// Runs ffmpeg (an args array, never a shell). frames: Buffers written to its stdin, with backpressure.
+function ffmpeg(args, frames) {
+  return new Promise((ok, bad) => {
+    const p = spawn(FFMPEG, args, { stdio: [frames ? 'pipe' : 'ignore', 'ignore', 'pipe'], windowsHide: true });
+    let err = '';
+    p.stderr.on('data', d => { err = (err + d).slice(-2000); });
+    p.on('error', e => bad(new Error(e.code === 'ENOENT' ? NO_FFMPEG : e.message)));
+    p.on('close', code => code === 0 ? ok() : bad(new Error(`ffmpeg failed (${code}): ${err.trim().split('\n').pop()}`)));
+    if (frames) {
+      p.stdin.on('error', () => {}); // ffmpeg quit early: its own error comes through 'close'
+      (async () => { for (const f of frames) if (!p.stdin.write(f)) await once(p.stdin, 'drain'); p.stdin.end(); })().catch(() => {});
+    }
+  });
+}
+
+// ---------- generate: forward to Forge, save each image (or keep it unsaved), record in the gallery ----------
+// mode: txt2img, img2img or inpaint (both of the last two go to Forge's img2img; the page adds the image and mask),
+// or video: Wan 2.2, txt2img for Text -> video, img2img with the start image otherwise. Forge answers with every frame.
+// What Studio adds to Forge's override_settings. Image → Image / Inpaint: Forge's "Return mask" settings would add the mask
+// as an extra picture. Video: Forge also writes its own mp4 of every clip (no API flag stops that), into tmp.
+export const overridesFor = (mode, tmp) => mode === 'video' ? { outdir_videos: tmp }
+  : mode === 'img2img' || mode === 'inpaint' ? { return_mask: false, return_mask_composite: false } : {};
+let generating = 0; // Studio jobs running: Forge's settings are not saved meanwhile (they hold the override above)
+let upscaling = 0; // upscales running (no override): with generating, what Stop / Restart / Quit and "Studio was closed" wait for
+const making = () => generating + upscaling;
+async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: want }) {
+  if (!['img2img', 'inpaint', 'video'].includes(mode)) mode = 'txt2img';
+  const video = mode === 'video', route = mode === 'txt2img' || (video && !payload.init_images) ? 'txt2img' : 'img2img';
+  // judged once, when the request starts; asked: the job was queued in incognito (or by a tab that still thinks it is on)
+  const priv = !!incog || asked === true, dir = priv ? INCOG : UNSAVED;
+  if (video) await ensureGuard().catch(() => {}); // learn Forge's real video folder before the first clip changes it
+  const tmp = video && path.join(dir, `forge-${Date.now()}`);
+  payload.override_settings = { ...payload.override_settings, ...overridesFor(mode, tmp) };
+  generating++;
+  try {
+    const res = splitImages(await forge('POST', `/sdapi/v1/${route}`, payload, true));
+    const info = typeof res.info === 'string' ? JSON.parse(res.info) : res.info || {};
+    const first = info.index_of_first_image || 0;
+    // on unless turned off; never in incognito. Switched on while this ran: the auto-save from before it counts.
+    // want: false for a job that keeps its pictures unsaved (a sheet's cells)
+    const autoSave = !priv && want !== false && (incog?.settings || data.settings).autoSave !== false;
+    const keep = keepIndexes(res.images.length, info, !!payload.script_name);
+    if (video && keep.length > 1) return [await saveVideo(keep.map(i => res.images[i]), info.infotexts?.[keep[0]] || '', { payload, preset, vmode, autoSave, tmp, priv, seed: info.all_seeds?.[0] ?? info.seed })];
+    const entries = [];
+    fs.mkdirSync(dir, { recursive: true });
+    for (const i of keep) {
+      const date = new Date(), buf = res.images[i];
+      const infotext = info.infotexts?.[i] || '', it = parseInfotext(infotext);
+      const seed = it.seed ?? info.all_seeds?.[i - first] ?? info.seed;
+      const model = payload.override_settings?.sd_model_checkpoint;
+      const file = path.join(dir, `${date.getTime()}-${i}.png`);
+      fs.writeFileSync(file, buf); // PNG already carries Forge's metadata. Kept here first: a failed save still keeps it
+      const png = buf.toString('latin1', 1, 4) === 'PNG';
+      const entry = {
+        file, time: date.toISOString(), mode, preset, seed, model, saved: false, fav: false,
+        prompt: infotext ? it.prompt : payload.prompt, // the actual prompt after Dynamic Prompts picked
+        negative: infotext ? it.negative : payload.negative_prompt,
+        infotext, ...(png && { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) }),
+        ...(i < first && { grid: true }),
+      };
+      addEntry(entry, priv);
+      entries.push(autoSave ? trySave(entry) : entry);
+    }
+    saveData();
+    return entries;
+  } finally {
+    generating--;
+    if (tmp) dropForgeTmp(tmp);
+    // then check Forge's folders again (not while another Studio job, with its own override, runs)
+    if (tmp && !generating) await guardForgeDirs().catch(e => console.error('Could not check Forge\'s output folders:', e.message));
+  }
+}
+// Upscale ×2 (the preview's and the lightbox's button): Forge's extras upscaler makes a bigger copy of a gallery picture, which
+// becomes a new entry like a generated one (incognito and auto-save as for a generation). The source stays as it is.
+const pngSize = buf => buf.toString('latin1', 1, 4) === 'PNG' && buf.length >= 24 ? [buf.readUInt32BE(16), buf.readUInt32BE(20)] : null;
+async function upscale({ file, time, scale, upscaler, priv: asked }) {
+  const src = entryOf(file, time);
+  if (!src || src.kind === 'video' || !fs.existsSync(file)) throw Object.assign(new Error('not in gallery'), { code: 404 });
+  scale = Math.min(4, Math.max(1, Number(scale) || 2));
+  if (typeof upscaler !== 'string' || !upscaler || upscaler.length > 80) throw Object.assign(new Error('Pick an upscaler in Hires fix first'), { code: 400 });
+  const img = fs.readFileSync(file), [w, h] = pngSize(img) || [src.w, src.h];
+  if (w * h * scale * scale > 67e6) throw Object.assign(new Error(`That would be ${Math.round(w * scale)} × ${Math.round(h * scale)}: too big (67 megapixels at most)`), { code: 400 });
+  const priv = !!incog || asked === true || !!src.incog, dir = priv ? INCOG : UNSAVED;
+  upscaling++;
+  let res; try { res = await forge('POST', '/sdapi/v1/extra-single-image', { image: img.toString('base64'), resize_mode: 0, upscaling_resize: scale, upscaler_1: upscaler }); } finally { upscaling--; }
+  const buf = Buffer.from(String(res?.image || '').replace(/^data:[^,]*,/, ''), 'base64'), size = pngSize(buf);
+  if (!buf.length) throw new Error('Forge sent no picture back');
+  const date = new Date(), out = path.join(dir, `${date.getTime()}-up.png`);
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(out, buf);
+  const entry = {
+    file: out, time: date.toISOString(), ...(src.mode && { mode: src.mode }), preset: src.preset, seed: src.seed, model: src.model, saved: false, fav: false,
+    prompt: src.prompt, negative: src.negative, infotext: src.infotext, ...(size && { w: size[0], h: size[1] }), upscaled: { by: scale, with: upscaler }, ...(src.grid && { grid: true }), ...(src.sheet && { sheet: true }),
+  };
+  addEntry(entry, priv);
+  const autoSave = !priv && (incog?.settings || data.settings).autoSave !== false; // as in generate()
+  const done = autoSave ? trySave(entry) : entry;
+  saveData();
+  return [done];
+}
+// A character sheet (cards.js): the page puts the cells together on a canvas and sends the PNG. The server picks the file name;
+// the entry is like a generated grid (incognito and auto-save as for a generation).
+const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), SHEET_MAX = 40e6;
+export function sheetPng(png) {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(typeof png === 'string' ? png : '');
+  const buf = m && Buffer.from(m[1], 'base64');
+  if (!buf || buf.length < 24 || !buf.subarray(0, 8).equals(PNG_SIG)) throw Object.assign(new Error('That is not a PNG picture'), { code: 400 });
+  if (buf.length > SHEET_MAX) throw Object.assign(new Error('The sheet is too big: 40 MB at most'), { code: 413 });
+  return buf;
+}
+async function sheet(req) {
+  const { png, title, seed, model, priv: asked } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The sheet is too big: 40 MB at most')); // base64 is a third bigger
+  const buf = sheetPng(png), [w, h] = pngSize(buf), priv = !!incog || asked === true, dir = priv ? INCOG : UNSAVED;
+  const date = new Date(), file = path.join(dir, `${date.getTime()}-sheet.png`);
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, buf);
+  const entry = { file, time: date.toISOString(), mode: 'txt2img', preset: 'sheet', seed: Number.isFinite(seed) ? seed : -1,
+    model: typeof model === 'string' ? model.slice(0, 300) : '', saved: false, fav: false, prompt: typeof title === 'string' ? title.slice(0, 500) : 'Sheet',
+    negative: '', infotext: '', w, h, grid: true, sheet: true };
+  addEntry(entry, priv);
+  const done = !priv && (incog?.settings || data.settings).autoSave !== false ? trySave(entry) : entry; // as in generate()
+  saveData();
+  return done;
+}
+// Tag suggestions: Forge's tag-autocomplete list, read on first use and kept (until Forge's folder changes). Missing: an empty
+// answer, one console line.
+let tagIndex = null, tagFile = '';
+function tags() {
+  const f = path.join(forgeDir(), 'extensions', 'a1111-sd-webui-tagcomplete', 'tags', 'danbooru.csv');
+  if (f !== tagFile) { tagFile = f; tagIndex = loadTags(f).then(ix => { if (!ix) console.warn(`Tag suggestions are off: no tag list at ${f}`); return ix; }); }
+  return tagIndex;
+}
+
+// Every new gallery entry. priv: made in incognito (memory only: saveData() leaves it out, its files are wiped at exit).
+function addEntry(entry, priv = !!incog) { if (priv) entry.incog = true; data.history.unshift(entry); return entry; }
+// Auto-save: on failure the picture stays unsaved (it can still be saved from the gallery) and the page is told why.
+function trySave(entry) {
+  try { return saveEntry(entry); } catch (e) { console.error(e); entry.error = `Could not save it to your folder (${e.message}). It is kept as unsaved: press Save to try again.`; return entry; }
+}
+// One clip: an H.264 mp4 (16 fps) saved like an image, plus its first frame as the poster. The frames aren't kept.
+// If Studio's ffmpeg fails, Forge's own mp4 of the clip (in tmp) is kept instead, so a long generation is never lost.
+async function saveVideo(frames, infotext, { payload, preset, vmode, autoSave, tmp, priv, seed }) {
+  const date = new Date(), it = parseInfotext(infotext), model = payload.override_settings?.sd_model_checkpoint, dir = priv ? INCOG : UNSAVED;
+  seed = it.seed ?? seed;
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${date.getTime()}.mp4`);
+  fs.writeFileSync(posterOf(file), frames[0]); // PNG with Forge's metadata
+  let error;
+  try {
+    if (!ffmpegOk()) throw new Error(NO_FFMPEG);
+    await ffmpeg(videoArgs({ fps: 16, out: file, info: infotext }), frames);
+  } catch (e) {
+    const forgeMp4 = (() => { try { return fs.readdirSync(tmp).filter(n => /\.mp4$/i.test(n)).map(n => path.join(tmp, n)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]; } catch {} })();
+    if (!forgeMp4) { rm(posterOf(file)); throw e; }
+    move(forgeMp4, file, true);
+    error = `Studio could not encode the clip (${e.message}); Forge's own copy is kept instead.`;
+  }
+  const png = frames[0].toString('latin1', 1, 4) === 'PNG';
+  const entry = {
+    file, poster: posterOf(file), kind: 'video', vmode, frames: frames.length, fps: 16, exports: [],
+    time: date.toISOString(), mode: 'video', preset, seed, model, saved: false, fav: false,
+    prompt: infotext ? it.prompt : payload.prompt, negative: infotext ? it.negative : payload.negative_prompt, infotext,
+    ...(png && { w: frames[0].readUInt32BE(16), h: frames[0].readUInt32BE(20) }),
+  };
+  addEntry(entry, priv);
+  saveData();
+  if (autoSave) trySave(entry);
+  if (error) entry.error = entry.error ? `${error} ${entry.error}` : error;
+  return entry;
+}
+
+// ---------- Forge's output folders: a clip's override (outdir_videos → unsaved\forge-…) must never stick ----------
+// It sticks if Forge saves its settings while a clip is being made (Forge's UI, or Forge restoring only keys it had).
+// Studio remembers Forge's real folders (settings.forgeOutdirs, read when no Studio job runs) and puts them back.
+const OUTDIRS = ['outdir_samples', 'outdir_videos'];
+export async function guardForgeDirs(call = forge, s = data.settings, learn = false, root = ROOT) {
+  const o = await call('GET', '/sdapi/v1/options'), good = s.forgeOutdirs ||= {}, fix = {};
+  let learned = false;
+  for (const k of OUTDIRS) {
+    const v = typeof o?.[k] === 'string' ? o[k] : '';
+    // only absolute paths: Forge's own defaults can be relative to Forge's folder, which says nothing about Studio's
+    if (path.win32.isAbsolute(v) && (within(root, v) || !path.win32.relative(root.toLowerCase(), v.toLowerCase()))) fix[k] = good[k] ?? (k === 'outdir_videos' ? path.join(forgeDir(), 'output', 'videos') : '');
+    else if (learn && good[k] !== v) { good[k] = v; learned = true; }
+  }
+  if (Object.keys(fix).length) {
+    console.warn(`Warning: Forge's output folder pointed inside Forge Studio (${OUTDIRS.filter(k => k in fix).map(k => `${k} = ${o[k]}`).join(', ')}). Putting back: ${JSON.stringify(fix)}`);
+    await call('POST', '/sdapi/v1/options', fix);
+  }
+  return { fix, learned };
+}
+let guarded = null; // the check at start (retried until Forge answers): also learns the known-good folders
+function ensureGuard() {
+  return guarded ||= guardForgeDirs(forge, data.settings, true).then(r => { if (r.learned) { keep('forgeOutdirs', data.settings.forgeOutdirs); saveData(); } return r; }, e => { guarded = null; throw e; });
+}
+// Export a clip as GIF / animated WebP / MP4, next to it. Listed on the clip's gallery entry (entry.exports).
+const FPS = [8, 12, 16];
+async function exportVideo({ file, time, kind, w = 0, h = 0, fps = 16, at }) {
+  const en = entryOf(file, time);
+  if (en?.kind !== 'video') throw Object.assign(new Error('not in gallery'), { code: 404 });
+  const side = v => v === 0 || (Number.isInteger(v) && v >= 16 && v <= 4096);
+  if (!['gif', 'webp', 'mp4'].includes(kind) || !FPS.includes(fps) || !side(w) || !side(h) || !w !== !h) throw Object.assign(new Error('bad export settings'), { code: 400 });
+  if (!ffmpegOk()) throw new Error(NO_FFMPEG);
+  const { dir, name } = path.parse(file);
+  const out = pickFilename(dir, [name, w && `${w}x${h}`, `${fps}fps`].filter(Boolean).join(' '), 'Number Suffix', fs.existsSync, '.' + kind);
+  if (kind === 'mp4' && !w && fps === en.fps) fs.copyFileSync(file, out, fs.constants.COPYFILE_EXCL);
+  else await ffmpeg(exportArgs({ kind, src: file, out, w, h, fps, at }));
+  en.exports = [...(en.exports || []), { file: out, kind, w: w || en.w, h: h || en.h, fps, bytes: fs.statSync(out).size, time: new Date().toISOString() }];
+  saveData();
+  return en;
+}
+
+// ---------- gallery: many pictures at once (the gallery's Select), albums ----------
+// data.albums: the album names in order (server-owned, like the gallery). A picture's albums sit on its entry (entry.albums), so a
+// picture that is saved (and so moved) keeps them, and a removed one takes its membership with it.
+export const albumName = s => { const n = typeof s === 'string' ? s.trim() : ''; return n && n.length <= 60 && !/[\x00-\x1f]/.test(n) ? n : null; };
+const sameDir = (a, b) => !path.win32.relative(a.toLowerCase(), b.toLowerCase());
+// Export (copy) folder: a local folder that is neither Studio's or Forge's own folder nor inside them. Strings only, no file call.
+export const exportOk = (f, roots = [ROOT, forgeDir()]) => localPath(f) && !roots.some(r => sameDir(r, f) || within(r, f));
+// Recycle Bin: the files of a saved entry that Studio knows (picture or clip, a clip's poster and exports): local, a picture or
+// video by name, never inside Studio's own folder.
+export const recycleFiles = (h, isKnown = known) => filesOf(h).filter(f => localPath(f) && isKnown(f) && MEDIA[path.extname(f).toLowerCase()] && !within(ROOT, f));
+// JSON with everything outside ASCII as \u escapes: PowerShell reads its stdin in the console's code page, ConvertFrom-Json decodes these.
+export const psJson = v => JSON.stringify(v).replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+// The paths arrive on stdin, never in the command text (names come from the user's pattern and may hold ' $ ; and the like).
+// Only files on a fixed drive: a USB stick or network drive has no Recycle Bin, and Windows would delete there for good.
+// Simplification: a file bigger than the Recycle Bin's size limit is still deleted for good by Windows; check the limit if pictures ever get that big.
+const RECYCLE_PS = [
+  "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
+  'Add-Type -AssemblyName Microsoft.VisualBasic',
+  'foreach ($p in ([Console]::In.ReadToEnd() | ConvertFrom-Json)) {',
+  '  try {',
+  '    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }',
+  "    if ((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($p))).DriveType -ne [IO.DriveType]::Fixed) { [Console]::Error.WriteLine('Not on a fixed drive (no Recycle Bin): ' + $p); continue }",
+  "    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')",
+  '  } catch { [Console]::Error.WriteLine($_.Exception.Message) }',
+  '}',
+].join('\n');
+function toRecycleBin(paths) { // resolves with PowerShell's error text ('' when all went well)
+  return new Promise(ok => {
+    if (!paths.length) return ok('');
+    const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const p = spawn(ps, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(RECYCLE_PS, 'utf16le').toString('base64')],
+      { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true, timeout: 60e3 });
+    let err = '';
+    p.stderr.on('data', d => { err = (err + d).slice(-4000); });
+    p.on('error', e => ok(e.message)); p.on('close', () => ok(err.trim()));
+    p.stdin.on('error', () => {});
+    p.stdin.end(psJson(paths));
+  });
+}
+// POST /studio/bulk { op, files: [{ file, time }], album?, to?, folder? }: each goes through entryOf(); unknown ones are skipped and counted.
+async function bulk({ op, files, album, to, folder }) {
+  const found = (Array.isArray(files) ? files : []).filter(x => typeof x?.file === 'string').map(x => entryOf(x.file, x.time)), hits = [...new Set(found.filter(Boolean))];
+  const out = { done: 0, skipped: found.filter(x => !x).length, failed: [], gone: [] };
+  const no = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
+  const albums = data.albums ||= [], taken = (n, but) => albums.some(a => a !== but && a.toLowerCase() === n.toLowerCase());
+  const forget = hs => { const drop = new Set(hs); data.history = data.history.filter(h => !drop.has(h)); for (const h of hs) { if (h.saved === false) dropFiles(h); out.gone.push(h.file); } };
+  const setAlbum = (h, name, on) => { const a = (h.albums || []).filter(x => x !== name); if (on) a.push(name); if (a.length) h.albums = a; else delete h.albums; };
+  if (/^album-(new|rename)$/.test(op) && incog) no('New album names are off while incognito (they would be kept)', 409);
+  if (op === 'fav' || op === 'unfav') for (const h of hits) { h.fav = op === 'fav'; out.done++; }
+  else if (op === 'album-new') {
+    const n = albumName(album); if (!n) no('An album name has 1 to 60 characters'); if (taken(n)) no(`There is already an album called “${n}”`);
+    albums.push(n); for (const h of hits) { setAlbum(h, n, true); out.done++; }
+  } else if (op === 'album-rename') {
+    const n = albumName(to); if (!albums.includes(album)) no('No such album', 404); if (!n) no('An album name has 1 to 60 characters'); if (taken(n, album)) no(`There is already an album called “${n}”`);
+    albums[albums.indexOf(album)] = n;
+    for (const h of data.history) if (h.albums?.includes(album)) { h.albums = h.albums.map(x => x === album ? n : x); out.done++; }
+  } else if (op === 'album-delete') {
+    if (!albums.includes(album)) no('No such album', 404);
+    data.albums = albums.filter(a => a !== album);
+    for (const h of data.history) if (h.albums?.includes(album)) { setAlbum(h, album, false); out.done++; }
+  } else if (op === 'album-add' || op === 'album-remove') {
+    if (!albums.includes(album)) no('No such album', 404);
+    for (const h of hits) { setAlbum(h, album, op === 'album-add'); out.done++; }
+  } else if (op === 'forget') { forget(hits); out.done = hits.length; }
+  else if (op === 'export') { // copies (a clip: its mp4) under a free name: nothing there is ever overwritten
+    if (!exportOk(folder)) no('Pick a folder on this PC, outside Studio’s and Forge’s own folders');
+    const dir = path.win32.resolve(folder);
+    fs.mkdirSync(dir, { recursive: true });
+    const real = fs.realpathSync.native(dir), roots = [ROOT, forgeDir()].flatMap(r => { try { return [r, fs.realpathSync.native(r)]; } catch { return [r]; } });
+    if (!exportOk(real, roots)) no('Pick a folder on this PC, outside Studio’s and Forge’s own folders'); // a link or short name into them
+    for (const h of hits) {
+      const { name, ext } = path.parse(h.file);
+      for (let n = 0; ; n++) try { fs.copyFileSync(h.file, pickFilename(dir, name, 'Number Suffix', fs.existsSync, ext), fs.constants.COPYFILE_EXCL); out.done++; break; }
+      catch (e) { if (e.code !== 'EEXIST' || n > 20) { out.failed.push(path.basename(h.file)); break; } }
+    }
+    data.settings.exportFolder = dir; // SERVER_ONLY; in incognito only in memory (saveData writes the settings from before)
+  } else if (op === 'recycle') {
+    if (process.platform !== 'win32') no('The Recycle Bin is only there on Windows', 501);
+    const temp = hits.filter(h => h.saved === false), keep = hits.filter(h => h.saved !== false); // never saved: Studio's own temp files, as forget
+    forget(temp);
+    const why = await toRecycleBin(keep.flatMap(h => recycleFiles(h)));
+    const gone = keep.filter(h => !fs.existsSync(h.file)); // leaves the gallery only when its file is really gone
+    forget(gone);
+    for (const h of keep) if (!gone.includes(h)) out.failed.push(path.basename(h.file));
+    if (why) { console.error('Recycle Bin:', why); if (out.failed.length) out.why = why.split(/\r?\n/)[0]; }
+    out.done = temp.length + gone.length;
+  } else no('Unknown action');
+  if (op.startsWith('album-')) data.rev.albums = (data.rev.albums || 0) + 1; // other tabs take the album list again
+  saveData();
+  return { ...out, albums: data.albums, rev: data.rev };
+}
+
+// ---------- model browser: sidecar .json and preview images next to LoRAs and checkpoints (read only) ----------
+const PREVIEW_EXTS = Object.keys(IMAGES);
+function netInfo() { // { "<model path without extension, lower case>": { json, preview } }
+  const out = {};
+  const walk = dir => {
+    let names; try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    const files = new Set(names.filter(n => n.isFile()).map(n => n.name.toLowerCase()));
+    for (const n of names) {
+      if (n.isDirectory()) { walk(path.join(dir, n.name)); continue; }
+      const m = /^(.*)\.(safetensors|ckpt|pt|gguf|bin)$/i.exec(n.name); if (!m) continue;
+      const stem = m[1], e = {};
+      if (files.has(stem.toLowerCase() + '.json')) try { e.json = JSON.parse(fs.readFileSync(path.join(dir, stem + '.json'), 'utf8')); } catch {}
+      const pv = PREVIEW_EXTS.flatMap(x => [stem + x, stem + '.preview' + x]).find(f => files.has(f.toLowerCase()));
+      if (pv) e.preview = path.join(dir, pv);
+      out[path.join(dir, stem).toLowerCase()] = e;
+    }
+  };
+  modelDirs().forEach(walk);
+  return out;
+}
+// Only image files that really sit inside Forge's Lora / Stable-diffusion folders. Checked as strings first (no file call
+// for anything else, UNC paths above all), then again after resolving links and junctions.
+export function insideModelDirs(f, dirs = modelDirs(), real = fs.realpathSync) {
+  if (!localPath(f) || !IMAGES[path.extname(f).toLowerCase()]) return false;
+  const p = path.win32.resolve(f);
+  if (!dirs.some(d => within(path.win32.resolve(d), p))) return false;
+  try {
+    const rp = real(p);
+    return localPath(rp) && dirs.some(d => { try { return within(real(d), rp); } catch { return false; } });
+  } catch { return false; }
+}
+
+// ---------- custom background (Settings → Appearance): options in settings.background, the picture in .\backgrounds ----------
+// The server names the file; old ones are deleted. Incognito: the picture stays in memory (incog.bg), nothing is written or deleted.
+const BG_DIR = path.join(ROOT, 'backgrounds'), BG_NAME = /^bg-\d+\.(png|jpg|webp|gif)$/, BG_MAX = 15 * 2 ** 20;
+// What a picture is, from its first bytes only (never from its name or the type the browser sent).
+export function imageType(b) {
+  const s = (i, j) => b.length >= j ? b.toString('latin1', i, j) : '';
+  return s(0, 4) === '\x89PNG' ? 'png' : s(0, 3) === '\xff\xd8\xff' ? 'jpg' : s(0, 4) === 'GIF8' ? 'gif' : s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP' ? 'webp' : null;
+}
+// The background options as the page may set them; file is always the server's own (the name it gave the picture).
+export function cleanBackground(b, file) {
+  b = b && typeof b === 'object' ? b : {};
+  const col = (v, d) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : d;
+  const num = (v, lo, hi, d) => typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+  const kind = ['color', 'gradient', 'image'].includes(b.kind) && (b.kind !== 'image' || file) ? b.kind : 'default';
+  return { kind, color: col(b.color, '#f4d9e6'), c1: col(b.c1, '#ffd6e7'), c2: col(b.c2, '#cfe3ff'), angle: num(b.angle, 0, 360, 135),
+    fit: ['cover', 'contain', 'tile'].includes(b.fit) ? b.fit : 'cover', blur: num(b.blur, 0, 40, 0), dim: num(b.dim, 0, .9, .35), glass: b.glass === true, ...(file && { file }) };
+}
+// Like readBody, with a cap: past it the rest is read and dropped, then 413 (answering mid-upload would cut the connection).
+const readCapped = (req, cap, msg = 'That picture is too big: 15 MB at most') => new Promise((ok, bad) => {
+  const c = []; let n = 0;
+  req.on('data', x => { n += x.length; if (n <= cap) c.push(x); });
+  req.on('end', () => n > cap ? bad(Object.assign(new Error(msg), { code: 413 })) : ok(Buffer.concat(c)));
+  req.on('error', bad);
+});
+const dropBackgrounds = (keep) => { let names = []; try { names = fs.readdirSync(BG_DIR); } catch {} for (const n of names) if (n !== keep && BG_NAME.test(n)) rm(path.join(BG_DIR, n)); };
+// POST /studio/background: the raw picture as the body; or JSON { from: <gallery file> } (Use as background) or { reset: true }.
+async function setBackground(req) {
+  const body = await readCapped(req, BG_MAX), json = /^application\/json\b/i.test(req.headers['content-type'] || '');
+  const b = json ? JSON.parse(body) : {}, cur = data.settings.background;
+  if (b.reset) {
+    if (incog) incog.bg = null;
+    data.settings.background = cleanBackground({});
+  } else {
+    let buf = body;
+    if (json) { // a picture from the gallery: only a file Studio itself made
+      const en = localPath(b.from) && typeof b.time === 'string' && data.history.find(h => h.time === b.time && filesOf(h).includes(b.from));
+      if (!en || !fs.existsSync(b.from)) throw Object.assign(new Error('not in gallery'), { code: 404 });
+      if (en.incog && !incog) throw Object.assign(new Error('That picture was made in incognito: it can’t become a background that is kept'), { code: 409 });
+      if (fs.statSync(b.from).size > BG_MAX) throw Object.assign(new Error('That picture is too big: 15 MB at most'), { code: 413 });
+      buf = fs.readFileSync(b.from);
+    }
+    const ext = imageType(buf);
+    if (!ext) throw Object.assign(new Error('That is not a PNG, JPEG, WebP or GIF picture'), { code: 400 });
+    const name = `bg-${Date.now()}.${ext}`;
+    if (incog) incog.bg = { name, buf, type: IMAGES['.' + ext] };
+    else { fs.mkdirSync(BG_DIR, { recursive: true }); fs.writeFileSync(path.join(BG_DIR, name), buf); }
+    data.settings.background = { ...cleanBackground(cur, cur?.file), kind: 'image', file: name };
+  }
+  data.rev.settings = (data.rev.settings || 0) + 1;
+  saveData();
+  if (!incog) dropBackgrounds(data.settings.background.file); // after the data file names the new one
+  return { background: data.settings.background, rev: data.rev };
+}
+
+// ---------- CivitAI browser (civitai.mjs). The API key stays here: the page only learns whether one is set ----------
+const civitai = civitaiSetup({ forgeDir, forge, getKey: () => data.settings.civitaiKey || '' });
+const forPage = () => { const { civitaiKey, ...settings } = data.settings; return { ...data, settings: { ...settings, civitaiKeySet: !!civitaiKey }, ffmpeg: ffmpegOk(), incognito: !!incog, boot: BOOT, saveSuggestion: saveSuggestion() }; };
+
+// ---------- Forge's folder (Settings → Forge, the welcome guide): settings.forgeDir, set only through POST /studio/forge-dir ----------
+// What is wrong with a folder the user typed ('' = nothing). A local path first (no file call at all for \\server\…), then
+// the folder must exist and hold Forge's own start files. exists: for tests.
+export function forgeDirProblem(dir, exists = fs.existsSync) {
+  if (!localPath(dir)) return 'Type the whole path of a folder on this PC, like C:\\Forge (network folders can’t be used)';
+  const d = path.win32.resolve(dir);
+  if (!exists(d)) return `There is no folder ${d}`;
+  if (!exists(path.join(d, 'webui.bat')) && !exists(path.join(d, 'launch.py'))) return 'That is not Forge’s folder: it has no webui.bat or launch.py';
+  return '';
+}
+// Forge folders in the usual places: Forge Neo's standard folder and its parent, and every folder with "forge" in its name in
+// one of the bases (also one level in when the folder inside has the same name, as unzipping often makes, or is called webui,
+// as in Forge's one-click package). Only folders forgeDirProblem accepts count. exists, list: for tests.
+const subdirs = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return []; } };
+export function findForgeDirs(bases, exists = fs.existsSync, list = subdirs) {
+  const found = new Map(), add = d => { const r = path.win32.resolve(d); if (!found.has(r.toLowerCase()) && !forgeDirProblem(r, exists)) found.set(r.toLowerCase(), r); };
+  add(STD_FORGE_DIR); add(path.win32.dirname(STD_FORGE_DIR));
+  for (const b of bases) for (const n of list(b)) if (/forge/i.test(n)) {
+    const d = path.win32.join(b, n); add(d);
+    for (const m of list(d)) if ([n.toLowerCase(), 'webui'].includes(m.toLowerCase())) add(path.win32.join(d, m));
+  }
+  return [...found.values()];
+}
+// Forge's folder from Forge's own answer (/sdapi/v1/sd-models): the part of the first checkpoint's path before \models\.
+export function forgeDirFrom(models) {
+  const f = typeof models?.[0]?.filename === 'string' ? models[0].filename : '', i = f.toLowerCase().replace(/\//g, '\\').indexOf('\\models\\');
+  return i > 0 && localPath(f) ? path.win32.resolve(f.slice(0, i)) : '';
+}
+const forgeFrom = () => process.env.FORGE_DIR ? 'env' : data.settings.forgeDir ? 'setting' : foundOne() ? 'found' : 'default';
+async function forgeDirInfo() {
+  foundForge = findForgeDirs(FORGE_BASES); // look again: Forge may have been installed or moved since
+  const dir = forgeDir(), why = forgeDirProblem(dir);
+  let suggestion = ''; // asked by the server: the path never comes from the page
+  if (await forgeUp()) try {
+    const s = forgeDirFrom(await Promise.race([forge('GET', '/sdapi/v1/sd-models'), new Promise((_, no) => setTimeout(no, 3000))]));
+    if (s && !forgeDirProblem(s)) suggestion = s;
+  } catch {}
+  if (!suggestion && why && foundForge.length) suggestion = foundForge[0]; // several found: offer the first, the user decides
+  return { dir, from: forgeFrom(), ok: !why, why, hasVenv: !why && fs.existsSync(path.join(dir, 'venv', 'Scripts', 'python.exe')), suggestion };
+}
+// The welcome guide's save folder: the current one when the folder it sits in is on this PC, else Pictures\Forge Studio.
+function saveSuggestion() {
+  const f = data.settings.saveFolder, head = typeof f === 'string' ? f.split('[')[0] : '';
+  try { if (localPath(head) && fs.existsSync(path.dirname(head))) return f; } catch {}
+  return path.join(os.homedir(), 'Pictures', 'Forge Studio');
+}
+
+// ---------- update check: GitHub's newest release of UPDATE_REPO, once a day. Nothing about the user or the PC is sent ----------
+// Is latest newer than current? A leading v is dropped and the dot-separated numbers compared ("1.10.0" is newer than "v1.2").
+export function newerVersion(latest, current) {
+  const n = v => String(v ?? '').trim().replace(/^v/i, '').split('.').map(x => parseInt(x, 10) || 0), a = n(latest), b = n(current);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return false;
+}
+const updatesOn = () => !!UPDATE_REPO && data.settings.updates !== false;
+let lastTry = 0; // a failed daily check is tried again after an hour at the earliest
+// api.github.com only (the host is fixed here); status 200 only, no redirect followed, 300 KB and 8 s at most.
+function latestRelease() {
+  return new Promise((ok, bad) => {
+    const req = https.get({ host: 'api.github.com', path: `/repos/${UPDATE_REPO}/releases/latest`, headers: { 'user-agent': 'forge-studio', accept: 'application/vnd.github+json' } }, res => {
+      if (res.statusCode !== 200) { res.resume(); return bad(res.statusCode === 404 ? Object.assign(new Error('No release has been published yet'), { noRelease: true }) : new Error(`GitHub answered ${res.statusCode}`)); }
+      const c = []; let n = 0;
+      res.on('data', x => { if ((n += x.length) > 300e3) req.destroy(new Error('GitHub’s answer was too big')); else c.push(x); });
+      res.on('end', () => { try { ok(JSON.parse(Buffer.concat(c).toString('utf8'))); } catch { bad(new Error('GitHub’s answer could not be read')); } });
+    });
+    const t = setTimeout(() => req.destroy(new Error('GitHub did not answer within 8 seconds')), 8000);
+    req.on('error', bad); req.on('close', () => clearTimeout(t));
+  });
+}
+async function checkUpdate() {
+  lastTry = Date.now();
+  const j = await latestRelease(), str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '', base = `https://github.com/${UPDATE_REPO}/`;
+  const r = { at: new Date().toISOString(), repo: UPDATE_REPO, tag: str(j.tag_name, 100), name: str(j.name, 200), notes: str(j.body, 20000), published: str(j.published_at, 40),
+    url: typeof j.html_url === 'string' && j.html_url.startsWith(base) ? j.html_url : base + 'releases' };
+  console.log(`Update check: the newest release of ${UPDATE_REPO} is ${r.tag || '(no tag)'}`);
+  if (incog) data.settings.updateCheck = r; // memory only: saveData() writes the settings from before incognito
+  else { keep('updateCheck', r); saveData(); }
+  return r;
+}
+// One-click update only for a git copy of Studio without local changes (.gitignore keeps Studio's own files out of git status).
+const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0' }; // git never waits for a password nobody can type
+function gitClean() {
+  if (!fs.existsSync(path.join(ROOT, '.git'))) return false;
+  const r = spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, windowsHide: true, timeout: 10000, encoding: 'utf8', env: GIT_ENV });
+  return !r.error && r.status === 0 && !r.stdout.trim();
+}
+// GET /studio/update (checks first when the stored answer is older than a day) and POST { op: 'check' } (force).
+async function updateState(force) {
+  if (!updatesOn()) return { current: VERSION, repo: !!UPDATE_REPO, enabled: false };
+  let c = data.settings.updateCheck?.repo === UPDATE_REPO ? data.settings.updateCheck : null;
+  if (force || (!(Date.now() - Date.parse(c?.at) < 864e5) && Date.now() - lastTry > 36e5))
+    try { c = await checkUpdate(); } catch (e) { if (force) throw e; if (!e.noRelease) console.warn('Update check failed:', e.message); } // no release yet: nothing to say
+  return { current: VERSION, repo: true, enabled: true, canPull: gitClean(),
+    ...(c && { latest: { tag: c.tag, name: c.name, notes: c.notes, url: c.url, published: c.published }, newer: newerVersion(c.tag, VERSION), checked: c.at }) };
+}
+// POST { op: 'pull' }: git pull --ff-only in Studio's folder. Never downloads, unpacks or overwrites anything itself.
+async function pullUpdate() {
+  const no = msg => { throw Object.assign(new Error(msg), { code: 409 }); };
+  if (!updatesOn()) no('Update checks are off');
+  if (generating) no('Wait until the picture is finished, then update');
+  if (!gitClean()) no('Studio’s folder is not an unchanged git copy: update it from the release page');
+  return new Promise(ok => {
+    const p = spawn('git', ['pull', '--ff-only'], { cwd: ROOT, windowsHide: true, timeout: 120e3, env: GIT_ENV });
+    let out = ''; const add = d => { out = (out + d).slice(-2000); };
+    p.stdout.on('data', add); p.stderr.on('data', add);
+    p.on('error', e => ok({ ok: false, output: e.message }));
+    p.on('close', code => ok({ ok: code === 0, output: out.trim() }));
+  });
+}
+
+// ---------- Forge started by Studio (forge-proc.mjs) and "Studio was closed" ----------
+// Settings (read with fallbacks: existing users never got them): forgeAutoStart (true), forgeWebui (false: Forge's API only),
+// forgeArgs (extra options, SERVER_ONLY), onClose ('stop' | 'keep'), openAs ('tab' | 'app').
+const forgeCtl = makeForge({ root: ROOT, dir: forgeDir, url: FORGE, opts: () => ({ extra: data.settings.forgeArgs || '', page: !!data.settings.forgeWebui }) });
+// Open pages: id → { at, sleep }. hello / ping / sleep from a page, bye when it goes away (pagehide).
+const pages = new Map(), pagesGone = new Set(); // gone: pages that said bye (a closing tab also says sleep, and that may arrive second)
+let hadPage = false, emptySince = 0, quitting = false;
+const BUSY = { error: 'A picture is being made (maybe in another tab). Wait until it is finished, or confirm to stop it.', busy: true };
+function watchPages() { // HIDDEN only: no page open for a while → Studio was closed
+  const now = Date.now();
+  for (const [id, p] of pages) if (!pageOpen(p, now)) pages.delete(id);
+  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() });
+  emptySince = r.emptySince;
+  if (r.due && data.settings.onClose !== 'keep') quit('its page was closed');
+}
+// End Studio: a Forge it started goes too (it would anyway: Windows ends a non-detached child with its parent).
+async function quit(why) {
+  if (quitting) return; quitting = true;
+  console.log(`Studio is closing: ${why}`);
+  try { if (forgeCtl.managed()) await forgeCtl.stop(); } catch (e) { console.error('Could not stop Forge:', e.message); }
+  wipeIncog(); process.exit(0);
+}
+const SHORTCUT_PS = path.join(ROOT, 'tools', 'make-shortcut.ps1');
+function makeShortcut() { // tools\make-shortcut.ps1: "Forge Studio" on the desktop; answers the shortcut's path
+  const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const r = spawnSync(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SHORTCUT_PS], { encoding: 'utf8', windowsHide: true, timeout: 30e3 });
+  if (r.error || r.status !== 0) throw new Error('Could not make the shortcut: ' + (r.error?.message || r.stderr.trim().split(/\r?\n/)[0]));
+  return r.stdout.trim();
+}
+
+// ---------- HTTP ----------
+// A path from the page: only a local one that is a file Studio itself made (string compare, before any file call).
+const known = f => localPath(f) && data.history.some(h => h.file === f || h.poster === f || h.exports?.some(x => x.file === f));
+// time: the entry's own time as the page saw it. A file name can be reused after a delete, so a stale tab must not act on the new picture.
+const entryOf = (f, time) => localPath(f) && typeof time === 'string' ? data.history.find(x => x.file === f && x.time === time) : undefined;
+function send(res, code, body, type = 'application/json') {
+  if (res.headersSent) return res.destroy(); // an error after the answer started: just cut it off
+  res.writeHead(code, { 'content-type': type, ...(type === 'application/json' && { 'cache-control': 'no-store' }) }); // no prompts in the browser's cache
+  res.end(type === 'application/json' ? JSON.stringify(body) : body);
+}
+// Stream a file or Forge's answer; a read error or a closed tab ends that one answer, never the server.
+const stream = (from, res) => pipeline(from, res, e => { if (e && e.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Streaming stopped:', e.message); });
+// No size limit: img2img / inpaint bodies carry the start image and mask as base64 (easily 20-40 MB).
+const readBody = req => new Promise((ok, bad) => {
+  const c = []; req.on('data', x => c.push(x)); req.on('end', () => ok(Buffer.concat(c))); req.on('error', bad);
+});
+// What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
+// folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
+const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters'];
+const SERVER_ONLY = ['civitaiKey', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs']; // settings the page never sets (the key is set below; the folders by
+// guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck by the update check; forgeArgs by POST /studio/forge)
+const SAMPLE = { date: new Date(), seed: '1', preset: 'p', model: 'm' }; // to check a save folder with its [tokens] filled in
+
+export const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  try {
+    // DNS rebinding: a website whose name points at 127.0.0.1 would send its own Host. Only Studio's own address is answered.
+    const host = String(req.headers.host || '').toLowerCase();
+    if (host !== `127.0.0.1:${PORT}` && host !== `localhost:${PORT}`) return send(res, 403, { error: 'bad host' });
+    // Only this page may call the write endpoints (stops other websites from poking the local server).
+    if (req.method !== 'GET' && req.headers.origin && req.headers.origin !== `http://127.0.0.1:${PORT}` && req.headers.origin !== `http://localhost:${PORT}`)
+      return send(res, 403, { error: 'bad origin' });
+    // ...and no other website may make the browser fetch Studio's data or files (an <img> on another site, say).
+    const site = req.headers['sec-fetch-site'];
+    if (site && site !== 'same-origin' && site !== 'none' && /^\/(studio|sdapi|controlnet|adetailer)\//.test(url.pathname)) return send(res, 403, { error: 'cross-site request' });
+
+    if (/^\/(sdapi|controlnet|adetailer)\//.test(url.pathname)) { // plain pass-through to Forge (and its ControlNet / ADetailer routes)
+      // Saving Forge's settings while a Studio job runs would also save that job's temporary overrides (its video folder).
+      if (generating && url.pathname === '/sdapi/v1/options' && req.method === 'POST') return send(res, 409, { error: 'Wait until the generation has finished, then save again' });
+      const body = await readBody(req);
+      const fr = http.request(new URL(url.pathname + url.search, FORGE), { method: req.method, headers: { 'content-type': 'application/json' } }, f => {
+        res.writeHead(f.statusCode, { 'content-type': f.headers['content-type'] || 'application/json', 'cache-control': 'no-store' }); stream(f, res); // progress holds the preview picture
+      });
+      fr.on('error', e => send(res, 502, { error: `Can't reach Forge at ${FORGE.origin}: ${e.message}` })); // mid-answer: send() cuts it off
+      return fr.end(body.length ? body : undefined);
+    }
+
+    if (url.pathname === '/studio/forge' && req.method === 'GET') // the page asks every few seconds
+      return send(res, 200, { up: await forgeUp(), boot: BOOT, ...forgeCtl.info(), extra: data.settings.forgeArgs || '', hidden: HIDDEN, url: FORGE.origin, pages: pages.size });
+    if (url.pathname === '/studio/forge' && req.method === 'POST') { // { op: start | stop | restart | args | reveal-log, value }
+      const { op, value, force } = JSON.parse(await readBody(req));
+      if (['stop', 'restart'].includes(op) && !forgeCtl.managed()) return send(res, 409, { error: 'Studio did not start this Forge, so it will not stop it' });
+      if (['stop', 'restart'].includes(op) && making() && force !== true) return send(res, 409, BUSY); // maybe another tab's picture: the page asks, then sends force
+      if (op === 'start') await forgeCtl.start();
+      else if (op === 'stop') await forgeCtl.stop();
+      else if (op === 'restart') await forgeCtl.restart();
+      else if (op === 'args') { // checked here; it goes into an environment variable for Forge's own argument reader, never a command text
+        const why = extraProblem(value); if (why) return send(res, 400, { error: why });
+        keep('forgeArgs', value.trim() || undefined); saveData();
+      } else if (op === 'reveal-log') { // Explorer on Studio's own log file (a fixed path)
+        const f = forgeCtl.logFile;
+        if (fs.existsSync(path.dirname(f))) spawn('explorer.exe', [fs.existsSync(f) ? `/select,"${f}"` : `"${path.dirname(f)}"`], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
+      } else return send(res, 400, { error: 'Unknown action' });
+      return send(res, 200, { up: await forgeUp(), ...forgeCtl.info(), extra: data.settings.forgeArgs || '' });
+    }
+    if (url.pathname === '/studio/forge/log' && req.method === 'GET') // ?lines=200: the tail of logs\forge.log, cleaned
+      return send(res, 200, { log: forgeCtl.log(Math.min(1000, Math.max(1, parseInt(url.searchParams.get('lines'), 10) || 200))) });
+    if (url.pathname === '/studio/page' && req.method === 'POST') { // { id, state: hello | ping | sleep | bye }
+      const { id, state } = JSON.parse(await readBody(req));
+      if (typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id) || !['hello', 'ping', 'sleep', 'bye'].includes(state)) return send(res, 400, { error: 'bad page' });
+      if (state === 'bye') { pages.delete(id); if (pagesGone.size > 500) pagesGone.clear(); pagesGone.add(id); }
+      else if (pagesGone.has(id) && state !== 'hello') {} // a late sleep or ping of a page that has gone; hello = back from the browser's page cache
+      else if (pages.size < 100 || pages.has(id)) { pagesGone.delete(id); pages.set(id, { at: Date.now(), sleep: state === 'sleep' }); hadPage = true; } // also a page that loaded hidden (only sleep)
+      return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/studio/quit' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (making() && (b.length ? JSON.parse(b) : {}).force !== true) return send(res, 409, BUSY);
+      send(res, 200, { ok: true }); return void setTimeout(() => quit('Quit was pressed'), 100);
+    }
+    if (url.pathname === '/studio/shortcut' && req.method === 'POST') return send(res, 200, { path: makeShortcut() });
+    if (url.pathname === '/studio/data' && req.method === 'GET') return send(res, 200, forPage());
+    if (url.pathname === '/studio/data' && req.method === 'PUT') { // settings / presets / prompts (history stays server-owned)
+      // { presets: [...], rev: { presets: 3 } }: only the collections sent, and only if this tab saw their latest revision.
+      const b = JSON.parse(await readBody(req)), sent = KEYS.filter(k => b[k] !== undefined);
+      // a tab from before a restart (boot) may hold incognito-time settings with a revision that matches by chance
+      if ((b.boot && b.boot !== BOOT) || sent.some(k => (b.rev?.[k] || 0) !== (data.rev[k] || 0))) return send(res, 409, { error: 'Changed in another tab', data: forPage() });
+      if (b.settings !== undefined && !localPath(fillTokens(String(b.settings?.saveFolder ?? ''), SAMPLE))) // \\server\share would be touched on every save
+        return send(res, 400, { error: 'The save folder must be on a drive of this PC, like D:\\Pictures\\Forge Studio' });
+      for (const k of sent) {
+        if (k === 'settings') {
+          const { civitaiKeySet, ...s } = b.settings;
+          for (const x of SERVER_ONLY) { delete s[x]; if (data.settings[x] !== undefined) s[x] = data.settings[x]; }
+          const bg = data.settings.background; // checked; its picture's name stays the server's
+          if (s.background !== undefined || bg) s.background = cleanBackground(s.background ?? bg, bg?.file);
+          data.settings = s;
+        } else data[k] = b[k];
+        data.rev[k] = (data.rev[k] || 0) + 1;
+      }
+      saveData(); return send(res, 200, { ok: true, rev: data.rev });
+    }
+    if (url.pathname === '/studio/incognito' && req.method === 'POST') { // { on: true | false } or { purge: true }
+      const b = JSON.parse(await readBody(req));
+      if (b.purge) { // the unsaved incognito pictures, now (hand-saved ones keep their file)
+        const gone = data.history.filter(h => h.incog && h.saved === false);
+        data.history = data.history.filter(h => !gone.includes(h)); gone.forEach(dropFiles);
+        return send(res, 200, { ok: true, removed: gone.length });
+      }
+      if (!!b.on !== !!incog) { // switching on twice must not take the incognito settings as the ones to go back to
+        if (b.on) { incog = { settings: structuredClone(data.settings) }; data.settings.autoSave = false; }
+        else { data.settings = incog.settings; incog = null; }
+        data.rev.settings = (data.rev.settings || 0) + 1; // other tabs take the settings again
+      }
+      return send(res, 200, forPage());
+    }
+    if (url.pathname === '/studio/forge-dir' && req.method === 'GET') return send(res, 200, await forgeDirInfo());
+    if (url.pathname === '/studio/forge-dir' && req.method === 'POST') { // { dir }: checked, then kept (in incognito too: no personal content)
+      if (process.env.FORGE_DIR) return send(res, 409, { error: 'The Forge folder is set by the launcher (FORGE_DIR), so it can’t be changed here' });
+      const { dir } = JSON.parse(await readBody(req)), why = forgeDirProblem(dir);
+      if (why) return send(res, 400, { error: why });
+      keep('forgeDir', path.win32.resolve(dir)); saveData(); // the tag list and CivitAI's "installed" list follow on their next use
+      return send(res, 200, await forgeDirInfo());
+    }
+    if (url.pathname === '/studio/extensions' && req.method === 'GET') return send(res, 200, installState(forgeDir()));
+    if (url.pathname === '/studio/extensions' && req.method === 'POST') { // { id }: one of extinstall.mjs's list, never a URL or folder from the page
+      const { id } = JSON.parse(await readBody(req)), why = forgeDirProblem(forgeDir());
+      if (why) return send(res, 409, { error: `Set Forge’s folder first (Settings → Forge): ${why}` });
+      return send(res, 200, await installExtension(id, path.win32.resolve(forgeDir())));
+    }
+    if (url.pathname === '/studio/update' && req.method === 'GET') return send(res, 200, await updateState());
+    if (url.pathname === '/studio/update' && req.method === 'POST') {
+      const { op } = JSON.parse(await readBody(req));
+      if (op === 'check') return updatesOn() ? send(res, 200, await updateState(true)) : send(res, 409, { error: 'Update checks are off' });
+      if (op === 'pull') return send(res, 200, await pullUpdate());
+      return send(res, 400, { error: 'Unknown action' });
+    }
+    if (url.pathname === '/studio/background' && req.method === 'POST') return send(res, 200, await setBackground(req));
+    if (url.pathname.startsWith('/studio/background/') && req.method === 'GET') { // the name as the server gave it, nothing else
+      const name = url.pathname.slice(19), mem = incog?.bg?.name === name && incog.bg, f = path.join(BG_DIR, name);
+      if (!BG_NAME.test(name) || (!mem && !fs.existsSync(f))) return send(res, 404, { error: 'not found' });
+      if (mem) { res.writeHead(200, { 'content-type': mem.type, 'cache-control': 'no-store' }); return res.end(mem.buf); }
+      res.writeHead(200, { 'content-type': IMAGES[path.extname(name)], 'cache-control': 'max-age=31536000, immutable' }); // a new picture gets a new name
+      return stream(fs.createReadStream(f), res);
+    }
+    if (url.pathname === '/studio/generate' && req.method === 'POST')
+      return send(res, 200, await generate(JSON.parse(await readBody(req))));
+    if (url.pathname === '/studio/upscale' && req.method === 'POST') return send(res, 200, await upscale(JSON.parse(await readBody(req))));
+    if (url.pathname === '/studio/sheet' && req.method === 'POST') return send(res, 200, await sheet(req));
+    if (url.pathname === '/studio/tags' && req.method === 'GET') { // ?q=long_h&limit=12. Queries are never logged or stored.
+      const q = tagQuery(url.searchParams.get('q')), limit = Math.min(30, Math.max(1, parseInt(url.searchParams.get('limit'), 10) || 12)), ix = await tags();
+      return send(res, 200, !ix ? { items: [], missing: true } : { items: q ? searchTags(ix, q, limit) : [] });
+    }
+    if (url.pathname === '/studio/save' && req.method === 'POST') { // the Save button (auto-save off)
+      const b = JSON.parse(await readBody(req)), h = entryOf(b.file, b.time);
+      if (!h) return send(res, 404, { error: 'not in gallery' });
+      return send(res, 200, h.saved === false ? saveEntry(h) : h);
+    }
+    if (url.pathname === '/studio/export' && req.method === 'POST') return send(res, 200, await exportVideo(JSON.parse(await readBody(req))));
+    if (url.pathname === '/studio/fav' && req.method === 'POST') {
+      const { file, time, fav } = JSON.parse(await readBody(req));
+      const h = entryOf(file, time); if (h) h.fav = !!fav;
+      saveData(); return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/studio/forget' && req.method === 'POST') { // remove from gallery list; saved files stay on disk, unsaved ones are deleted
+      const b = JSON.parse(await readBody(req)), h = entryOf(b.file, b.time);
+      if (h) {
+        data.history = data.history.filter(x => x !== h); saveData();
+        if (h.saved === false) dropFiles(h);
+      }
+      return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/studio/bulk' && req.method === 'POST') return send(res, 200, await bulk(JSON.parse(await readBody(req)))); // the gallery's Select
+    if (url.pathname === '/studio/open' && req.method === 'POST') {
+      const { file } = JSON.parse(await readBody(req));
+      const target = known(file) ? `/select,"${file}"` : `"${fillTokens(data.settings.saveFolder, { date: new Date(), seed: '' })}"`;
+      spawn('explorer.exe', [target], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
+      return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/studio/file') { // gallery images: only files Studio itself saved
+      const f = url.searchParams.get('path');
+      if (!known(f) || !fs.existsSync(f)) return send(res, 404, { error: 'not found' });
+      const priv = data.history.some(h => h.incog && filesOf(h).includes(f)); // incognito: no copy in the browser's disk cache
+      // no-cache + ETag: a file name used again after a delete is a new file, so the browser must never show the old one from its cache
+      const st = fs.statSync(f), size = st.size, etag = `"${size}-${Math.round(st.mtimeMs)}"`;
+      const head = { 'content-type': MEDIA[path.extname(f).toLowerCase()] || 'application/octet-stream', 'cache-control': priv ? 'no-store' : 'no-cache', 'accept-ranges': 'bytes', ...(!priv && { etag }) };
+      if (!priv && !req.headers.range && req.headers['if-none-match'] === etag) { res.writeHead(304, { etag, 'cache-control': 'no-cache' }); return res.end(); }
+      const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ''); // video players ask for parts (seeking, looping)
+      if (r && (r[1] || r[2])) {
+        const start = r[1] ? +r[1] : Math.max(0, size - +r[2]), end = r[1] && r[2] ? Math.min(+r[2], size - 1) : size - 1;
+        if (start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
+        res.writeHead(206, { ...head, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
+        return stream(fs.createReadStream(f, { start, end }), res);
+      }
+      res.writeHead(200, { ...head, 'content-length': size });
+      return stream(fs.createReadStream(f), res);
+    }
+    if (url.pathname === '/studio/civitai/key' && req.method === 'POST') { // set or clear (empty) the CivitAI API key
+      const key = String(JSON.parse(await readBody(req)).key || '').trim();
+      if (key && !/^[\w-]{16,128}$/.test(key)) return send(res, 400, { error: 'That doesn’t look like a CivitAI API key' });
+      keep('civitaiKey', key || undefined);
+      saveData(); return send(res, 200, { ok: true, civitaiKeySet: !!key });
+    }
+    if (url.pathname.startsWith('/studio/civitai/')) {
+      const out = await civitai(url, req, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '');
+      return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
+    }
+    if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());
+    // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path
+    if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json')));
+    if (url.pathname === '/studio/thumb') { // model preview images, only from Forge's model folders
+      const f = url.searchParams.get('path');
+      if (!insideModelDirs(f)) return send(res, 404, { error: 'not found' });
+      res.writeHead(200, { 'content-type': IMAGES[path.extname(f).toLowerCase()], 'cache-control': 'max-age=300' });
+      return stream(fs.createReadStream(path.win32.resolve(f)), res);
+    }
+
+    // static files
+    const p = path.join(PUBLIC, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname));
+    if (!p.startsWith(PUBLIC) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) return send(res, 404, 'Not found', 'text/plain');
+    send(res, 200, fs.readFileSync(p), TYPES[path.extname(p)] || 'application/octet-stream');
+  } catch (e) {
+    console.error(e);
+    send(res, [400, 404, 409, 413, 501].includes(e.code) ? e.code : 500, { error: e.message });
+  }
+});
+server.requestTimeout = 0; // generations can take many minutes
+
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '--forge-dir') console.log(forgeDir()); // prints the Forge folder, for launch scripts
+else if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const page = `http://127.0.0.1:${PORT}`;
+  // The launchers don't open the page: Studio does, once it is listening (or the running copy's page, see below).
+  // settings.openAs 'app': its own window (Edge, else Chrome, with --app); otherwise, or with neither installed, the default browser.
+  const appBrowser = () => [[process.env['ProgramFiles(x86)'], 'Microsoft\\Edge'], [process.env.ProgramFiles, 'Microsoft\\Edge'], [process.env.ProgramFiles, 'Google\\Chrome'],
+    [process.env['ProgramFiles(x86)'], 'Google\\Chrome'], [process.env.LOCALAPPDATA, 'Google\\Chrome']].filter(([b]) => b)
+    .map(([b, d]) => path.join(b, d, 'Application', d.endsWith('Edge') ? 'msedge.exe' : 'chrome.exe')).find(f => fs.existsSync(f));
+  const openPage = () => {
+    if (process.env.STUDIO_NO_BROWSER) return;
+    const app = data.settings.openAs === 'app' && appBrowser();
+    if (app) spawn(app, ['--app=' + page, '--no-first-run'], { detached: true, stdio: 'ignore' }).unref();
+    else spawn('cmd.exe', ['/c', 'start', '""', page], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  };
+  // A bug in one request must not take the server down: a restart would throw away every unsaved picture.
+  process.on('uncaughtException', e => console.error('Unexpected error (Studio keeps running):', e));
+  process.on('unhandledRejection', e => console.error('Unexpected error (Studio keeps running):', e));
+  server.on('error', e => {
+    if (e.code !== 'EADDRINUSE') { console.error(e); process.exit(1); }
+    console.error(`\nPort ${PORT} is already in use: Forge Studio is probably already running. Opening its page: ${page}\n`);
+    openPage();
+    process.exit(1);
+  });
+  // clear only once we own the port, so a second copy that fails to start can't touch the first one's images
+  // Closing Studio (Ctrl+C, the console window's X, Ctrl+Break, a stop): the incognito pictures go first.
+  // A Forge that Studio started goes with it (Windows would end it anyway: it is Studio's child).
+  for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} wipeIncog(); process.exit(0); });
+  server.listen(PORT, '127.0.0.1', () => {
+    clearUnsaved();
+    console.log(`Forge Studio: ${page}  (Forge: ${FORGE.origin})`);
+    openPage();
+    // Forge's output folders, checked once Forge answers (it may still be starting): see guardForgeDirs.
+    const check = () => ensureGuard().catch(() => setTimeout(check, 15e3));
+    check();
+    // Forge: take over or note a running one, else start it. Only here, in the one Studio that owns the port: never a second Forge.
+    forgeCtl.init(process.env.STUDIO_FORGE_AUTOSTART !== '0' && data.settings.forgeAutoStart !== false).catch(e => console.error('Could not start Forge:', e.message));
+    if (HIDDEN) setInterval(watchPages, 2000);
+  });
+}

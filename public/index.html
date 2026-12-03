@@ -1,0 +1,1157 @@
+<!doctype html>
+<html lang="en" data-theme="charcoal" data-palette="lavender">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forge Studio</title>
+<link rel="icon" href="logo.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.dataset.mode = 'txt2img'; try { const h = document.documentElement; h.dataset.theme = localStorage.getItem('theme') || 'charcoal'; h.dataset.palette = localStorage.getItem('palette') || 'lavender'; const hu = JSON.parse(localStorage.getItem('hue') || 'null'); if (hu) { h.style.setProperty('--hue', hu.a); h.style.setProperty('--hue2', hu.grad ? hu.b : hu.a); if (hu.grad) h.dataset.grad = ''; } h.dataset.mode = localStorage.getItem('mode') || 'txt2img'; if (h.dataset.mode === 'video') h.dataset.vmode = JSON.parse(localStorage.getItem('form') || '{}').vMode || 'i2v'; if (localStorage.getItem('lib') === 'off') h.dataset.lib = 'off'; if ((localStorage.getItem('panel') ?? (localStorage.getItem('layout') ? '' : 'simple')) === 'simple') h.dataset.panel = 'simple'; const b = JSON.parse(localStorage.getItem('bgCss') || 'null'); if (b && b.bg !== 'default') { h.dataset.bg = b.bg; if (b.glass) h.dataset.glass = ''; for (const k in b.p) h.style.setProperty(k, b.p[k]) } } catch {}</script>
+</head>
+<body>
+<!-- Icons: use with <svg class="i"><use href="#i-name"/></svg> (app.js has an icon('name') helper). -->
+<svg hidden>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M2 12h2M20 12h2M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="currentColor"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.500C7 16.500 3.500 13.300 3.500 9.300A4.600 4.600 0 0 1 12 6.800a4.600 4.600 0 0 1 8.500 2.500c0 4-3.500 7.200-8.500 11.200z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h15l-3-3M20 16H5l3 3"/></symbol>
+  <symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path stroke-width="2.400" d="M9 9h.010M15 9h.010M12 12h.010M9 15h.010M15 15h.010"/></symbol>
+  <symbol id="i-last" viewBox="0 0 24 24"><path d="M4 4v5h5"/><path d="M4.600 9A8 8 0 1 1 4 12"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 4v5h-5M4 20v-5h5"/><path d="M19.400 9A8 8 0 0 0 5.300 7.500M4.600 15a8 8 0 0 0 14.100 1.500"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.200 6.800L21 12l-6.800 2.200L12 21l-2.200-6.800L3 12l6.800-2.200z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10.500l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14.500 4.500l5 5L11 18l-5-5zM6 13c-2 0-3 1.500-3 3.500S2 20 2 20s5 .500 6.500-1 1-3.500-.500-5"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8 20h12M4.700 14.300l9.600-9.600a2 2 0 0 1 2.800 0l2.200 2.200a2 2 0 0 1 0 2.800L11 18H8.400z"/><path d="M9 10l5 5"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-2.500 2.500M12 3l2.500 2.500M12 21l-2.500-2.500M12 21l2.500-2.500M3 12l2.500-2.500M3 12l2.500 2.500M21 12l-2.500-2.500M21 12l-2.500 2.500"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.500a5.500 5.500 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.500a5.500 5.500 0 0 0 0 11H13"/></symbol>
+  <symbol id="i-pose" viewBox="0 0 24 24"><circle cx="12" cy="4.500" r="2"/><path d="M5 9l7 1.500L19 8M12 10.500V15l-3.500 6M12 15l4 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.400 0 2.200-1 2.200-2.200 0-1.800 1.300-2.800 2.800-2.800H18.500A2.500 2.500 0 0 0 21 13.500C21 7.700 17 3 12 3z"/><path stroke-width="2.400" d="M7.500 12.500h.010M9 8.500h.010M13.500 7h.010"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 5.200v13.600a.8.8 0 0 0 1.200.700l10.800-6.800a.8.8 0 0 0 0-1.400L9.200 4.500A.8.8 0 0 0 8 5.200z"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><path stroke-width="2.800" d="M5.500 12h.010M12 12h.010M18.500 12h.010"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.010M4 12h.010M4 18h.010"/></symbol>
+  <symbol id="i-incog" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 6.1Q11.3 6 12 6c5 0 8.5 4.5 9.5 6a17 17 0 0 1-2.4 2.9M6.6 6.6C4.5 8 3 10 2.5 12c1 1.5 4.5 6 9.5 6 1.7 0 3.2-.5 4.5-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.800"/><path d="M21 16l-5-5-9 9"/></symbol>
+</svg>
+
+<header>
+  <button class="icon ghost" id="libToggle" title="Show or hide the left sidebar  ( 0 )" aria-label="Show or hide the left sidebar"><svg class="i"><use href="#i-panel"/></svg></button>
+  <div class="brand"><img src="logo.png" alt="" width="26" height="26">Forge Studio</div>
+  <span class="badge incog" id="incogBadge" hidden title="Nothing new is remembered. Settings → Saving &amp; privacy">Incognito</span>
+  <nav>
+    <button data-view="create" data-tint="create" class="on">Create</button>
+    <button data-view="gallery" data-tint="gallery">Gallery</button>
+    <button data-view="pnginfo" data-tint="pnginfo" title="Read the settings stored in a picture">PNG Info</button>
+    <button data-view="civitai" data-tint="civitai" title="Find and download models from CivitAI">CivitAI</button>
+    <button data-view="settings" data-tint="settings">Settings</button>
+  </nav>
+  <span id="forgeStatus" class="status" role="button" tabindex="0" title="Forge: open its settings">connecting…</span>
+  <button class="icon ghost" id="hdrRefresh" title="Refresh: read Forge’s models, LoRAs and VAEs again (after adding files)" aria-label="Refresh Forge’s lists" disabled><svg class="i"><use href="#i-refresh"/></svg></button>
+  <button class="ghost sm" id="hdrRestart" title="Restart Forge (like Forge’s “Reload UI”: loads new extensions and settings)" disabled>Restart</button>
+  <button class="ghost sm power" id="forgePower" disabled title="Start or stop Forge"><svg class="i"><use href="#i-power"/></svg><span>Start Forge</span></button>
+  <button class="icon ghost" id="helpBtn" title="Keyboard shortcuts  ( ? )" aria-label="Keyboard shortcuts">?</button>
+  <button class="icon ghost" id="incogBtn" aria-pressed="false" aria-label="Incognito" title="Incognito: Studio remembers nothing new"><svg class="i"><use href="#i-incog"/></svg></button>
+  <button class="icon ghost" id="themeBtn" popovertarget="themePop" title="Theme and colors" aria-label="Theme and colors"><svg class="i"><use href="#i-palette"/></svg></button>
+</header>
+
+<!-- Theme popover: the mode (html data-theme) and the color palette (html data-palette). Both are remembered per browser.
+     The legend only shows with the Color-coded palette; its section chips are filled in from the page by app.js. -->
+<div class="card themepop" id="themePop" popover aria-label="Theme and colors">
+  <h3>Mode</h3>
+  <div class="themes" role="radiogroup" aria-label="Mode">
+    <button data-theme="light" title="Light, tinted with your colors"><svg class="i"><use href="#i-sun"/></svg>Light</button>
+    <button data-theme="white" title="Plain white, no tint"><svg class="i"><use href="#i-sun"/></svg>White</button>
+    <button data-theme="dark" title="Dark, tinted with your colors"><svg class="i"><use href="#i-moon"/></svg>Dark</button>
+    <button data-theme="charcoal" title="Plain dark gray, no tint"><svg class="i"><use href="#i-moon"/></svg>Charcoal</button>
+    <button data-theme="black" title="Super black, for OLED screens"><svg class="i"><use href="#i-dot"/></svg>Black</button>
+  </div>
+  <h3>Colors</h3>
+  <div class="pals" id="pals" role="radiogroup" aria-label="Colors">
+    <button data-palette="pink"><i></i>Pink</button><button data-palette="lavender"><i></i>Lavender</button><button data-palette="sky"><i></i>Sky</button>
+    <button data-palette="mint"><i></i>Mint</button><button data-palette="peach"><i></i>Peach</button><button data-palette="gold"><i></i>Gold</button>
+    <button data-palette="custom" title="Your own color: pick it with the slider below"><i></i>Custom</button>
+    <button data-palette="coded" title="Every part of Studio gets its own color, so you can find things by color"><i></i>Color-coded: every part has its own color</button>
+  </div>
+  <div class="custompal" id="customPal">
+    <label class="lbl" for="hue1">Custom color</label>
+    <input type="range" class="huebar" id="hue1" min="0" max="359" step="1" value="330" aria-label="Custom color">
+    <label class="check"><input type="checkbox" id="hueGrad"> Gradient to a second color</label>
+    <input type="range" class="huebar" id="hue2" min="0" max="359" step="1" value="260" aria-label="Second color of the gradient" hidden>
+  </div>
+  <button class="ghost sm" id="themeBgLink" type="button"><svg class="i"><use href="#i-image"/></svg>Background picture or wallpaper…</button>
+  <div class="legend">
+    <h3>What the colors mean</h3>
+    <span class="lbl">Tabs</span>
+    <div class="chips"><span class="chip" data-tint="create">Create</span><span class="chip" data-tint="gallery">Gallery</span><span class="chip" data-tint="pnginfo">PNG Info</span><span class="chip" data-tint="civitai">CivitAI</span><span class="chip" data-tint="settings">Settings</span></div>
+    <span class="lbl">Modes, and the badge on gallery pictures</span>
+    <div class="chips"><span class="chip" data-tint="txt2img">Text → Image</span><span class="chip" data-tint="img2img">Image → Image</span><span class="chip" data-tint="inpaint">Inpaint</span><span class="chip" data-tint="video">Video</span></div>
+    <span class="lbl">What you write</span>
+    <div class="chips"><span class="chip" data-tint="prompt">Prompt</span><span class="chip" data-tint="negative">Negative prompt</span><span class="chip" data-tint="history">Undo / redo</span></div>
+    <span class="lbl">Status</span>
+    <div class="chips"><span class="chip busy">Working</span><span class="badge">Unsaved</span><span class="chip miss">Error</span><span class="ok">✓ Done, saved</span></div>
+    <span class="lbl">Sidebar and settings sections</span>
+    <div class="chips" id="legendSecs"></div>
+    <p class="hint">A section wears its color on its title, its stripe, its switch and whatever you click inside it. A faint stripe means that section is switched off. Windows take the color of what they belong to.</p>
+  </div>
+</div>
+
+<!-- Behind an open drawer (<html data-drawer="lib | set">): the sidebar below 1380 px, both panels as sheets below 1100 px. A click closes it. -->
+<div id="scrim"></div>
+<main>
+  <!-- A newer release (app.js drawUpdates). ✕, or Later in its dialog, hides it until the next version (store 'updateSeen'); Settings → About still offers the update -->
+  <div class="updbar" id="updNote" data-tint="about" role="status" hidden><span id="updNoteText"></span><button class="mini" id="updOpen">What’s new</button><button class="mini" id="updClose" title="Hide until the next version" aria-label="Hide until the next version"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <!-- Shown while Forge (or Studio's own program) is not answering; app.js setForge() fills it -->
+  <div class="note" id="forgeBanner" role="status" hidden><span id="forgeBannerText"></span> <button class="primary sm" id="bannerStart" hidden>Start Forge</button><button class="ghost sm" id="bannerLog" hidden>Show log</button></div>
+  <!-- CREATE -->
+  <section id="create" class="view on" data-tint="create">
+    <!-- Sidebar cards carry data-sec + data-title too, so the Customize menu can hide them. -->
+    <aside class="left" aria-label="Library">
+      <div class="drawerhead"><h2>Library</h2><button class="icon ghost" data-drawer-close aria-label="Close the library"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="card" data-sec="presets" data-title="Presets">
+        <div class="cardhead"><h2>Presets</h2>
+          <span class="row tight"><button class="mini" id="presetFolder" title="Make a folder for presets"><svg class="i"><use href="#i-folder"/></svg>Folder</button>
+          <button class="mini" id="presetNew" title="Save the current settings and prompts as a new preset">+ New</button></span></div>
+        <ul id="presetList" class="list" data-empty="No presets yet. Set things up the way you like, then press + New."></ul>
+        <div class="row small"><button class="ghost" id="presetUpdate" title="Overwrite the selected preset with what's on screen">Update</button><button class="ghost danger" id="presetDelete">Delete</button></div>
+      </div>
+      <div class="card" data-sec="library" data-title="Prompt library">
+        <div class="cardhead"><h2>Prompt library</h2>
+          <span class="row tight"><button class="mini" id="promptFolder" title="Make a folder for saved prompts"><svg class="i"><use href="#i-folder"/></svg>Folder</button>
+          <button class="mini" id="promptNew" title="Save the current prompt and negative">+ Save</button></span></div>
+        <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="promptSearch" type="search" placeholder="Search prompts…" aria-label="Search prompts"></label>
+        <ul id="promptList" class="list"></ul>
+        <div class="row small"><button class="ghost" id="promptUpdate" title="Overwrite the selected prompt with what's on screen">Update</button><button class="ghost danger" id="promptDelete">Delete</button></div>
+      </div>
+      <!-- Character cards (cards.js): a character's LoRA and words per model type, outfits and expressions -->
+      <div class="card" data-sec="characters" data-title="Characters">
+        <div class="cardhead"><h2>Characters</h2>
+          <span class="row tight"><button class="mini" id="charFrom" title="Make a card from presets you already have (they stay as they are)">From presets…</button>
+          <button class="mini" id="charNew" title="Make a new character card">+ New</button></span></div>
+        <ul id="charList" class="list" data-empty="No characters yet. Press + New, or make one from your presets."></ul>
+      </div>
+    </aside>
+
+    <div class="stage">
+      <!-- Mode: shares prompt, model, sampling and extensions; the start image and mask live only in the page (inpaint.js). -->
+      <div class="modebar">
+        <div class="seg modes" id="modes" role="tablist" aria-label="Mode">
+          <button data-mode="txt2img" data-tint="txt2img" role="tab">Text → Image</button><button data-mode="img2img" data-tint="img2img" role="tab">Image → Image</button><button data-mode="inpaint" data-tint="inpaint" role="tab">Inpaint</button><button data-mode="video" data-tint="video" role="tab" title="Wan 2.2 video: animate a picture, text to video, or first + last frame">Video</button>
+        </div>
+        <!-- Video's sub-modes (video.js); the choice is the vMode field -->
+        <div class="seg modes vmodes" id="vModes" role="tablist" aria-label="Video mode" data-tint="video">
+          <button data-v="i2v" role="tab" title="Image to video: your picture comes to life">Animate image</button><button data-v="t2v" role="tab" title="A clip from the prompt alone">Text → video</button><button data-v="flf" role="tab" title="A clip from one picture to another">First + last frame</button>
+        </div>
+      </div>
+
+      <div class="card initcard" id="initCard" data-tint="img2img">
+        <div class="fieldhead"><span id="initTitle">Start image</span><span class="hint" id="initInfo"></span>
+          <label class="mini" title="Choose a different picture"><input type="file" accept="image/*" hidden><svg class="i"><use href="#i-image"/></svg>Choose…</label>
+          <button class="mini" id="initClear" title="Remove the start image"><svg class="i"><use href="#i-x"/></svg>Remove</button></div>
+        <div class="iptools" id="ipTools">
+          <div class="seg" id="ipToolSeg">
+            <button data-tool="mask" title="Mask brush: paint over the part to redo  ( B )"><svg class="i"><use href="#i-brush"/></svg>Mask</button>
+            <button data-tool="color" title="Color brush: paint a rough shape in color first (inpaint sketch)  ( P )"><svg class="i"><use href="#i-brush"/></svg>Color</button>
+            <button data-tool="erase" title="Eraser: takes away mask and color  ( E )"><svg class="i"><use href="#i-eraser"/></svg>Eraser</button>
+            <button data-tool="pan" title="Move the picture  ( H, or hold Space; two fingers on a touch screen )"><svg class="i"><use href="#i-hand"/></svg>Move</button>
+          </div>
+          <input type="color" id="ipColor" title="Color for the color brush" aria-label="Brush color">
+          <label class="iprange" title="Brush size  ( [ and ] )">Size<input type="range" id="ipSize" min="2" max="400"><span id="ipSizeVal"></span></label>
+          <label class="iprange" title="How strongly the mask shows (only on screen)">Mask<input type="range" id="ipOpacity" min="10" max="100"></label>
+          <span class="row tight">
+            <button class="icon ghost" id="ipUndo" title="Undo  ( Ctrl+Z )" aria-label="Undo"><svg class="i"><use href="#i-undo"/></svg></button>
+            <button class="icon ghost" id="ipRedo" title="Redo  ( Ctrl+Y )" aria-label="Redo"><svg class="i"><use href="#i-redo"/></svg></button>
+            <button class="ghost sm" id="ipInvert" title="Swap painted and unpainted (mask brush)">Invert</button>
+            <button class="ghost sm danger" id="ipClear" title="Remove all mask and color">Clear</button>
+            <button class="ghost sm" id="ipFit" title="Fit the picture in the box  ( F )">Fit</button><span class="hint" id="ipZoom"></span>
+          </span>
+        </div>
+        <div class="ipview" id="ipView">
+          <label class="drop initdrop"><input type="file" accept="image/*" hidden><span><svg class="i"><use href="#i-image"/></svg><b>Drop, paste (Ctrl+V) or choose a picture</b>or press “Image → Image”, “Inpaint” or “Animate” under one of yours</span></label>
+          <div class="ipstack" id="ipStack"><img id="ipBase" alt="Start image"><canvas id="ipSketch"></canvas><canvas id="ipMask"></canvas></div>
+          <div class="ipcursor" id="ipCursor" hidden></div>
+        </div>
+        <div class="lastframe" id="vLast"> <!-- First + last frame (video.js) -->
+          <div class="fieldhead"><span>Last frame</span><span class="hint" id="vLastInfo"></span><button class="mini" id="vLastClear" hidden title="Remove the last frame"><svg class="i"><use href="#i-x"/></svg>Remove</button></div>
+          <label class="drop" id="vLastDrop"><input type="file" accept="image/*" hidden><img id="vLastImg" alt="Last frame" hidden><span><svg class="i"><use href="#i-image"/></svg><b>Drop or choose the last frame</b>or press “Last frame” under one of your pictures</span></label>
+        </div>
+        <p class="hint iponly">Paint over what to redo. Mouse wheel or pinch zooms; drag with the middle button, Space or two fingers to move. For hands and small details keep Inpaint area on “Only masked”. <b>Color</b> paints a rough shape first (inpaint sketch); the colored part is redrawn too.</p>
+      </div>
+
+      <div class="card promptcard">
+        <div class="fieldhead" data-tint="prompt"><label for="prompt">Prompt</label><span class="hint" id="promptCount"></span>
+          <button class="mini" id="recentBtn" popovertarget="recentPop" title="Prompts you generated with lately"><svg class="i"><use href="#i-last"/></svg>Recent</button>
+          <button class="mini" id="copyPrompt" title="Copy the prompt"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
+        <textarea id="prompt" data-k="prompt" data-tint="prompt" data-tags rows="10" spellcheck="false" placeholder="Describe the picture…"></textarea>
+        <!-- one chip per <lora:…> tag in the prompt (prompttools.js): weight and remove change only that tag -->
+        <div id="loraChips" class="chips lchips" data-tint="prompt" aria-label="LoRAs in the prompt" hidden></div>
+        <div class="row between">
+          <span class="row tight"><button class="ghost sm" id="loraBtn" title="Browse your LoRAs and insert one  ( L )"><svg class="i"><use href="#i-search"/></svg>Add a LoRA…</button>
+            <button class="ghost sm" id="poseBtn" title="Pick poses, make a random pose slot, or copy a pose from a picture"><svg class="i"><use href="#i-pose"/></svg>Poses…</button></span>
+          <span class="hint"><code>{a|b|c}</code> picks one at random for each image</span>
+        </div>
+        <div class="fieldhead" data-tint="negative"><label for="negative">Negative prompt</label><span class="hint">things to keep out</span></div>
+        <textarea id="negative" data-k="negative" data-tint="negative" data-tags rows="4" spellcheck="false" placeholder="Optional"></textarea>
+      </div>
+
+      <div class="card preview">
+        <div class="frame" id="frame">
+          <img id="previewImg" alt="Latest image" title="Click to open">
+          <video id="previewVid" muted loop autoplay playsinline hidden title="Click to open"></video>
+          <div id="previewEmpty" class="placeholder"><svg class="i"><use href="#i-spark"/></svg><b>Your picture appears here</b><span id="previewSize"></span></div>
+          <span class="badge" id="previewBadge" hidden>Unsaved</span>
+        </div>
+        <div class="row between previewbar">
+          <span class="hint" id="previewInfo"></span>
+          <span class="row tight sendto" id="pvSend"><span class="hint">Use in</span><button class="ghost sm" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost sm" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost sm" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost sm" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost sm" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost sm vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></span>
+          <span class="row tight">
+            <button class="primary sm" id="pvRedraw" hidden title="Your own settings and prompt come back, with this picture as the start image"></button>
+            <button class="ghost sm" id="pvVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
+            <button class="ghost sm" id="pvUp" hidden title="A copy twice as big, made by Forge's upscaler (the one chosen in Hires fix). The picture stays the same, only bigger.">Upscale ×2</button>
+            <button class="ghost sm" id="pvSaveAll" hidden></button>
+            <button class="primary sm" id="pvSave" hidden><svg class="i"><use href="#i-save"/></svg>Save</button>
+          </span>
+        </div>
+        <div class="note posejob" id="poseJob" hidden><span id="poseJobText"></span><button class="ghost sm" id="poseJobCancel" title="Put your settings back without redrawing">Cancel</button></div>
+        <div id="strip" class="strip"></div>
+      </div>
+
+      <div class="card dock">
+        <div class="progress"><div id="bar"></div></div>
+        <button id="generate" class="primary">Generate<span class="incogonly"> (incognito)</span> <kbd>Ctrl ↵</kbd></button>
+        <button id="queueAdd" class="ghost" title="Add to the queue with the settings as they are now: it starts after the jobs before it">+ Queue</button>
+        <label class="count" title="How many images to make">×<input type="number" id="count" min="1" max="100" value="1" aria-label="How many images"></label>
+        <button id="stop" class="ghost danger" disabled>Stop</button>
+        <button id="queueBtn" class="ghost sm" popovertarget="queuePop" data-tint="queue" hidden>Queue</button>
+        <span class="row tight undobtns" data-tint="history"><button class="icon ghost" id="undo" disabled><svg class="i"><use href="#i-undo"/></svg></button><button class="icon ghost" id="redo" disabled><svg class="i"><use href="#i-redo"/></svg></button></span>
+        <button class="ghost sm phoneonly" id="sheetLib" title="Presets and saved prompts">Library</button>
+        <button class="ghost sm phoneonly" id="sheetSet" title="The picture settings panel">Picture settings</button>
+        <span id="progText" class="hint" aria-live="polite"></span>
+        <button class="mini" id="errMore" hidden title="What went wrong, in full">Details</button>
+        <label class="autosave" title="On: every image is saved to your folder. Off: images are kept until you close Studio; click Save to keep one.">Auto-save<input type="checkbox" class="switch" id="autoSave" checked></label>
+      </div>
+    </div>
+
+    <aside class="right card" aria-label="Picture settings">
+      <div class="panelhead"><h2>Picture settings</h2>
+        <div class="seg panelseg" id="panelSeg" role="group" aria-label="How many sections"><button data-panel="simple" title="Only the basic sections">Simple</button><button data-panel="advanced" title="Every section">Advanced</button></div>
+        <button class="mini" id="custBtn" title="Choose which sections are shown"><svg class="i"><use href="#i-sliders"/></svg>Customize</button>
+        <button class="icon ghost drawerclose" data-drawer-close aria-label="Close the picture settings"><svg class="i"><use href="#i-x"/></svg></button></div>
+
+      <!--
+        SETTINGS SECTIONS. To add one, copy a block:
+          <details class="sec" data-sec="uniqueId" data-title="Name shown in Customize" open>
+            <summary><h2>Name</h2><span class="sum"></span></summary>
+            <div class="secbody"> …fields… </div>
+          </details>
+        - data-sec is the id used to remember "collapsed" and "hidden" (localStorage key "layout"). The Customize menu lists every [data-sec] automatically.
+        - Use data-shut instead of open to start it collapsed (for rarely used sections); the user's own open/closed choice is remembered either way.
+        - Hiding is visual only: fields stay in the page, so readForm() still sends them to Forge.
+        - A .switch in <summary> is the section's on/off; extension sections send nothing to Forge while it is off (extensions.js).
+        - Each field needs data-k="key" (see readForm/writeForm in app.js) to be remembered and stored in presets.
+        - Optional: add a line to SECTION_SUMMARY in app.js to show the current values in .sum while the section is collapsed.
+        - Controls placed in <summary> after .sum (a .mini button or a .switch) sit on the right; don't wrap them in <label>.
+      -->
+      <!-- Video only (video.js). Fields named v… are left out of presets. -->
+      <details class="sec" data-sec="video" data-title="Video" data-simple open>
+        <summary><h2>Video</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <p class="note" id="vWhy" hidden></p>
+          <p class="hint" id="vLoras" hidden></p>
+          <input type="hidden" data-k="vMode" value="i2v">
+          <label class="lbl vlen" for="vFrames"><span>Length</span><b id="vLen"></b></label>
+          <input type="range" id="vFrames" data-k="vFrames" min="5" max="161" step="4" value="81" title="Wan is made for 5 s (81 frames); longer clips can drift or loop">
+          <div class="two">
+            <div><label class="lbl" for="vRes">Resolution</label><select data-k="vRes" id="vRes"><option value="480p">480p, faster</option><option value="720p">720p, about 2.5× slower</option></select></div>
+            <div><label class="lbl" for="vShape">Shape</label><select data-k="vShape" id="vShape"><option value="auto">Like the start image</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option><option value="square">Square</option></select></div>
+          </div>
+          <p class="hint" id="vOut"></p>
+          <label class="switchrow"><span><b>Speed LoRA</b><span class="hint">lightx2v, 4 steps at CFG 1. Off: 20 steps at CFG 3.5, many times slower.</span></span><input type="checkbox" class="switch" data-k="vFast" checked></label>
+          <p class="hint">Motion: <b>Shift</b> in Sampling (Wan's default is 5; higher spends more of the steps on large movement, lower on detail) and the prompt: say what moves and how. The <b>Refiner</b> holds the low-noise model; “Switch at” is when it takes over (0.9 for image to video, 0.875 for text to video). Clips play at 16 frames per second.</p>
+        </div>
+      </details>
+
+      <!-- Image → Image / Inpaint only (CSS hides them in Text → Image). Fields named i2i… / ip… are left out of presets. -->
+      <details class="sec" data-sec="i2i" data-title="Image to image" data-simple open>
+        <summary><h2>Image to image</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <div class="two">
+            <label class="i2ionly" title="How much of the picture is redrawn: low stays close to the start image"><span class="lbl">Denoise</span><input type="number" data-k="i2iDenoise" value="0.6" min="0" max="1" step="0.05"></label>
+            <label class="iponly" title="How much of the masked part is redrawn: 0.45–0.5 for fixes, higher for bigger changes"><span class="lbl">Denoise</span><input type="number" data-k="ipDenoise" value="0.45" min="0" max="1" step="0.05"></label>
+            <div><label class="lbl" for="i2iResize">Fit</label><select data-k="i2iResize" id="i2iResize" title="When the new size has a different shape than the start image">
+              <option value="0">Just resize (stretch)</option><option value="1" selected>Crop and resize</option><option value="2">Resize and fill</option><option value="3">Latent upscale</option></select></div>
+            <div><label class="lbl" for="i2iSizeMode">Size</label><select data-k="i2iSizeMode" id="i2iSizeMode">
+              <option value="scale">Start image × scale</option><option value="size">Size section (W × H)</option></select></div>
+            <label class="i2iscale"><span class="lbl">Scale</span><input type="number" data-k="i2iScale" value="1" min="0.25" max="4" step="0.05"></label>
+          </div>
+          <p class="hint" id="i2iOut"></p>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="inpaint" data-title="Inpaint" data-simple open>
+        <summary><h2>Inpaint</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <div class="two">
+            <div><label class="lbl" for="ipArea">Inpaint area</label><select data-k="ipArea" id="ipArea" title="Only masked redraws just the painted part at full size, then puts it back: best for hands and details">
+              <option value="masked">Only masked</option><option value="whole">Whole picture</option></select></div>
+            <label title="Extra pixels around the painted part, so it blends with what is around it"><span class="lbl">Padding</span><input type="number" data-k="ipPad" value="32" min="0" max="256" step="4"></label>
+            <div><label class="lbl" for="ipFill">Masked content</label><select data-k="ipFill" id="ipFill" title="What the painted part starts from">
+              <option value="1">Original</option><option value="0">Fill (blurred colors)</option><option value="2">Latent noise</option><option value="3">Latent nothing</option></select></div>
+            <label title="Softens the mask's edge"><span class="lbl">Mask blur</span><input type="number" data-k="ipBlur" value="4" min="0" max="64" step="1"></label>
+            <div><label class="lbl" for="ipMaskMode">Redraw</label><select data-k="ipInvert" id="ipMaskMode">
+              <option value="0">The painted part</option><option value="1">Everything else</option></select></div>
+          </div>
+          <label class="switchrow"><span><b>Soft inpainting</b><span class="hint">Blends the edge of the redrawn part more smoothly. Slower.</span></span><input type="checkbox" class="switch" data-k="ipSoft"></label>
+          <p class="hint">“Original” keeps the colors and shapes under the mask (inpaint sketch needs it). “Latent noise” starts the painted part from scratch; use denoise near 1.</p>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="model" data-title="Model" data-simple open>
+        <summary><h2>Model</h2><span class="sum"></span>
+          <button class="mini" id="refresh" title="Re-scan models and LoRAs"><svg class="i"><use href="#i-refresh"/></svg>Refresh</button></summary>
+        <div class="secbody">
+          <label class="lbl" for="arch">Model type</label>
+          <div class="row tight"><select data-k="arch" id="arch"></select><button class="ghost sm" id="archSave" title="Save the current settings as this model type's defaults (shared with Forge's UI)">Save as default</button></div>
+          <p class="hint">Picking a type loads its saved defaults, like the preset buttons in Forge. The lists below then show that type's files.</p>
+          <div class="fieldhead lblrow"><label class="lbl" for="checkpoint">Checkpoint</label><button class="mini" id="modelAll" hidden></button><button class="mini" id="ckptBtn" title="Browse checkpoints with their previews">Browse</button></div>
+          <select data-k="checkpoint" id="checkpoint"></select>
+          <span class="lbl">VAE / Text encoder</span><div id="modules" data-k="modules" class="checks" data-empty="Waiting for Forge…"></div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="sampling" data-title="Sampling" open>
+        <summary><h2>Sampling</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <div class="two">
+            <div><label class="lbl" for="sampler">Sampler</label><select data-k="sampler" id="sampler"></select></div>
+            <div><label class="lbl" for="scheduler">Scheduler</label><select data-k="scheduler" id="scheduler"></select></div>
+          </div>
+          <div class="two">
+            <label><span class="lbl">Steps</span><input type="number" data-k="steps" min="1" max="150"></label>
+            <label><span class="lbl">CFG</span><input type="number" data-k="cfg" step="0.1"></label>
+            <label><span class="lbl">Shift</span><input type="number" data-k="shift" step="0.05"></label>
+            <label title="How many of the text encoder's last layers to skip. Mostly matters for SDXL / Illustrious / NoobAI models (usually 2)."><span class="lbl">Clip skip</span><input type="number" data-k="clipSkip" min="1" max="12" step="1" value="2"></label>
+          </div>
+          <p class="hint">Clip skip mostly matters for SDXL / Illustrious / NoobAI models, where 2 is usual.</p>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="size" data-title="Size" data-simple open>
+        <summary><h2>Size</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <button id="sizeBtn" class="sizebtn" aria-haspopup="dialog" title="Choose a size  ( S )"></button>
+          <div class="wh">
+            <label><span>W</span><input type="number" data-k="width" step="8" min="64" aria-label="Width"></label>
+            <button class="icon ghost" id="swap" title="Swap width and height" aria-label="Swap width and height"><svg class="i"><use href="#i-swap"/></svg></button>
+            <label><span>H</span><input type="number" data-k="height" step="8" min="64" aria-label="Height"></label>
+          </div>
+          <div class="two">
+            <label title="Pictures made side by side in one go. Faster than one at a time, but uses more video memory."><span class="lbl">Batch size</span><input type="number" data-k="batch" min="1" max="8" value="1"></label>
+          </div>
+          <p class="hint">Batch size makes several pictures at once (more memory). The × next to Generate repeats one after another.</p>
+          <p class="hint not-t2i">Image → Image and Inpaint use this width and height only when Image to image's Size is “Size section”.</p>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="seed" data-title="Seed" data-simple open>
+        <summary><h2>Seed</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <div class="row tight"><input type="number" data-k="seed" id="seed" value="-1" aria-label="Seed">
+            <button class="icon ghost" id="seedRandom" title="Random seed (-1)" aria-label="Random seed"><svg class="i"><use href="#i-dice"/></svg></button>
+            <button class="icon ghost" id="seedLast" title="Reuse the last image's seed" aria-label="Reuse the last seed"><svg class="i"><use href="#i-last"/></svg></button></div>
+          <p class="hint">-1 picks a new random seed every time.</p>
+          <details class="more"><summary>Variation seed</summary>
+            <div class="two">
+              <label><span class="lbl">Variation seed</span><input type="number" data-k="subseed" value="-1"></label>
+              <label><span class="lbl">Strength</span><input type="number" data-k="subseedStrength" value="0" min="0" max="1" step="0.01"></label>
+              <label title="Make the seed act as if the picture had this width (0 = off)"><span class="lbl">Seed from width</span><input type="number" data-k="seedResizeW" value="0" min="0" step="8"></label>
+              <label title="Make the seed act as if the picture had this height (0 = off)"><span class="lbl">Seed from height</span><input type="number" data-k="seedResizeH" value="0" min="0" step="8"></label>
+            </div>
+            <p class="hint">Mixes a second seed in. A small strength (0.05–0.2) gives close variations of one picture; 0 is off. “Seed from” keeps a seed's look after a size change.</p>
+          </details>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="hires" data-title="Hires fix" id="hrBox" data-simple open>
+        <summary><h2>Hires fix</h2><span class="sum"></span><input type="checkbox" class="switch" data-k="hr" aria-label="Hires fix on or off"></summary>
+        <div class="secbody">
+          <p class="hint" id="hrWorks"></p><p class="note" id="hrWhy" hidden></p>
+          <div class="two">
+            <div><label class="lbl" for="hrUpscaler">Upscaler</label><select data-k="hrUpscaler" id="hrUpscaler"></select></div>
+            <div><label class="lbl" for="hrMode">Upscale</label><select data-k="hrMode" id="hrMode"><option value="scale">By a factor</option><option value="size">To a size</option></select></div>
+            <label class="hrscale"><span class="lbl">Scale</span><input type="number" data-k="hrScale" step="0.05" min="1"></label>
+            <label class="hrsize"><span class="lbl">Width</span><input type="number" data-k="hrResizeX" value="0" min="0" step="64" title="0 = keep the shape from the height"></label>
+            <label class="hrsize"><span class="lbl">Height</span><input type="number" data-k="hrResizeY" value="0" min="0" step="64" title="0 = keep the shape from the width"></label>
+            <label><span class="lbl">Hires steps</span><input type="number" data-k="hrSteps" min="0"></label>
+            <label><span class="lbl">Denoise</span><input type="number" data-k="hrDenoise" step="0.01" min="0" max="1"></label>
+            <label><span class="lbl">Hires CFG</span><input type="number" data-k="hrCfg" step="0.1"></label>
+          </div>
+          <p class="hint" id="hrOut"></p>
+          <details class="more"><summary>More hires options</summary>
+            <label class="lbl" for="hrCheckpoint">Checkpoint</label><select data-k="hrCheckpoint" id="hrCheckpoint"><option value="Use same checkpoint">Same as main</option></select>
+            <div class="two">
+              <div><label class="lbl" for="hrSampler">Sampler</label><select data-k="hrSampler" id="hrSampler"><option value="Use same sampler">Same as main</option></select></div>
+              <div><label class="lbl" for="hrScheduler">Scheduler</label><select data-k="hrScheduler" id="hrScheduler"><option value="Use same scheduler">Same as main</option></select></div>
+            </div>
+            <span class="lbl">VAE / Text encoder</span><div id="hrModules" data-k="hrModules" class="checks" data-empty="Waiting for Forge…"></div>
+            <p class="hint">None ticked = same as main.</p>
+            <label class="lbl" for="hrPrompt">Hires prompt</label><textarea id="hrPrompt" data-k="hrPrompt" rows="2" placeholder="Empty = main prompt"></textarea>
+            <label class="lbl" for="hrNegative">Hires negative</label><textarea id="hrNegative" data-k="hrNegative" rows="2" placeholder="Empty = main negative"></textarea>
+          </details>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="refiner" data-title="Refiner" data-shut>
+        <summary><h2>Refiner</h2><span class="sum"></span><input type="checkbox" class="switch" data-k="refiner" aria-label="Refiner on or off"></summary>
+        <div class="secbody">
+          <label class="lbl" for="refinerCheckpoint">Refiner checkpoint</label><select data-k="refinerCheckpoint" id="refinerCheckpoint"></select>
+          <div class="two">
+            <label title="When to change model (Wan 2.2: 0.875)"><span class="lbl">Switch at</span><input type="number" data-k="refinerSwitch" value="0.875" min="0" max="1" step="0.025"></label>
+            <label title="Empty or below 1 = same CFG as main"><span class="lbl">Refiner CFG</span><input type="number" data-k="refinerCfg" min="0" step="0.5" placeholder="same"></label>
+          </div>
+          <p class="hint">Finishes the last part of the steps with a second checkpoint.</p>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="adetailer" data-title="ADetailer" data-simple data-shut>
+        <summary><h2>ADetailer</h2><span class="sum"></span><input type="checkbox" class="switch" data-k="ad" aria-label="ADetailer on or off"></summary>
+        <div class="secbody">
+          <p class="hint">Finds faces and hands after the picture is made and redraws them in more detail.</p>
+          <p class="hint" id="adWorks"></p><p class="note" id="adWhy" hidden></p>
+          <div id="adTabs"></div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="detaildaemon" data-title="Detail Daemon" data-shut>
+        <summary><h2>Detail Daemon</h2><span class="sum"></span><input type="checkbox" class="switch" data-k="dd" aria-label="Detail Daemon on or off"></summary>
+        <div class="secbody">
+          <p class="hint">Adds fine detail (or takes it away) by nudging the noise during sampling. Positive amount = more detail, negative = softer and simpler. Start small: at CFG 4–5, 0.1 is a clear boost and 0.4 already breaks the picture. It works through CFG, so Krea 2 (CFG 1) needs a bigger amount; try 0.3.</p>
+          <p class="hint" id="ddWorks"></p>
+          <div class="two">
+            <label title="How strong: positive adds detail, negative removes it"><span class="lbl">Amount</span><input type="number" data-k="ddAmount" value="0.1" min="-1" max="1" step="0.01"></label>
+            <div><label class="lbl" for="ddMode">Mode</label><select data-k="ddMode" id="ddMode" title="Forge Neo always runs this as “both”"><option>both</option><option>cond</option><option>uncond</option></select></div>
+            <label title="When it starts, as a part of the steps (0 = first step)"><span class="lbl">Start</span><input type="number" data-k="ddStart" value="0.2" min="0" max="1" step="0.05"></label>
+            <label title="When it ends (1 = last step)"><span class="lbl">End</span><input type="number" data-k="ddEnd" value="0.8" min="0" max="1" step="0.05"></label>
+            <label title="Where it peaks between start and end (0.5 = middle)"><span class="lbl">Bias</span><input type="number" data-k="ddBias" value="0.5" min="0" max="1" step="0.05"></label>
+            <label title="Curve shape: above 1 makes the peak narrower"><span class="lbl">Exponent</span><input type="number" data-k="ddExp" value="1" min="0" max="10" step="0.05"></label>
+            <label title="Amount before Start"><span class="lbl">Start offset</span><input type="number" data-k="ddStartOff" value="0" min="-1" max="1" step="0.01"></label>
+            <label title="Amount after End"><span class="lbl">End offset</span><input type="number" data-k="ddEndOff" value="0" min="-1" max="1" step="0.01"></label>
+            <label title="Weakens the whole curve (1 = no effect)"><span class="lbl">Fade</span><input type="number" data-k="ddFade" value="0" min="0" max="1" step="0.05"></label>
+          </div>
+          <label class="switchrow"><span><b>Smooth</b><span class="hint">Soft curve instead of straight ramps.</span></span><input type="checkbox" class="switch" data-k="ddSmooth" checked></label>
+          <label class="switchrow"><span><b>Also during hires fix</b><span class="hint">Runs the same curve again in the hires pass.</span></span><input type="checkbox" class="switch" data-k="ddHires"></label>
+          <p class="hint">Mode: Forge Neo always uses “both”.</p>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="controlnet" data-title="ControlNet" data-shut>
+        <summary><h2>ControlNet</h2><span class="sum"></span><input type="checkbox" class="switch" data-k="cn" aria-label="ControlNet on or off"></summary>
+        <div class="secbody">
+          <p class="hint">Guides the picture with an image: its pose, edges or depth. Needs a ControlNet model made for the checkpoint's type (yours are for SDXL / Illustrious / NoobAI).</p>
+          <div id="cnUnits"></div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="couple" data-title="Forge Couple (regions)" data-shut>
+        <summary><h2>Forge Couple</h2><span class="sum"></span><input type="checkbox" class="switch" data-k="fc" aria-label="Forge Couple on or off"></summary>
+        <div class="secbody">
+          <p class="note" id="fcWhy" hidden></p>
+          <p class="hint">Gives each part of the picture its own prompt, so two characters don't mix. <b>One prompt line per region</b>: with Left to right, line 1 is the left part, line 2 the right. Say the total in every line, e.g. <code>2girls, …</code>. SD 1.5, SDXL / Illustrious / NoobAI and Anima only.</p>
+          <label class="lbl" for="fcMode">Regions are</label>
+          <select data-k="fcMode" id="fcMode"><option value="Basic">Equal strips (Basic)</option><option value="Advanced">Boxes I set (Advanced)</option></select>
+          <div class="fc-basic two">
+            <div><label class="lbl" for="fcDir">Regions</label><select data-k="fcDir" id="fcDir"><option value="Horizontal">Left to right</option><option value="Vertical">Top to bottom</option></select></div>
+            <div><label class="lbl" for="fcBg">For the whole picture</label><select data-k="fcBg" id="fcBg" title="A line that applies everywhere: style, quality tags, the scene"><option value="None">No line</option><option value="First Line">The first line</option><option value="Last Line">The last line</option></select></div>
+            <label title="How strongly the whole-picture line counts"><span class="lbl">Its weight</span><input type="number" data-k="fcBgW" value="0.5" min="0.1" max="1" step="0.1"></label>
+          </div>
+          <div class="fc-adv">
+            <label class="lbl" for="fcMap">One region per line: x from, x to, y from, y to, weight</label>
+            <textarea id="fcMap" data-k="fcMap" rows="3" spellcheck="false">0 0.5 0 1 1
+0.5 1 0 1 1</textarea>
+            <div class="fcpreview" id="fcPreview" aria-hidden="true"></div>
+            <p class="hint">0 to 1 across the picture (x from the left, y from the top). Together the regions must cover the whole picture; one region per prompt line, in order.</p>
+          </div>
+          <div class="two">
+            <label title="Empty = a new line. \n also means a new line."><span class="lbl">Separator</span><input data-k="fcSep" placeholder="new line" spellcheck="false"></label>
+          </div>
+          <label class="switchrow"><span><b>Skip during hires fix</b><span class="hint">Safer: the hires pass uses the whole prompt.</span></span><input type="checkbox" class="switch" data-k="fcHires" checked></label>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="dynprompts" data-title="Dynamic Prompts" data-shut>
+        <summary><h2>Dynamic Prompts</h2><span class="sum"></span><input type="checkbox" class="switch" data-k="dp" checked aria-label="Dynamic Prompts on or off"></summary>
+        <div class="secbody">
+          <p class="hint">On: <code>{a|b|c}</code> picks one for each picture, and <code>__name__</code> picks a line from a wildcard file. Off: the prompt is used exactly as written.</p>
+          <label class="switchrow"><span><b>Every combination</b><span class="hint">One picture for each combination instead of random picks.</span></span><input type="checkbox" class="switch" data-k="dpComb"></label>
+          <div class="two"><label title="0 = all combinations"><span class="lbl">At most</span><input type="number" data-k="dpMax" value="0" min="0" max="1000"></label></div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="script" data-title="Script (X/Y/Z plot…)" id="scriptBox" data-shut>
+        <summary><h2>Script</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <select data-k="script" id="script" aria-label="Script">
+            <option value="">None</option><option value="xyz">X/Y/Z plot: compare settings in a grid</option>
+            <option value="matrix">Prompt matrix</option><option value="file">Prompts from a list</option>
+          </select>
+          <div class="sc-xyz"><div id="xyzAxes"></div>
+            <label class="switchrow"><span><b>Labels on the grid</b></span><input type="checkbox" class="switch" data-k="xyzLegend" checked></label>
+            <label class="switchrow"><span><b>New random seed per picture</b><span class="hint">Off: every cell uses the same seed, so only the setting changes.</span></span><input type="checkbox" class="switch" data-k="xyzNoFixed"></label>
+            <div class="two"><label><span class="lbl">Grid margin</span><input type="number" data-k="xyzMargin" value="0" min="0" max="500" step="2"></label></div>
+            <p class="hint">Separate values with commas: <code>4, 8, 12</code>; ranges <code>1-5</code> or <code>0.5-1 (+0.25)</code>; sizes <code>832x1216</code>. Prompt S/R: the first value is the words to swap out. The grid is saved as one picture.</p>
+          </div>
+          <div class="sc-matrix">
+            <p class="hint">Split the prompt with <code>|</code>: <code>a girl | smiling | in rain</code> makes every on/off mix of the parts (4 pictures) in a grid. Don't mix with <code>{a|b}</code>.</p>
+            <label class="switchrow"><span><b>Parts at the start</b></span><input type="checkbox" class="switch" data-k="pmStart"></label>
+            <label class="switchrow"><span><b>Different seed per picture</b></span><input type="checkbox" class="switch" data-k="pmSeeds"></label>
+          </div>
+          <div class="sc-file">
+            <label class="lbl" for="pfText">One prompt per line</label><textarea id="pfText" data-k="pfText" rows="5" spellcheck="false" placeholder="smiling&#10;in the rain --steps 12"></textarea>
+            <div class="two"><div><label class="lbl" for="pfPos">Each line goes</label><select id="pfPos" data-k="pfPos"><option value="start">Before your prompt</option><option value="end">After your prompt</option></select></div></div>
+            <label class="switchrow"><span><b>Next seed for each line</b></span><input type="checkbox" class="switch" data-k="pfIterate"></label>
+          </div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="styles" data-title="Styles" data-shut>
+        <summary><h2>Styles</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <div id="styles" data-k="styles" class="checks" data-empty="Forge has no styles yet. They are made on Forge's own page (the brush button under Generate): switch on Settings → Forge → “Show Forge’s own page too”, press Restart, then open it."></div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="neveroom" data-title="Never OOM" data-shut>
+        <summary><h2>Never OOM</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <p class="hint">For “out of memory” errors on big pictures. Slower.</p>
+          <label class="switchrow"><span><b>Offload the model</b><span class="hint">Keeps only what's needed on the graphics card.</span></span><input type="checkbox" class="switch" data-k="nooUnet"></label>
+          <label class="switchrow"><span><b>Tiled VAE</b><span class="hint">Decodes the picture in pieces.</span></span><input type="checkbox" class="switch" data-k="nooVae"></label>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="spectrum" data-title="Spectrum (experimental)" data-shut>
+        <summary><h2>Spectrum</h2><span class="tag">experimental</span><span class="sum"></span><input type="checkbox" class="switch" data-k="spectrum" aria-label="Spectrum on or off"></summary>
+        <div class="secbody">
+          <p class="hint">Speeds sampling up by predicting some steps instead of computing them. Can cost detail; best with many steps.</p>
+          <div class="two">
+            <label><span class="lbl">Warmup steps</span><input type="number" data-k="spWarmup" value="6" min="0" max="20"></label>
+            <label title="Fraction of the steps after which every step is computed again"><span class="lbl">Stop at</span><input type="number" data-k="spStop" value="0.9" min="0" max="1" step="0.05"></label>
+            <label><span class="lbl">Prediction weight</span><input type="number" data-k="spW" value="0.25" min="0" max="1" step="0.05"></label>
+            <label><span class="lbl">Cache window</span><input type="number" data-k="spWindow" value="2" min="1" max="10"></label>
+          </div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="layerdiffuse" data-title="LayerDiffuse (experimental)" data-shut>
+        <summary><h2>LayerDiffuse</h2><span class="tag">experimental</span><span class="sum"></span><input type="checkbox" class="switch" data-k="ld" aria-label="LayerDiffuse on or off"></summary>
+        <div class="secbody">
+          <p class="hint">Makes a picture with a see-through background (PNG). SD 1.5 and SDXL / Illustrious / NoobAI only. The first use downloads its model from Hugging Face.</p>
+          <label class="lbl" for="ldMethod">Method</label>
+          <select data-k="ldMethod" id="ldMethod">
+            <option>(SDXL) Only Generate Transparent Image (Attention Injection)</option>
+            <option>(SDXL) Only Generate Transparent Image (Conv Injection)</option>
+            <option>(SD1.5) Only Generate Transparent Image (Attention Injection)</option>
+          </select>
+          <div class="two">
+            <label><span class="lbl">Weight</span><input type="number" data-k="ldWeight" value="1" min="0" max="2" step="0.05"></label>
+            <label><span class="lbl">Stop at</span><input type="number" data-k="ldStop" value="1" min="0" max="1" step="0.05"></label>
+          </div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="advanced" data-title="Advanced" data-shut>
+        <summary><h2>Advanced</h2><span class="sum"></span></summary>
+        <div class="secbody">
+          <label class="switchrow"><span><b>Tiling</b><span class="hint">Makes a seamless, repeating texture.</span></span><input type="checkbox" class="switch" data-k="tiling"></label>
+          <p class="hint">Sampler fine-tuning. Leave empty to use Forge's own settings.</p>
+          <div class="two">
+            <label title="Noise for ancestral and DDIM samplers"><span class="lbl">Eta</span><input type="number" data-k="eta" step="0.01" placeholder="default"></label>
+            <label title="Negative guidance minimum sigma: skips the negative prompt on late steps, for speed"><span class="lbl">Neg. guidance min σ</span><input type="number" data-k="sMinUncond" step="0.1" placeholder="default"></label>
+            <label><span class="lbl">Churn</span><input type="number" data-k="sChurn" step="0.01" placeholder="default"></label>
+            <label><span class="lbl">Noise</span><input type="number" data-k="sNoise" step="0.001" placeholder="default"></label>
+            <label><span class="lbl">Sigma min</span><input type="number" data-k="sTmin" step="0.01" placeholder="default"></label>
+            <label><span class="lbl">Sigma max</span><input type="number" data-k="sTmax" step="0.1" placeholder="default"></label>
+          </div>
+        </div>
+      </details>
+      <div id="extOther"><h3>Other extensions</h3></div>
+      <p class="note" id="alsoOn" hidden>Also on, and still used: <b id="alsoOnList"></b> <button class="mini" id="alsoOnShow" title="Show every section">Show</button></p>
+      <p class="hint allhidden">Every section is hidden. Use Customize to bring them back.</p>
+    </aside>
+  </section>
+
+  <!-- GALLERY -->
+  <section id="gallery" class="view" data-tint="gallery">
+    <div class="gtools">
+      <div class="seg"><button data-filter="all" class="on">All</button><button data-filter="fav">♥ Favorites</button><button data-filter="video">Videos</button><button data-filter="unsaved" id="gUnsaved" hidden>Unsaved</button></div>
+      <select id="gAlbum" aria-label="Album" title="Show one album"></select>
+      <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="gSearch" type="search" placeholder="Search prompts and presets…" aria-label="Search the gallery"></label>
+      <span class="hint" id="gCount"></span>
+      <button class="primary sm" id="gSaveAll" hidden></button>
+      <label class="gsize" title="Thumbnail size"><svg class="i"><use href="#i-image"/></svg><input type="range" id="gSize" min="120" max="480" step="10" aria-label="Thumbnail size"></label>
+      <button class="ghost" id="gSelect" aria-pressed="false" title="Pick several pictures: favorite, put in an album, compare, export or delete them together"><svg class="i"><use href="#i-check"/></svg>Select</button>
+      <button class="ghost" id="gOpen"><svg class="i"><use href="#i-folder"/></svg>Open folder</button>
+    </div>
+    <div id="grid"></div>
+    <div id="gEmpty" class="empty" hidden><svg class="i"><use href="#i-spark"/></svg><b id="gEmptyTitle"></b><span id="gEmptyText"></span></div>
+    <!-- Select mode (app.js): what to do with the picked pictures -->
+    <div class="card selbar" id="selBar" hidden>
+      <b id="selCount" aria-live="polite"></b>
+      <button class="ghost sm" id="selAll">Select all shown</button>
+      <button class="ghost sm" id="selFav"></button>
+      <button class="ghost sm" id="selAlbum">Album…</button>
+      <button class="ghost sm" id="selCmp" title="2 to 4 pictures, no videos">Compare</button>
+      <button class="ghost sm" id="selExport" title="Copy the files into a folder">Export…</button>
+      <button class="ghost sm" id="selForget" title="The files stay in your folder">Remove from gallery</button>
+      <button class="ghost sm danger" id="selDelete" title="Move the files to the Windows Recycle Bin">Delete files…</button>
+      <button class="primary sm" id="selDone">Done</button>
+    </div>
+  </section>
+
+  <!-- PNG INFO (pnginfo.js): the settings stored in a picture -->
+  <section id="pnginfo" class="view" data-tint="pnginfo">
+    <div class="pi">
+      <div class="card pileft">
+        <label class="drop pidrop" id="piDrop" title="Choose or drop a picture"><input type="file" accept="image/*" hidden><img id="piImg" alt="The picture being read" hidden>
+          <span><svg class="i"><use href="#i-image"/></svg><b>Drop, paste (Ctrl+V) or choose a picture</b>PNG, JPEG or WebP from Forge, Studio, A1111 or CivitAI</span></label>
+        <div id="piActions" hidden>
+          <div class="row"><button class="primary" id="piUseAll" title="Prompt, model, sampler, steps, CFG, seed, size, hires fix and ADetailer go into Create">Use all settings</button>
+            <button class="ghost" id="piUsePrompt">Use prompt only</button></div>
+          <div class="row sendto"><span class="hint">Send picture to</span><button class="ghost sm" data-pisend="img2img">Image → Image</button><button class="ghost sm" data-pisend="inpaint">Inpaint</button><button class="ghost sm" data-pisend="video" title="Bring this picture to life (Video)">Animate</button>
+            <button class="ghost sm danger" id="piClear" title="Remove the picture">Clear</button></div>
+        </div>
+      </div>
+      <div class="card" id="piOut"></div>
+    </div>
+  </section>
+
+  <!-- CIVITAI (civitai.js): browse and download models into Forge's folders -->
+  <section id="civitai" class="view" data-tint="civitai">
+    <div class="cvtools">
+      <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="cvQuery" type="search" placeholder="Search CivitAI…" aria-label="Search CivitAI"></label>
+      <select id="cvType" aria-label="Type">
+        <option value="">All types</option><option value="Checkpoint">Checkpoint</option><option value="LORA,LoCon,DoRA">LoRA</option>
+        <option value="TextualInversion">Embedding</option><option value="VAE">VAE</option><option value="Controlnet">ControlNet</option><option value="Upscaler">Upscaler</option><option value="Wildcards">Wildcards</option>
+      </select>
+      <!-- base models: several can be ticked (civitai.js); the ticked ones show as chips below -->
+      <button class="cvpick" id="cvBaseBtn" popovertarget="cvBasePop" aria-haspopup="true" title="Tick one or more base models"><span>Any base model</span><svg class="i"><use href="#i-down"/></svg></button>
+      <select id="cvSort" aria-label="Sort"><option value="Hot" title="What is popular on CivitAI right now">Hot</option><option>Highest Rated</option><option>Most Downloaded</option><option>Newest</option><option>Most Liked</option></select>
+      <select id="cvPeriod" aria-label="Time period"><option value="AllTime">All time</option><option value="Year">This year</option><option value="Month">This month</option><option value="Week">This week</option><option value="Day">Today</option></select>
+      <div class="seg" id="cvNsfw" title="Mature pictures stay blurred until you click them"><button data-v="sfw">SFW only</button><button data-v="all">Include mature</button></div>
+      <label class="cvblur" id="cvBlurRow" title="On: mature pictures stay blurred until you click them. Off: they are shown as they are. Saved in Settings." hidden>Blur mature previews<input type="checkbox" class="switch" id="cvBlur" checked></label>
+    </div>
+    <div class="chips cvbasechips" id="cvBaseChips"></div>
+    <div class="card cvbasepop" id="cvBasePop" popover data-tint="civitai">
+      <div class="row between"><b>Base models</b><button class="mini" id="cvBaseAny" title="Untick all: any base model">Any</button></div>
+      <div class="checks" id="cvBaseList"></div>
+    </div>
+    <div id="cvGrid" class="cvgrid"></div>
+    <div class="cvfoot"><button class="ghost" id="cvMore" hidden>Load more</button><span class="hint" id="cvStatus"></span></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="settings" class="view" data-tint="settings">
+    <!-- Tabs (app.js setTab): one .stab shows at a time, the last one is remembered (store 'stab'). Sections fold and are
+         remembered like the Create panel's (details[data-sec], store 'layout'). Never put hidden on a section: applyLayout owns it. -->
+    <div class="seg stabs" id="stabs" role="group" aria-label="Settings pages">
+      <button data-tab="general" class="on" aria-pressed="true">General</button><button data-tab="saving" aria-pressed="false">Saving &amp; privacy</button><button data-tab="look" aria-pressed="false">Appearance</button><button data-tab="forge" aria-pressed="false">Forge</button><button data-tab="models" aria-pressed="false">Models &amp; CivitAI</button><button data-tab="about" aria-pressed="false">About</button>
+    </div>
+    <div class="stab" data-tab="general">
+      <details class="card narrow sset" data-sec="s-opening" open>
+        <summary><h2>Opening and closing Studio</h2></summary>
+        <span class="lbl">When Studio opens</span>
+        <div class="seg" id="sStartup"><button data-v="continue">Continue where I left off</button><button data-v="blank">Start blank</button></div>
+        <p class="hint">Start blank: empty prompt, no picture on show, Text → Image, and the first preset's settings. Your gallery, presets and prompt library stay as they are.</p>
+        <span class="lbl">How Studio opens</span>
+        <div class="seg" id="sOpenAs"><button data-v="tab">Normal browser tab</button><button data-v="app">Own app window</button></div>
+        <p class="hint">Own app window: Edge (or Chrome) without an address bar. It is a separate browser, so your theme and layout start fresh there. Takes effect the next time Studio opens.</p>
+        <span class="lbl">When I close Studio</span>
+        <div class="seg" id="sOnClose"><button data-v="stop">Stop Forge too</button><button data-v="keep">Keep it running</button></div>
+        <p class="hint">Applies when Studio was started with its desktop shortcut: closing Studio’s last tab or window ends Studio, and with “Stop Forge too” Forge as well, which frees the graphics card. A picture still being made is finished first. “Keep it running” leaves both running in the background: the shortcut opens Studio again at once.</p>
+        <div class="row"><button class="ghost" id="sShortcut">Put a shortcut on my desktop</button><button class="ghost" id="sQuit" hidden>Quit Studio and Forge</button></div>
+      </details>
+      <details class="card narrow sset" data-tint="prompt" data-sec="s-prompt" open>
+        <summary><h2>Prompt box</h2></summary>
+        <label class="switchrow"><span><b>Tag suggestions while typing</b><span class="hint">Danbooru tags from Forge's tag-autocomplete list. Tab or Enter after ↓ takes one, Esc closes the list. Off by itself for sentences (more than three words).</span></span><input type="checkbox" class="switch" id="sTags" checked></label>
+      </details>
+      <details class="card narrow sset" data-sec="s-notify" open>
+        <summary><h2>Notifications</h2></summary>
+        <p class="hint">Only when you're in another tab or window. The tab title also shows the progress and a ✓ when it's done.</p>
+        <label class="switchrow"><span><b>Soft chime</b></span><button class="mini" id="sChimeTest" type="button">Play it</button><input type="checkbox" class="switch" id="sChime"></label>
+        <label class="switchrow"><span><b>Desktop notification</b><span class="hint">Your browser asks for permission the first time.</span></span><input type="checkbox" class="switch" id="sNotify"></label>
+      </details>
+    </div>
+    <div class="stab" data-tab="saving" hidden>
+      <details class="card narrow sset" data-sec="s-saving" open>
+        <summary><h2>Saving</h2></summary>
+        <label class="switchrow"><span><b>Auto-save</b><span class="hint">Off: images are kept until you close Studio; click Save to keep one.</span></span><input type="checkbox" class="switch" id="sAutoSave" checked></label>
+        <label class="lbl" for="sFolder">Save folder</label>
+        <input id="sFolder" spellcheck="false">
+        <label class="lbl" for="sName">File name</label>
+        <input id="sName" spellcheck="false">
+        <p class="hint">Both can use: <code>[date]</code> <code>[time]</code> <code>[seed]</code> <code>[preset]</code> <code>[model]</code>
+          e.g. folder <code>…\Forge Studio\[date]</code>, name <code>[preset] [seed]</code>.</p>
+        <span class="lbl">When a file with that name already exists</span>
+        <div class="seg" id="sReplace"><button data-v="Number Suffix">Add a number (name-1, name-2…)</button><button data-v="Override">Replace it</button></div>
+        <p class="hint" id="sExample"></p>
+        <div class="row"><button class="primary" id="sSave">Save folder and name</button><button class="ghost" id="sOpen"><svg class="i"><use href="#i-folder"/></svg>Open folder</button></div>
+      </details>
+      <details class="card narrow sset" data-tint="privacy" data-sec="s-privacy" open>
+        <summary><h2>Privacy</h2></summary>
+        <label class="switchrow"><span><b>Incognito</b><span class="hint">Studio remembers nothing new until you switch it off. It also ends when Studio closes. The violet frame shows it is on.</span></span><input type="checkbox" class="switch" id="sIncog"></label>
+        <details class="more"><summary>What incognito keeps and what it forgets</summary>
+          <span class="lbl">Not kept while it is on</span>
+          <ul class="hint privlist">
+            <li>New pictures: never auto-saved, and deleted when Studio closes (and again when it starts). Press Save on one to keep its file; the gallery forgets it when Studio closes.</li>
+            <li>Settings you change, and in this browser the form, mode, layout, theme, filters and recent prompts. Switching off brings your settings and auto-save back as they were; what is on screen stays.</li>
+          </ul>
+          <span class="lbl">Still kept</span>
+          <ul class="hint privlist">
+            <li>What you save yourself: presets, saved prompts, poses, folders and model types. Favorites and removals of older pictures.</li>
+            <li>Undo steps and the queue live in this page only, as always.</li>
+            <li>Reloading the page keeps incognito on, but the form comes back as it was before you switched it on.</li>
+          </ul>
+          <span class="lbl">Outside Studio</span>
+          <p class="hint" id="sIncogForge"></p>
+          <p class="hint">Forge’s messages (model and LoRA names, errors) are kept in Studio’s logs\forge.log until Forge starts again, in incognito too.</p>
+          <p class="hint">Your browser keeps this page's address in its history.</p>
+        </details>
+        <div class="row"><button class="ghost danger" id="sIncogPurge">Delete incognito pictures now</button></div>
+      </details>
+      <details class="card narrow sset" data-tint="share" data-sec="s-share" open>
+        <summary><h2>Share presets and characters</h2></summary>
+        <p class="hint">Export makes a file with the presets and character cards you tick: a backup, or something to give a friend. Import reads only presets and character cards from such a file, never settings, keys, folders on your PC or pictures.</p>
+        <div class="row"><button class="ghost" id="shareExport">Export…</button><button class="ghost" id="shareImport">Import…</button><input type="file" id="shareFile" accept=".json,application/json" hidden></div>
+      </details>
+    </div>
+    <div class="stab" data-tab="look" hidden>
+      <details class="card narrow sset" id="sBg" data-tint="appearance" data-sec="s-look" open>
+        <summary><h2>Appearance</h2></summary>
+        <div class="row"><button class="ghost" type="button" popovertarget="themePop"><svg class="i"><use href="#i-palette"/></svg>Theme and colors…</button></div>
+        <span class="lbl">Background</span>
+        <div class="seg" id="sBgKind"><button data-v="default">Theme default</button><button data-v="color">Color</button><button data-v="gradient">Gradient</button><button data-v="image">Picture</button></div>
+        <div class="bgk color"><label class="lbl" for="sBgColor">Color</label><input type="color" id="sBgColor" data-b="color"></div>
+        <div class="bgk gradient">
+          <span class="lbl">Colors</span>
+          <span class="row tight bgcols"><input type="color" data-b="c1" aria-label="First color"><input type="color" data-b="c2" aria-label="Second color"></span>
+          <label class="bgrange"><span class="lbl">Direction <output></output></span><input type="range" data-b="angle" min="0" max="360" step="5"></label>
+        </div>
+        <div class="bgk image">
+          <label class="drop bgdrop" id="sBgDrop" title="Choose, drop or paste a picture"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+            <span><svg class="i"><use href="#i-image"/></svg><b>Choose, drop or paste a picture</b>PNG, JPEG, WebP or GIF, up to 15 MB. An animated GIF keeps moving, and with blur it keeps the processor busy.</span><img alt="" hidden></label>
+          <span class="lbl">Fit</span>
+          <div class="seg" id="sBgFit"><button data-v="cover">Fill the window</button><button data-v="contain">Whole picture</button><button data-v="tile">Repeat</button></div>
+          <label class="bgrange"><span class="lbl">Blur <output></output></span><input type="range" data-b="blur" min="0" max="40" step="1"></label>
+        </div>
+        <div class="bgk any">
+          <label class="bgrange"><span class="lbl">Soften toward the theme's page color <output></output></span><input type="range" data-b="dim" min="0" max="0.9" step="0.05"></label>
+          <label class="switchrow"><span><b>Glassy panels</b><span class="hint">The background shows faintly through the panels. Dialogs stay solid.</span></span><input type="checkbox" class="switch" data-b="glass"></label>
+        </div>
+        <div class="row"><button class="ghost" id="sBgReset">Reset to theme default</button></div>
+      </details>
+    </div>
+    <div class="stab" data-tab="forge" hidden>
+      <details class="card narrow sset" id="sForge" data-tint="forge" data-sec="s-forge" open>
+        <summary><h2>Forge</h2></summary>
+        <p class="forgerun"><b id="sForgeRun">…</b><span class="hint" id="sForgeWhy"></span></p>
+        <div class="row"><button class="primary" id="sForgeStart">Start</button><button class="ghost" id="sForgeRestart">Restart</button><button class="ghost danger" id="sForgeStop">Stop</button>
+          <button class="ghost" id="sForgePage" hidden>Open Forge’s page</button></div>
+        <label class="switchrow"><span><b>Start Forge with Studio</b><span class="hint">Studio starts Forge in the background (no window) when it opens, unless a Forge is running already.</span></span><input type="checkbox" class="switch" id="sForgeAuto"></label>
+        <label class="switchrow"><span><b>Show Forge’s own page too</b><span class="hint">Off: Forge runs without its own web page, which starts faster and uses less memory. On: its page comes back (for styles, extensions and its own settings). Takes effect at the next Start or Restart.</span></span><input type="checkbox" class="switch" id="sForgeWebui"></label>
+        <label class="lbl" for="sForgeExtra">Extra options for Forge</label>
+        <div class="row tight"><input id="sForgeExtra" spellcheck="false" autocomplete="off" maxlength="300" placeholder="for example --pin-shared-memory"><button class="ghost" id="sForgeExtraSet">Save</button></div>
+        <p class="hint" id="sForgeArgs"></p>
+        <div class="cardhead"><span class="lbl">Forge’s messages</span><span class="row tight"><button class="mini" id="sForgeReveal">Show log file</button></span></div>
+        <pre class="block forgelog" id="sForgeLog" tabindex="0" aria-label="Forge’s messages"></pre>
+      </details>
+      <details class="card narrow sset" data-tint="forge" data-sec="s-forgedir" open>
+        <summary><h2>Forge’s folder</h2></summary>
+        <p class="hint">Studio reads Forge’s models, tag list and wildcards from Forge’s folder, and CivitAI downloads go into it. Studio never changes anything else there.</p>
+        <p class="wfound" id="sFound" hidden><span>Forge is running from <b id="sFoundDir"></b></span><button class="ghost sm" id="sFoundUse">Use this folder</button></p>
+        <label class="lbl" for="sForgeDir">Forge’s folder (the one with webui-user.bat)</label>
+        <div class="row tight"><input id="sForgeDir" spellcheck="false" autocomplete="off"><button class="primary" id="sForgeSet">Check and use</button></div>
+        <p class="hint" id="sForgeState"></p>
+      </details>
+    </div>
+    <div class="stab" data-tab="models" hidden>
+      <details class="card narrow sset" data-tint="model" data-sec="s-models" open>
+        <summary><h2>Models</h2><button class="mini" id="sModelScan" title="Read Forge's model folders again"><svg class="i"><use href="#i-refresh"/></svg>Read again</button></summary>
+        <p class="hint">Studio reads what each checkpoint, LoRA, VAE and text encoder is for from the file itself (never the whole file, only its list of contents). If one is wrong, pick the right type; your choice always wins.</p>
+        <div class="row">
+          <div class="seg" id="sModelsSeg"><button data-v="all">All</button><button data-v="ckpt">Checkpoints</button><button data-v="lora">LoRAs</button><button data-v="vae">VAE</button><button data-v="te">Text encoders</button><button data-v="todo" id="sModelsTodo">Needs sorting</button></div>
+          <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="sModelSearch" type="search" placeholder="Search files…" aria-label="Search model files"></label>
+        </div>
+        <div class="modellist" id="sModelList"></div>
+      </details>
+      <details class="card narrow sset" data-sec="s-civitai" open>
+        <summary><h2>CivitAI</h2></summary>
+        <p class="hint">Some downloads need an API key. Make one on civitai.com under Account settings → API Keys and paste it here. It stays on this computer and is only sent to civitai.com.</p>
+        <label class="lbl" for="sCivKey">API key</label>
+        <div class="row tight"><input id="sCivKey" type="password" autocomplete="off" spellcheck="false" placeholder="Not set"><button class="primary" id="sCivSave">Save key</button><button class="ghost danger" id="sCivClear">Remove</button></div>
+        <p class="hint" id="sCivState"></p>
+      </details>
+    </div>
+    <div class="stab" data-tab="about" hidden>
+      <details class="card narrow sset" data-tint="about" data-sec="s-about" open>
+        <summary><h2>About and updates</h2></summary>
+        <p><b>Forge Studio <span id="sVersion"></span></b></p>
+        <div id="sUpd" hidden>
+          <label class="switchrow"><span><b>Check for updates</b><span class="hint">Once a day Studio asks GitHub (api.github.com) for its newest release. Nothing about you or this PC is sent, and nothing is downloaded by itself.</span></span><input type="checkbox" class="switch" id="sUpdates"></label>
+          <p class="hint" id="sUpdState"></p>
+          <div class="row"><button class="ghost" id="sUpdCheck">Check now</button><button class="ghost" id="sUpdShow" hidden>What’s new</button></div>
+        </div>
+        <div class="row"><button class="ghost" id="sWelcome">Open the welcome guide</button></div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<!-- First-run welcome (app.js openWelcome): opens at start while settings.welcome is true (only fresh installs get it), or from Settings -->
+<dialog id="welcomeDlg" class="sheet small" aria-labelledby="wTitle" data-tint="settings">
+  <form method="dialog" class="sheetform">
+    <div class="sheethead"><h2 id="wTitle">Welcome to Forge Studio</h2><span class="hint" id="wCount"></span></div>
+    <div class="sheetbody">
+      <section class="wstep" data-step="1">
+        <h3>1. Find Forge</h3>
+        <p class="hint">Studio makes pictures with Forge, and reads Forge’s models from its folder.</p>
+        <p class="wfound" id="wFound" hidden><span>Found Forge at <b id="wFoundDir"></b></span><button type="button" class="primary sm" id="wFoundUse">Use this folder</button></p>
+        <label class="lbl" for="wForgeDir">Forge’s folder (the one with webui-user.bat)</label>
+        <div class="row tight"><input id="wForgeDir" spellcheck="false" autocomplete="off"><button type="button" class="ghost" id="wForgeSet">Check</button></div>
+        <p class="hint" id="wForgeState"></p>
+        <p class="note" id="wForgeOff" hidden>Waiting for Forge… Studio starts it by itself once its folder is set (Settings → Forge). Studio connects by itself.</p>
+      </section>
+      <section class="wstep" data-step="2" hidden>
+        <h3>2. Pick a save folder</h3>
+        <label class="lbl" for="wFolder">Your pictures go here</label>
+        <input id="wFolder" spellcheck="false" autocomplete="off">
+        <p class="hint">It can use <code>[date]</code> <code>[time]</code> <code>[seed]</code> <code>[preset]</code> <code>[model]</code>: <code>…\Forge Studio\[date]</code> gives every day its own folder. Change it any time in Settings.</p>
+        <p class="hint bad" id="wFolderState"></p>
+      </section>
+      <section class="wstep" data-step="3" hidden>
+        <h3>3. Make your first picture</h3>
+        <p class="hint" data-c>Which kind of model do you use? Studio loads good settings for it. Not sure: skip this, the first one works.</p>
+        <div class="wtypes" id="wTypes"></div>
+        <p class="note" id="wTypesWait" hidden>Waiting for Forge… The model types show up here once it is connected.</p>
+      </section>
+    </div>
+    <div class="sheetfoot wfoot">
+      <label class="wnever"><input type="checkbox" id="wNever"> Don’t show this again</label>
+      <div class="row"><button type="button" class="ghost" id="wBack">Back</button><button class="ghost" value="skip" formnovalidate>Skip</button><button type="button" class="primary" id="wNext">Next</button><button class="primary" value="finish" id="wFinish">Make my first picture</button></div>
+    </div>
+  </form>
+</dialog>
+
+<!-- A newer release (app.js openUpdate): its notes as plain text, then git pull (a clean git copy) or the release page -->
+<dialog id="updDlg" class="sheet small ask" aria-labelledby="updTitle" data-tint="about">
+  <form method="dialog" class="sheetbody">
+    <h2 id="updTitle"></h2>
+    <p class="hint" id="updWhat"></p>
+    <pre class="block updnotes" id="updNotes"></pre>
+    <p class="hint" id="updHow"></p>
+    <div class="row"><button class="primary" value="pull" id="updPull">Update now</button><button type="button" class="primary" id="updLink">Open the release page</button><button class="ghost" value="later">Later</button></div>
+  </form>
+</dialog>
+
+<!-- Size picker -->
+<dialog id="sizeDlg" class="sheet" aria-label="Choose a size" data-tint="size">
+  <div class="sheethead">
+    <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="sizeSearch" type="search" placeholder="Search sizes: banner, discord, 16:9…" aria-label="Search sizes"></label>
+    <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="sheetbody" id="sizeList"></div>
+  <p class="hint sheetfoot">Sizes are about 1 megapixel in the platform's shape. Turn on Hires fix to reach the platform's full size.</p>
+</dialog>
+
+<!-- Model browser: LoRAs and checkpoints, with previews and trigger words read from Forge's model folders -->
+<dialog id="netDlg" class="sheet wide" aria-label="Browse LoRAs and checkpoints" data-tint="model">
+  <div class="sheethead wrap">
+    <div class="seg" id="netTabs"><button data-t="lora" class="on">LoRAs</button><button data-t="ckpt">Checkpoints</button></div>
+    <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="netSearch" type="search" placeholder="Search names and trigger words…" aria-label="Search"></label>
+    <label class="netw" title="LoRA strength. Empty: the LoRA's own suggested weight, else 1">Weight<input type="range" id="netWeightR" min="0" max="2" step="0.05" aria-label="LoRA weight"><input type="number" id="netWeight" step="0.05" min="-2" max="3" placeholder="auto"><button class="mini" id="netAuto" type="button" title="Empty the box: each LoRA's own suggested weight, else 1">Auto</button></label>
+    <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="sheetbody"><div class="chips netcats" id="netCats" role="group" aria-label="Model type"></div><div id="netGrid" class="netgrid"></div></div>
+  <p class="hint sheetfoot" id="netFoot"></p>
+</dialog>
+
+<!-- New model files whose type Studio couldn't read (app.js askSorting) -->
+<dialog id="sortDlg" class="sheet small" aria-label="Sort new models" data-tint="model">
+  <div class="sheethead"><h2>New models to sort</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody">
+    <p class="hint">Studio couldn't tell what these files are for. Pick a type for each, so they show up in the right lists. Skip leaves one unsorted and stops asking. You can change any of them later in Settings → Models, or in the corner of its card in Browse.</p>
+    <div id="sortList" class="modellist"></div>
+    <div class="row"><button class="primary" id="sortSave">Save</button><button class="ghost" data-close>Later</button></div>
+  </div>
+</dialog>
+
+<!-- Themed confirm / name box (app.js ask()), used instead of the browser's grey confirm() and prompt() -->
+<dialog id="askDlg" class="sheet small ask" aria-labelledby="askTitle">
+  <form method="dialog" class="sheetbody">
+    <h2 id="askTitle"></h2>
+    <p id="askMsg"></p>
+    <input id="askInput" type="text" maxlength="120" autocomplete="off" hidden>
+    <div class="row"><button class="primary" id="askOk" value="ok">Yes</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+
+<!-- An error in plain words (errors.js), opened from a red message or Details in the dock -->
+<dialog id="errDlg" class="sheet small ask" aria-labelledby="errTitle">
+  <form method="dialog" class="sheetbody">
+    <h2 id="errTitle"></h2>
+    <ul id="errAdvice" class="erradvice"></ul>
+    <details class="more"><summary>What Forge said</summary><pre id="errRaw" class="block"></pre></details>
+    <div class="row"><button class="primary" value="ok">Close</button><button class="ghost" type="button" id="errCopy"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
+  </form>
+</dialog>
+
+<!-- The queue (app.js drawQueue): the running job, then the waiting ones -->
+<div class="card qpop" id="queuePop" popover data-tint="queue" aria-label="Queue">
+  <h3>Queue</h3>
+  <ul id="qList" class="qlist"></ul>
+  <div class="row tight"><button class="ghost sm" id="qPause"></button><button class="ghost sm danger" id="qClear">Clear waiting</button></div>
+  <p class="hint">Each job keeps the settings, prompt and pictures from its click. Auto-save applies as it is when a job starts. A job added while incognito is on stays incognito, and so does every job that starts while it is on.</p>
+</div>
+
+<!-- A character (cards.js): put its LoRA, words, outfits and expressions into the prompt for the model type in use -->
+<div class="card charpop" id="charPop" popover data-tint="characters" aria-label="Character"></div>
+<!-- Character editor (cards.js): a <form method="dialog"> answered through dlgResult -->
+<dialog id="charDlg" class="sheet wide" aria-labelledby="charTitle" data-tint="characters">
+  <form method="dialog" class="sheetform">
+    <div class="sheethead"><h2 id="charTitle">Character</h2></div>
+    <div class="sheetbody charedit" id="charBody"></div>
+    <div class="row sheetfoot"><button class="primary" value="save">Save</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<!-- Outfit / expression sheet (cards.js): one queue job per cell, put together into one picture when all are done -->
+<dialog id="sheetDlg" class="sheet small ask" aria-labelledby="sheetTitle" data-tint="characters">
+  <form method="dialog" class="sheetbody">
+    <h2 id="sheetTitle">Sheet</h2>
+    <p class="hint" id="sheetFor"></p>
+    <span class="lbl">Outfits (rows)</span><div class="checks" id="sheetOutfits"></div>
+    <span class="lbl">Expressions (columns)</span><div class="checks" id="sheetExpr"></div>
+    <label class="lbl" for="sheetSeed">Seed (the same for every picture)</label><input type="number" id="sheetSeed" step="1">
+    <label class="switchrow"><span><b>Also keep every single picture</b><span class="hint">Off: the single pictures stay in the gallery as unsaved ones (save any you like) and are gone when Studio closes. The sheet itself is saved like any picture.</span></span><input type="checkbox" class="switch" id="sheetKeep"></label>
+    <p class="note" id="sheetSlots" hidden>Your prompt has random {a|b} slots: the pictures will differ in more than outfit and expression.</p>
+    <div class="row"><button class="primary" value="ok" id="sheetGo">Make the sheet</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<!-- Export (cards.js): tick what goes into the file -->
+<dialog id="exportDlg" class="sheet small ask" aria-labelledby="exportTitle" data-tint="share">
+  <form method="dialog" class="sheetbody">
+    <h2 id="exportTitle">Export presets and characters</h2>
+    <p class="hint">The file holds the prompts and settings of what you tick, nothing else. Model files are named, not included.</p>
+    <span class="lbl">Presets</span><div class="checks sharechecks" id="exportPresets"></div>
+    <span class="lbl">Characters</span><div class="checks sharechecks" id="exportChars"></div>
+    <div class="row"><button class="primary" value="ok">Export</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<!-- Import (cards.js): what the file holds; a name you already have gets a choice -->
+<dialog id="importDlg" class="sheet small ask" aria-labelledby="importTitle" data-tint="share">
+  <form method="dialog" class="sheetbody">
+    <h2 id="importTitle">Import</h2>
+    <p class="hint" id="importInfo"></p>
+    <ul class="importlist" id="importList"></ul>
+    <div class="row"><button class="primary" value="ok">Import</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+
+<!-- Gallery albums (app.js): add the picked pictures to an album or take them out; rename or delete an album -->
+<div class="card libmenu" id="albumMenu" popover data-tint="gallery" aria-label="Albums"></div>
+<dialog id="albumDlg" class="sheet small ask" aria-labelledby="albumTitle" data-tint="gallery">
+  <form method="dialog" class="sheetbody">
+    <h2 id="albumTitle">Album</h2>
+    <label class="lbl" for="albumName">Name</label><input id="albumName" type="text" maxlength="60" autocomplete="off">
+    <p class="hint" id="albumHint"></p>
+    <div class="row"><button class="primary" value="rename" id="albumRename">Rename</button><button class="ghost danger" value="delete" formnovalidate>Delete album</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<!-- Compare (app.js): 2-4 pictures side by side (two also with a slider), and the settings that differ -->
+<dialog id="cmpDlg" class="sheet" aria-labelledby="cmpTitle" data-tint="gallery">
+  <div class="sheethead wrap"><h2 id="cmpTitle">Compare</h2>
+    <div class="seg" id="cmpMode"><button data-v="side">Side by side</button><button data-v="slide">Slider</button></div>
+    <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody">
+    <div class="cmpgrid" id="cmpGrid"></div>
+    <div id="cmpSlide" hidden>
+      <div class="cmpbox"><img id="cmpB" alt="Picture 2"><img id="cmpA" alt="Picture 1"></div>
+      <input type="range" id="cmpCut" min="0" max="100" step="1" value="50" aria-label="How much of picture 1 shows">
+      <div class="cmpcaps" id="cmpCaps"></div>
+    </div>
+    <h3>What differs</h3>
+    <div id="cmpDiff"></div>
+  </div>
+</dialog>
+
+<!-- The ⋯ menu of the Presets and Prompt library lists: move to a folder, rename or delete a folder (app.js libMenu) -->
+<div class="card libmenu" id="libMenu" popover></div>
+<!-- Recent prompts (app.js drawRecent): the ones you generated with, as typed -->
+<div class="card libmenu recentpop" id="recentPop" popover data-tint="prompt" aria-label="Recent prompts"></div>
+<div class="card libmenu tagpop" id="tagPop" popover="manual" role="listbox" data-tint="prompt" aria-label="Tag suggestions"></div>
+
+<!-- Customize: which sections are shown -->
+<dialog id="custDlg" class="sheet small" aria-label="Customize">
+  <div class="sheethead"><h2>Customize</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody">
+    <p class="hint">Hide what you don't use. Hidden sections keep their values and still apply to your images.</p>
+    <div id="custList"></div>
+    <div class="row"><button class="ghost" id="custReset">Reset layout</button></div>
+  </div>
+</dialog>
+
+<!-- Keyboard shortcuts -->
+<dialog id="helpDlg" class="sheet small" aria-label="Keyboard shortcuts">
+  <div class="sheethead"><h2>Keyboard shortcuts</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody keys">
+    <span><kbd>Ctrl</kbd><kbd>Enter</kbd></span><span>Generate</span>
+    <span><kbd>Ctrl</kbd><kbd>Z</kbd></span><span>Undo a change to the prompt or settings (also the ↶ button next to Generate)</span>
+    <span><kbd>Ctrl</kbd><kbd>Y</kbd></span><span>Redo (or Ctrl+Shift+Z)</span>
+    <span><kbd>1</kbd>…<kbd>5</kbd></span><span>The tabs: Create, Gallery, PNG Info, CivitAI, Settings</span>
+    <span><kbd>/</kbd></span><span>Search</span>
+    <span><kbd>S</kbd></span><span>Choose a size</span>
+    <span><kbd>L</kbd></span><span>Browse LoRAs</span>
+    <span><kbd>0</kbd></span><span>Show or hide the left sidebar (on smaller screens: open or close it)</span>
+    <span><kbd>Q</kbd></span><span>The queue list</span>
+    <span><kbd>[</kbd><kbd>]</kbd></span><span>Inpaint: smaller or bigger brush</span>
+    <span><kbd>B</kbd><kbd>P</kbd><kbd>E</kbd><kbd>H</kbd></span><span>Inpaint: mask brush, color brush, eraser, move</span>
+    <span><kbd>Ctrl</kbd><kbd>Z</kbd><kbd>Y</kbd></span><span>Inpaint: undo, redo</span>
+    <span><kbd>F</kbd></span><span>Inpaint: fit the picture</span>
+    <span><kbd>Ctrl</kbd><kbd>V</kbd></span><span>Paste a picture as the start image</span>
+    <span><kbd>T</kbd></span><span>Light, dark or black</span>
+    <span><kbd>←</kbd><kbd>→</kbd></span><span>Previous or next image (when one is open)</span>
+    <span><kbd>F</kbd></span><span>Favorite the open image</span>
+    <span><kbd>C</kbd></span><span>Copy the open image's prompt</span>
+    <span><kbd>Esc</kbd></span><span>Close a window or an open panel</span>
+    <span><kbd>?</kbd></span><span>This list</span>
+    <p class="hint">Letter keys work when you're not typing in a box.</p>
+  </div>
+</dialog>
+
+<!-- Poses (poses.js): the library, copy a pose from a picture, and a skeleton editor -->
+<dialog id="poseDlg" class="sheet wide" aria-label="Poses" data-tint="prompt">
+  <div class="sheethead wrap">
+    <div class="seg" id="poseTabs"><button data-t="lib" class="on">Pose library</button><button data-t="copy">Copy from a picture</button><button data-t="draw">Draw a skeleton</button></div>
+    <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="poseSearch" type="search" placeholder="Search poses…" aria-label="Search poses"></label>
+    <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="sheetbody" data-pane="lib">
+    <div class="posebar">
+      <div class="seg" id="poseCats"></div>
+      <div class="seg" id="poseForm" title="Tags for Anima and Illustrious, sentences for Krea 2"><button data-f="auto">Auto</button><button data-f="tags">Tags</button><button data-f="text">Sentences</button></div>
+    </div>
+    <div id="poseList" class="poselist"></div>
+  </div>
+  <div class="sheetfoot posefoot" data-pane="lib">
+    <div class="row" id="poseSlotRow" hidden><span class="hint" id="poseSlotText"></span>
+      <div class="seg" id="poseSlotSeg"><button data-v="replace">Replace it</button><button data-v="add">Add, keep it</button></div></div>
+    <div class="row between">
+      <span class="row tight"><button class="ghost sm" id="poseNew">+ New pose</button><button class="ghost sm" id="poseReset" title="Bring back the built-in list">Reset</button></span>
+      <span class="row tight"><button class="ghost sm" id="poseClear">Clear ticks</button><button class="primary sm" id="poseRandom" title="Makes a {a|b|c} slot: each image picks one of the ticked poses"></button></span>
+    </div>
+    <p class="hint">Click a pose to add it to the prompt. Tick several, then “Random”: each image picks one of them.</p>
+  </div>
+  <div class="sheetbody" data-pane="copy" hidden>
+    <div class="poseref">
+      <label class="drop" id="poseRefDrop" title="Choose or drop a picture"><input type="file" accept="image/*" hidden><img id="poseRefImg" alt="Pose picture" hidden><span><svg class="i"><use href="#i-image"/></svg>Choose or drop a picture with the pose</span></label>
+      <img id="poseRefMap" class="cnmap" alt="The skeleton ControlNet found" hidden>
+    </div>
+    <div id="poseHow" class="posehow"></div>
+  </div>
+  <div class="sheetbody" data-pane="draw" hidden>
+    <div class="skelwrap"><canvas id="skel" aria-label="Pose skeleton: drag the dots"></canvas></div>
+    <div class="row"><button class="ghost sm" id="skelReset">Reset</button><button class="ghost sm" id="skelMirror">Mirror</button></div>
+    <p class="hint">Drag the dots to pose the figure (her right side is on your left). The shape follows the Size section. It goes into ControlNet unit 1 as a ready skeleton.</p>
+    <div id="skelHow" class="posehow"></div>
+  </div>
+</dialog>
+
+<dialog id="lightbox" aria-label="Image" data-tint="gallery">
+  <div class="lb">
+    <div class="lbstage">
+      <img id="lbImg" alt="">
+      <video id="lbVid" controls loop autoplay muted playsinline hidden></video>
+      <button class="lbnav prev" id="lbPrev" aria-label="Previous image"><svg class="i"><use href="#i-left"/></svg></button>
+      <button class="lbnav next" id="lbNext" aria-label="Next image"><svg class="i"><use href="#i-right"/></svg></button>
+      <span class="lbcount" id="lbCount"></span>
+    </div>
+    <div class="lbside">
+      <div class="lbhead"><div><b id="lbTitle"></b><div class="hint" id="lbMeta"></div></div>
+        <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <p class="note" id="lbUnsaved" hidden>Not saved yet. It disappears when Studio closes.</p>
+      <div class="row">
+        <button class="primary" id="lbSave" hidden><svg class="i"><use href="#i-save"/></svg>Save</button>
+        <button class="ghost" id="lbFav"></button>
+        <button class="ghost" id="lbUse">Use prompt</button>
+        <button class="ghost" id="lbSeed">Use prompt + seed</button>
+        <button class="ghost" id="lbAll" title="Model, sampler, steps, CFG, seed, size, hires fix, ADetailer and the prompt">Use all settings</button>
+        <button class="ghost" id="lbVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
+        <button class="ghost" id="lbUp" hidden title="A copy twice as big, made by Forge's upscaler (the one chosen in Hires fix). The picture stays the same, only bigger.">Upscale ×2</button>
+      </div>
+      <div class="row sendto"><span class="hint">Use in</span><button class="ghost" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></div>
+      <!-- a video's exports (video.js): saved next to it and listed here -->
+      <div class="lbvideo" id="lbVideo" data-tint="video" hidden>
+        <div class="fieldhead"><span>Export</span><span class="hint">saved next to the video</span></div>
+        <div class="seg" id="exKind"><button data-v="gif">GIF</button><button data-v="webp">WebP</button><button data-v="mp4">MP4</button></div>
+        <div class="two">
+          <div><label class="lbl" for="exSize">Size</label><select id="exSize"></select></div>
+          <div><label class="lbl" for="exFps">Frames per second</label><select id="exFps"><option>8</option><option>12</option><option>16</option></select></div>
+          <div class="excrop"><label class="lbl" for="exAt">Keep</label><select id="exAt" title="When the size has another shape than the clip, this part is kept"><option value="top">The top</option><option value="middle">The middle</option><option value="bottom">The bottom</option></select></div>
+        </div>
+        <p class="hint" id="exNote"></p>
+        <div class="row"><button class="primary sm" id="exGo">Export</button></div>
+        <ul class="exlist" id="exList"></ul>
+      </div>
+      <div class="fieldhead"><span>Prompt</span><button class="mini" id="lbCopy"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
+      <p id="lbPrompt" class="block"></p>
+      <details class="more"><summary>All settings</summary><pre id="lbInfo" class="block"></pre><button class="mini" id="lbInfoOpen">Open in PNG Info</button></details>
+      <div class="row">
+        <button class="ghost" id="lbOpen"><svg class="i"><use href="#i-folder"/></svg>Show in folder</button>
+        <button class="ghost" id="lbBg" title="Settings → Appearance: this picture behind the page"><svg class="i"><use href="#i-image"/></svg>Use as background</button>
+        <button class="ghost danger" id="lbForget" title="Removes it from this gallery only.">Remove from gallery</button>
+      </div>
+      <p class="hint" id="lbFile"></p>
+    </div>
+  </div>
+</dialog>
+
+<!-- CivitAI model details (civitai.js) -->
+<dialog id="cvDlg" class="drawer" aria-label="Model details" data-tint="civitai">
+  <div class="sheethead"><div class="cvdtitle"><b id="cvdName"></b><span class="hint" id="cvdBy"></span></div>
+    <a class="mini" id="cvdLink" target="_blank" rel="noopener noreferrer">Open on CivitAI</a>
+    <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody" id="cvdBody"></div>
+</dialog>
+
+<!-- CivitAI downloads: a popover, so it also shows above the details drawer -->
+<div class="card cvtray" id="cvTray" popover="manual" data-tint="civitai"><div class="cardhead"><h2>Downloads</h2><button class="mini" id="cvTrayHide">Hide</button></div><div id="cvJobs"></div></div>
+
+<div id="toasts" popover="manual" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+<script src="extensions.js"></script>
+<script type="module" src="errors.js"></script>
+<script type="module" src="inpaint.js"></script>
+<script type="module" src="poses.js"></script>
+<script type="module" src="pnginfo.js"></script>
+<script type="module" src="civitai.js"></script>
+<script type="module" src="video.js"></script>
+<script type="module" src="undo.js"></script>
+<script type="module" src="recent.js"></script>
+<script type="module" src="prompttools.js"></script>
+<script type="module" src="cards.js"></script>
+<script type="module" src="autoext.js"></script>
+<script type="module" src="corrupt.js"></script>
+</body>
+</html>

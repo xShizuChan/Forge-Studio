@@ -1,0 +1,73 @@
+{
+  "settings": {
+    "filenamePattern": "[date] [seed]",
+    "replaceAction": "Number Suffix",
+    "welcome": true
+  },
+  "presets": [
+    {
+      "name": "Starter – SDXL / Illustrious / NoobAI",
+      "arch": "xl",
+      "sampler": "Euler a",
+      "scheduler": "Automatic",
+      "steps": 24,
+      "cfg": 4.5,
+      "hr": false,
+      "width": 832,
+      "height": 1216,
+      "prompt": "masterpiece, best quality, a red fox sitting in a snowy forest, soft morning light, detailed fur",
+      "negative": "lowres, worst quality, low quality, bad anatomy, bad hands, blurry, watermark, text"
+    },
+    {
+      "name": "Starter – SD 1.5",
+      "arch": "sd",
+      "sampler": "Euler a",
+      "scheduler": "Automatic",
+      "steps": 32,
+      "cfg": 6,
+      "hr": false,
+      "width": 512,
+      "height": 768,
+      "prompt": "a cozy cottage in a flower meadow, soft morning light, warm colors, detailed, high quality",
+      "negative": "lowres, worst quality, low quality, bad anatomy, bad hands, blurry, watermark, text"
+    },
+    {
+      "name": "Starter – Flux.1",
+      "arch": "flux",
+      "sampler": "Euler",
+      "scheduler": "Beta",
+      "steps": 20,
+      "cfg": 1,
+      "shift": 3,
+      "hr": false,
+      "width": 1024,
+      "height": 1024,
+      "prompt": "A lighthouse on a rocky coast at sunset, waves breaking on the rocks, warm golden light, a calm photograph.",
+      "negative": ""
+    },
+    {
+      "name": "Starter – Anima",
+      "arch": "anima",
+      "sampler": "ER SDE",
+      "scheduler": "Beta",
+      "steps": 32,
+      "cfg": 4,
+      "shift": 3,
+      "hr": false,
+      "width": 832,
+      "height": 1216,
+      "prompt": "masterpiece, best quality, anime coloring, 1girl, solo, smile, school uniform, cherry blossoms, park, soft lighting",
+      "negative": "lowres, worst quality, low quality, bad anatomy, bad hands, blurry, watermark, text"
+    }
+  ],
+  "prompts": [],
+  "history": [],
+  "albums": [],
+  "typeExtras": {},
+  "modelTags": {},
+  "folders": {
+    "presets": [],
+    "prompts": []
+  },
+  "characters": []
+}

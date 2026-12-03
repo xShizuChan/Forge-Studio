@@ -13,6 +13,9 @@ export const EXTENSIONS = {
   couple: { name: 'Forge Couple', repo: 'Haoming02/sd-forge-couple', about: 'gives each part of the picture its own prompt, so two characters don’t mix' },
   layerdiffuse: { name: 'LayerDiffuse', repo: 'lllyasviel/sd-forge-layerdiffuse', about: 'makes pictures with a see-through background' },
   detaildaemon: { name: 'Detail Daemon', repo: 'muerrilla/sd-webui-detail-daemon', about: 'adds fine detail (or takes it away) during sampling' },
+  rembg: { name: 'Rembg', repo: 'AUTOMATIC1111/stable-diffusion-webui-rembg', about: 'cuts the background out of a picture (Remove background)' },
+  tagger: { name: 'WD14 Tagger', repo: 'hirorohi03/stable-diffusion-webui-wd14-tagger', about: 'looks at a picture and lists what is in it as tags',
+    warn: 'Heads-up: this extension asks for an older version of a helper package (OpenCV) than this Forge uses. Forge puts its own version back every time it starts, so starting Forge can take longer while the tagger is installed. To undo, delete the folder named above and restart Forge.' },
 };
 export function extInfo(id) {
   if (typeof id !== 'string' || !Object.hasOwn(EXTENSIONS, id)) return null;
@@ -65,7 +68,7 @@ function download(p, file) {
 export function installState(forgeDir) {
   const ext = path.join(forgeDir, 'extensions');
   let names = []; try { names = dirs(ext); } catch {}
-  const list = Object.fromEntries(Object.keys(EXTENSIONS).map(id => { const x = extInfo(id); return [id, { name: x.name, repo: x.repo, folder: x.folder, about: x.about, present: presentAs(names, x.folder) }]; }));
+  const list = Object.fromEntries(Object.keys(EXTENSIONS).map(id => { const x = extInfo(id); return [id, { name: x.name, repo: x.repo, folder: x.folder, about: x.about, warn: x.warn, present: presentAs(names, x.folder) }]; }));
   return { dir: ext, busy, done: [...done], list };
 }
 

@@ -56,12 +56,14 @@
     <button data-view="create" data-tint="create" class="on">Create</button>
     <button data-view="gallery" data-tint="gallery">Gallery</button>
     <button data-view="pnginfo" data-tint="pnginfo" title="Read the settings stored in a picture">PNG Info</button>
+    <button data-view="cutout" data-tint="cutout" title="Remove the background from any picture, then touch it up by hand">Cutout</button>
     <button data-view="civitai" data-tint="civitai" title="Find and download models from CivitAI">CivitAI</button>
     <button data-view="settings" data-tint="settings">Settings</button>
   </nav>
   <span id="forgeStatus" class="status" role="button" tabindex="0" title="Forge: open its settings">connecting…</span>
   <button class="icon ghost" id="hdrRefresh" title="Refresh: read Forge’s models, LoRAs and VAEs again (after adding files)" aria-label="Refresh Forge’s lists" disabled><svg class="i"><use href="#i-refresh"/></svg></button>
-  <button class="ghost sm" id="hdrRestart" title="Restart Forge (like Forge’s “Reload UI”: loads new extensions and settings)" disabled>Restart</button>
+  <button class="ghost sm" id="sRestart" hidden title="Starts Studio again, and the Forge it started. Loads Studio’s newest files after an update.">Restart Studio</button>
+  <button class="ghost sm" id="hdrRestart" title="Restart Forge (like Forge’s “Reload UI”: loads new extensions and settings)" disabled>Restart Forge</button>
   <button class="ghost sm power" id="forgePower" disabled title="Start or stop Forge"><svg class="i"><use href="#i-power"/></svg><span>Start Forge</span></button>
   <button class="icon ghost" id="helpBtn" title="Keyboard shortcuts  ( ? )" aria-label="Keyboard shortcuts">?</button>
   <button class="icon ghost" id="incogBtn" aria-pressed="false" aria-label="Incognito" title="Incognito: Studio remembers nothing new"><svg class="i"><use href="#i-incog"/></svg></button>
@@ -152,7 +154,18 @@
       <div class="card initcard" id="initCard" data-tint="img2img">
         <div class="fieldhead"><span id="initTitle">Start image</span><span class="hint" id="initInfo"></span>
           <label class="mini" title="Choose a different picture"><input type="file" accept="image/*" hidden><svg class="i"><use href="#i-image"/></svg>Choose…</label>
+          <button class="mini" id="ipExpand" title="Make the picture bigger by drawing more around it">Expand…</button>
           <button class="mini" id="initClear" title="Remove the start image"><svg class="i"><use href="#i-x"/></svg>Remove</button></div>
+        <!-- Expand (inpaint.js): the sides to add and how much -->
+        <div class="card libmenu upmenu" id="ipExpandPop" popover data-tint="img2img" aria-label="Expand the picture">
+          <h3>Add to</h3>
+          <div class="checks"><label><input type="checkbox" data-side="l">Left</label><label><input type="checkbox" data-side="r">Right</label><label><input type="checkbox" data-side="t">Top</label><label><input type="checkbox" data-side="b">Bottom</label></div>
+          <label class="lbl" for="ipExpandPx">How much</label><select id="ipExpandPx"><option value="128">128 px</option><option value="256">256 px</option><option value="384">384 px</option><option value="512">512 px</option></select>
+          <p class="hint" id="ipExpandSize"></p>
+          <p class="hint" id="ipExpandNote" hidden>The mask and color you painted are cleared.</p>
+          <p class="hint" id="ipExpandHow">Works best when the prompt describes the whole scene. If the new part doesn't match, try again or lower Denoise a little.</p>
+          <button class="primary" id="ipExpandGo">Expand</button>
+        </div>
         <div class="iptools" id="ipTools">
           <div class="seg" id="ipToolSeg">
             <button data-tool="mask" title="Mask brush: paint over the part to redo  ( B )"><svg class="i"><use href="#i-brush"/></svg>Mask</button>
@@ -184,7 +197,7 @@
       </div>
 
       <div class="card promptcard">
-        <div class="fieldhead" data-tint="prompt"><label for="prompt">Prompt</label><span class="hint" id="promptCount"></span>
+        <div class="fieldhead" data-tint="prompt"><label for="prompt">Prompt</label><span class="hint" id="promptCount" title="A random slot is {a|b|c} in your prompt: each picture picks one of them. See Dynamic Prompts."></span>
           <button class="mini" id="savedBtn" title="Your saved prompts: save the one on screen, or load one"><svg class="i"><use href="#i-folder"/></svg>Saved</button>
           <button class="mini" id="recentBtn" popovertarget="recentPop" title="Prompts you generated with lately"><svg class="i"><use href="#i-last"/></svg>Recent</button>
           <button class="mini" id="copyPrompt" title="Copy the prompt"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
@@ -195,7 +208,6 @@
         <div class="row between">
           <span class="row tight"><button class="ghost sm" id="loraBtn" title="Browse your LoRAs and insert one  ( L )"><svg class="i"><use href="#i-search"/></svg>Add a LoRA…</button>
             <button class="ghost sm" id="poseBtn" title="Pick poses, make a random pose slot, or copy a pose from a picture"><svg class="i"><use href="#i-pose"/></svg>Poses…</button></span>
-          <span class="hint"><code>{a|b|c}</code> picks one at random for each image</span>
         </div>
         <div class="fieldhead" data-tint="negative"><label for="negative">Negative prompt</label><span class="hint">things to keep out</span></div>
         <textarea id="negative" data-k="negative" data-tint="negative" data-tags rows="4" spellcheck="false" placeholder="Optional"></textarea>
@@ -207,17 +219,21 @@
           <video id="previewVid" muted loop autoplay playsinline hidden title="Click to open"></video>
           <div id="previewEmpty" class="placeholder"><svg class="i"><use href="#i-spark"/></svg><b>Your picture appears here</b><span id="previewSize"></span></div>
           <span class="badge" id="previewBadge" hidden>Unsaved</span>
+          <button class="lbnav prev" id="pvPrev" hidden aria-label="Previous picture" title="Previous picture (←)"><svg class="i"><use href="#i-left"/></svg></button>
+          <button class="lbnav next" id="pvNext" hidden aria-label="Next picture" title="Next picture (→)"><svg class="i"><use href="#i-right"/></svg></button>
         </div>
         <div class="row between previewbar">
           <span class="hint" id="previewInfo"></span>
-          <span class="row tight sendto" id="pvSend"><span class="hint">Use in</span><button class="ghost sm" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost sm" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost sm" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost sm" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost sm" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost sm vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></span>
+          <span class="row tight sendto" id="pvSend"><span class="hint">Use in</span><button class="ghost sm" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost sm" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost sm" data-send="expand" title="Make the picture bigger by drawing more around it">Expand</button><button class="ghost sm" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost sm" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost sm" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost sm vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></span>
           <span class="row tight sendto" id="pvVaryRow" hidden><span class="hint">Vary</span><button class="ghost sm" data-vary="subtle" title="A close copy with small changes: this picture redrawn lightly, same prompt and settings">Subtle</button><button class="ghost sm" data-vary="strong" title="The same idea redrawn freely: new pose and details, same prompt and settings">Strong</button><button class="ghost sm" data-vary="remix" title="Opens Image → Image with this picture and its settings, ready for a new prompt">Remix</button></span>
+          <span class="row tight sendto" id="pvFixRow" hidden><span class="hint">Fix</span><button class="ghost sm" data-fix="face" title="Redraws only the face in more detail, with ADetailer's Face settings. The rest of the picture stays as it is. Makes a new picture.">Face</button><button class="ghost sm" data-fix="hands" title="Redraws only the hands in more detail, with ADetailer's Hands settings. The rest of the picture stays as it is. Makes a new picture.">Hands</button></span>
           <span class="row tight">
             <button class="primary sm" id="pvRedraw" hidden title="Your own settings and prompt come back, with this picture as the start image"></button>
             <button class="ghost sm" id="pvVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
             <button class="ghost sm" id="pvFinish" hidden title="Makes this draft again in full: same seed and settings, with the Hires fix and ADetailer it left out">Finish</button>
-            <button class="ghost sm" id="pvUp" hidden title="A copy twice as big, made by Forge's upscaler (the one chosen in Hires fix). The picture stays the same, only bigger.">Upscale ×2</button>
-            <button class="ghost sm" id="pvSaveAll" hidden></button>
+            <button class="ghost sm" id="pvUp" hidden title="A bigger copy made by Forge's upscaler. The picture stays the same, only bigger.">Upscale</button><button class="ghost sm" id="pvUpMore" hidden aria-label="Upscale choices" title="Pick the upscaler and how much bigger">▾</button>
+            <button class="ghost sm" id="pvCut" hidden title="Cuts the subject out: a new picture with a see-through background (Forge’s Rembg extension). The picture itself stays as it is.">Remove background</button><button class="ghost sm" id="pvCutMore" hidden aria-label="Background remover choices" title="Pick what the background remover is best at">▾</button>
+            <button class="ghost sm danger" id="pvClearUnsaved" hidden title="Deletes every picture that is not saved yet. They were never saved to your folder, so they are gone for good."></button><button class="ghost sm" id="pvGrid" hidden title="Puts every unsaved picture into one grid picture and saves it. The single pictures stay as they are."></button><button class="ghost sm" id="pvSaveAll" hidden></button>
             <button class="primary sm" id="pvSave" hidden><svg class="i"><use href="#i-save"/></svg>Save</button>
           </span>
         </div>
@@ -602,6 +618,8 @@
       <button class="ghost sm danger" id="gClearUnsaved" hidden title="Picks every unsaved picture so you can delete them. Nothing is deleted until you press Delete."></button>
       <label class="gsize" title="Thumbnail size"><svg class="i"><use href="#i-image"/></svg><input type="range" id="gSize" min="120" max="480" step="10" aria-label="Thumbnail size"></label>
       <button class="ghost" id="gSelect" aria-pressed="false" title="Pick several pictures: favorite, put in an album, compare, export or delete them together"><svg class="i"><use href="#i-check"/></svg>Select</button>
+      <button class="ghost" id="gCull" title="Go through these pictures one at a time and sort them fast: K keeps, X rejects. Nothing is deleted until you say so.">Cull</button>
+      <button class="ghost" id="gImport" title="Add pictures from another folder, like Forge's own output folder, to this gallery. The files stay where they are.">Import…</button>
       <button class="ghost" id="gOpen"><svg class="i"><use href="#i-folder"/></svg>Open folder</button>
     </div>
     <div class="gtools gfilters" id="gFilters" hidden>
@@ -622,10 +640,33 @@
       <button class="ghost sm" id="selAlbum">Album…</button>
       <button class="ghost sm" id="selCmp" title="2 to 4 pictures, no videos">Compare</button>
       <button class="ghost sm" id="selFinish" title="Makes each picked draft again in full, one job each: same seed and settings, with the Hires fix and ADetailer it left out">Finish drafts</button>
+      <button class="ghost sm" id="selGrid" title="Puts the picked pictures into one grid picture and saves it (no videos)">Save as grid</button>
       <button class="ghost sm" id="selExport" title="Copy the files into a folder">Export…</button>
       <button class="ghost sm" id="selForget" title="The files stay in your folder">Remove from gallery</button>
       <button class="ghost sm danger" id="selDelete" title="Delete the picked pictures: saved ones go to the Recycle Bin, unsaved ones are gone for good">Delete…</button>
       <button class="primary sm" id="selDone">Done</button>
+    </div>
+  </section>
+
+  <!-- CUTOUT (cutout.js): any picture, background removed by Forge's Rembg and/or erased and restored by hand -->
+  <section id="cutout" class="view" data-tint="cutout">
+    <div class="pi">
+      <div class="card pileft">
+        <label class="drop pidrop codrop" id="coDrop" title="Choose or drop a picture"><input type="file" accept="image/*" hidden><img id="coImg" alt="The original picture" hidden>
+          <span><svg class="i"><use href="#i-image"/></svg><b>Drop, paste (Ctrl+V) or choose a picture</b>Any PNG, JPEG or WebP, made in Forge or not</span></label>
+        <div id="coSide" hidden>
+          <label class="lbl" for="coModel">Best for</label><select id="coModel"></select>
+          <div id="coInstall" hidden><p class="note">This Forge has no background remover. The Rembg extension adds it (you can still erase by hand).</p><button class="primary sm extInstall" type="button" data-ext="rembg">Install Rembg</button></div>
+          <div class="row"><button class="primary" id="coGo">Remove background</button></div>
+          <div class="fieldhead"><span>Touch up by hand</span></div>
+          <div class="row tight"><button class="ghost sm on" data-brush="erase" aria-pressed="true">Erase</button><button class="ghost sm" data-brush="restore" aria-pressed="false" title="Paints the original picture back">Restore</button>
+            <label class="hint" for="coSize">Brush</label><input type="range" id="coSize" min="4" max="200" value="40"></div>
+          <div class="row tight"><button class="ghost sm" id="coUndo" title="Ctrl+Z">Undo</button><button class="ghost sm" id="coReset" title="Back to the original picture">Start over</button><button class="ghost sm danger" id="coClear">Clear</button></div>
+          <div class="row"><button class="primary" id="coSave">Save to gallery</button><button class="ghost" id="coDownload">Download PNG</button></div>
+        </div>
+      </div>
+      <div class="card cobox"><div class="empty" id="coEmpty"><svg class="i"><use href="#i-image"/></svg><b>Drop a picture to cut it out</b><span>Remove background cuts the subject out (Forge's Rembg). Then paint with Erase to clean up what is left, or Restore to bring parts back.</span></div>
+        <div class="cowrap"><canvas id="coCanvas" hidden></canvas><div id="coRing" hidden></div></div></div>
     </div>
   </section>
 
@@ -638,6 +679,7 @@
         <div id="piActions" hidden>
           <div class="row"><button class="primary" id="piUseAll" title="Prompt, model, sampler, steps, CFG, seed, size, hires fix and ADetailer go into Create">Use all settings</button>
             <button class="ghost" id="piUsePrompt">Use prompt only</button></div>
+          <div class="row"><button class="ghost" id="piDescribe" title="Asks Forge's WD14 Tagger what is in the picture, as tags you can use as a prompt">Describe this picture</button></div>
           <div class="row sendto"><span class="hint">Send picture to</span><button class="ghost sm" data-pisend="img2img">Image → Image</button><button class="ghost sm" data-pisend="inpaint">Inpaint</button><button class="ghost sm" data-pisend="video" title="Bring this picture to life (Video)">Animate</button>
             <button class="ghost sm danger" id="piClear" title="Remove the picture">Clear</button></div>
         </div>
@@ -745,6 +787,12 @@
         <p class="hint">Export makes a file with the presets and character cards you tick: a backup, or something to give a friend. Import reads only presets and character cards from such a file, never settings, keys, folders on your PC or pictures.</p>
         <div class="row"><button class="ghost" id="shareExport">Export…</button><button class="ghost" id="shareImport">Import…</button><input type="file" id="shareFile" accept=".json,application/json" hidden></div>
       </details>
+      <details class="card narrow sset" data-tint="share" data-sec="s-backups" open>
+        <summary><h2>Backups</h2></summary>
+        <p class="hint">Once a day, before the first change, Studio keeps a copy of your presets, saved prompts, character cards and settings. The last 14 are kept. Pictures are not in them, and nothing made in incognito.</p>
+        <div id="sBackups" class="bklist"></div>
+        <div class="row"><button class="ghost" id="sBackupNow">Back up now</button><button class="ghost" id="sBackupOpen">Open backup folder</button></div>
+      </details>
     </div>
     <div class="stab" data-tab="look" hidden>
       <details class="card narrow sset" id="sBg" data-tint="appearance" data-sec="s-look" open>
@@ -820,6 +868,9 @@
         <label class="lbl" for="sCivKey">API key</label>
         <div class="row tight"><input id="sCivKey" type="password" autocomplete="off" spellcheck="false" placeholder="Not set"><button class="primary" id="sCivSave">Save key</button><button class="ghost danger" id="sCivClear">Remove</button></div>
         <p class="hint" id="sCivState"></p>
+        <label class="switchrow"><span><b>Look for new versions of my models once a day</b><span class="hint">Studio reads each checkpoint and LoRA file once to work out its fingerprint, then asks civitai.com whether a newer version exists. Only the fingerprints are sent, not your API key. The first check can take several minutes. Nothing is downloaded by itself.</span></span><input type="checkbox" class="switch" id="sCivUpd"></label>
+        <p class="hint" id="sCivUpdState"></p>
+        <div class="row"><button class="ghost" id="sCivUpdCheck">Check now</button></div>
       </details>
     </div>
     <div class="stab" data-tab="about" hidden>
@@ -996,6 +1047,14 @@
     <div class="row"><button class="primary" value="rename" id="albumRename">Rename</button><button class="ghost danger" value="delete" formnovalidate>Delete album</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
   </form>
 </dialog>
+<!-- Cull (app.js cullEnd): what the marks will do, asked once on the way out -->
+<dialog id="cullDlg" class="sheet small ask" aria-labelledby="cullTitle" data-tint="gallery">
+  <form method="dialog" class="sheetbody">
+    <h2 id="cullTitle">Done sorting?</h2>
+    <p id="cullSum"></p>
+    <div class="row"><button class="primary" value="apply">Apply</button><button class="ghost" value="back" autofocus>Keep sorting</button><button class="ghost" value="drop">Leave without changing anything</button></div>
+  </form>
+</dialog>
 <!-- Compare (app.js): 2-4 pictures side by side (two also with a slider), and the settings that differ -->
 <dialog id="cmpDlg" class="sheet" aria-labelledby="cmpTitle" data-tint="gallery">
   <div class="sheethead wrap"><h2 id="cmpTitle">Compare</h2>
@@ -1062,6 +1121,7 @@
     <span><kbd>←</kbd><kbd>→</kbd></span><span>Previous or next image (when one is open)</span>
     <span><kbd>F</kbd></span><span>Favorite the open image</span>
     <span><kbd>C</kbd></span><span>Copy the open image's prompt</span>
+    <span><kbd>K</kbd><kbd>X</kbd><kbd>Z</kbd></span><span>Cull (Gallery): K keep, X reject, Z undo, ← → look without deciding</span>
     <span><kbd>Esc</kbd></span><span>Close a window or an open panel</span>
     <span><kbd>?</kbd></span><span>This list</span>
     <p class="hint">Letter keys work when you're not typing in a box.</p>
@@ -1114,6 +1174,8 @@
       <button class="lbnav prev" id="lbPrev" aria-label="Previous image"><svg class="i"><use href="#i-left"/></svg></button>
       <button class="lbnav next" id="lbNext" aria-label="Next image"><svg class="i"><use href="#i-right"/></svg></button>
       <span class="lbcount" id="lbCount"></span>
+      <span class="cullmark" id="cullMark" hidden></span>
+      <div class="cullbar" id="cullBar" hidden><b id="cullCount"></b><button class="primary" id="cullKeep">Keep (K)</button><button class="ghost danger" id="cullReject">Reject (X)</button><button class="ghost" id="cullUndo">Undo (Z)</button><button class="ghost" id="cullDone">Done</button></div>
     </div>
     <div class="lbside">
       <div class="lbhead"><div><b id="lbTitle"></b><div class="hint" id="lbMeta"></div></div>
@@ -1126,11 +1188,12 @@
         <button class="ghost" id="lbSeed">Use prompt + seed</button>
         <button class="ghost" id="lbAll" title="Model, sampler, steps, CFG, seed, size, hires fix, ADetailer and the prompt">Use all settings</button>
         <button class="ghost" id="lbVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
-        <button class="ghost" id="lbUp" hidden title="A copy twice as big, made by Forge's upscaler (the one chosen in Hires fix). The picture stays the same, only bigger.">Upscale ×2</button>
+        <button class="ghost" id="lbUp" hidden title="A bigger copy made by Forge's upscaler. The picture stays the same, only bigger.">Upscale</button><button class="ghost" id="lbUpMore" hidden aria-label="Upscale choices" title="Pick the upscaler and how much bigger">▾</button><button class="ghost" id="lbCut" hidden title="Cuts the subject out: a new picture with a see-through background (Forge’s Rembg extension). The picture itself stays as it is.">Remove background</button><button class="ghost" id="lbCutMore" hidden aria-label="Background remover choices" title="Pick what the background remover is best at">▾</button>
         <button class="ghost" id="lbFinish" hidden title="Makes this draft again in full: same seed and settings, with the Hires fix and ADetailer it left out">Finish</button>
       </div>
-      <div class="row sendto"><span class="hint">Use in</span><button class="ghost" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></div>
+      <div class="row sendto"><span class="hint">Use in</span><button class="ghost" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost" data-send="expand" title="Make the picture bigger by drawing more around it">Expand</button><button class="ghost" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></div>
       <div class="row sendto" id="lbVaryRow" hidden><span class="hint">Vary</span><button class="ghost" data-vary="subtle" title="A close copy with small changes: this picture redrawn lightly, same prompt and settings">Subtle</button><button class="ghost" data-vary="strong" title="The same idea redrawn freely: new pose and details, same prompt and settings">Strong</button><button class="ghost" data-vary="remix" title="Opens Image → Image with this picture and its settings, ready for a new prompt">Remix</button></div>
+      <div class="row sendto" id="lbFixRow" hidden><span class="hint">Fix</span><button class="ghost" data-fix="face" title="Redraws only the face in more detail, with ADetailer's Face settings. The rest of the picture stays as it is. Makes a new picture.">Face</button><button class="ghost" data-fix="hands" title="Redraws only the hands in more detail, with ADetailer's Hands settings. The rest of the picture stays as it is. Makes a new picture.">Hands</button></div>
       <!-- a video's exports (video.js): saved next to it and listed here -->
       <div class="lbvideo" id="lbVideo" data-tint="video" hidden>
         <div class="fieldhead"><span>Export</span><span class="hint">saved next to the video</span></div>
@@ -1158,6 +1221,22 @@
   </div>
   <!-- Use as preview: the models this picture was made with (app.js); inside the dialog, so it is not behind it -->
   <div class="card libmenu" id="pvMenu" popover data-tint="gallery" aria-label="Models in this picture"></div>
+  <!-- Upscale choices (app.js openUp): moved next to the button that opens it (inside this dialog, or the page) -->
+  <div class="card libmenu upmenu" id="upMenu" popover data-tint="gallery" aria-label="Upscale choices">
+    <h3>Upscale</h3>
+    <label class="lbl" for="upName">Upscaler</label><select id="upName"></select>
+    <span class="lbl">How much bigger</span><div class="seg" id="upScale"><button data-v="1.5">×1.5</button><button data-v="2">×2</button><button data-v="3">×3</button><button data-v="4">×4</button></div>
+    <p class="hint" id="upSize"></p>
+    <button class="primary" id="upGo">Upscale</button>
+  </div>
+  <div class="card libmenu upmenu" id="cutMenu" popover data-tint="gallery" aria-label="Background remover choices">
+    <h3>Remove background</h3>
+    <label class="lbl" for="cutModel">Best for</label><select id="cutModel"></select>
+    <p class="hint">The first time, Forge downloads that model (about 170 MB) unless it already has it.</p>
+    <div id="cutInstall" hidden><p class="note">This Forge has no background remover. The Rembg extension adds it.</p><button class="primary sm extInstall" type="button" data-ext="rembg">Install Rembg</button></div>
+    <button class="primary" id="cutGo">Remove background</button>
+    <button class="ghost sm" id="cutHand" title="Opens the Cutout tab with this picture: remove the background there and touch it up with a brush">Touch up by hand…</button>
+  </div>
 </dialog>
 
 <!-- CivitAI model details (civitai.js) -->
@@ -1179,6 +1258,7 @@
 <script type="module" src="inpaint.js"></script>
 <script type="module" src="poses.js"></script>
 <script type="module" src="pnginfo.js"></script>
+<script type="module" src="cutout.js"></script>
 <script type="module" src="civitai.js"></script>
 <script type="module" src="video.js"></script>
 <script type="module" src="undo.js"></script>
@@ -1189,5 +1269,6 @@
 <script type="module" src="cards.js"></script>
 <script type="module" src="autoext.js"></script>
 <script type="module" src="corrupt.js"></script>
+<script type="module" src="cull.js"></script>
 </body>
 </html>

@@ -3,26 +3,27 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget } from './server.mjs';
+import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk } from './server.mjs';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
-import { dilate, buildMask, sketchGrow } from './public/inpaint.js';
+import { dilate, buildMask, sketchGrow, expandPlan } from './public/inpaint.js';
 import { BUILTIN_POSES, POSE_CATS, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
-import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize } from './public/pnginfo.js';
-import { allowedUrl, safeName, inside, sdVersion, isMature } from './civitai.mjs';
+import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize, tagsToPrompt } from './public/pnginfo.js';
+import { allowedUrl, safeName, inside, sdVersion, isMature, newerOf, checkUpdates } from './civitai.mjs';
 import { explainError } from './public/errors.js';
 import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
 import { findLoras, setLoraWeight, removeLora, tagWord, tagInsert, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
 import * as GF from './public/galfilter.js';
 import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells, whoIn } from './public/cards.js';
 import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
-import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, isForge, forgePython, killList, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
+import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, isForge, forgePython, killList, withChildren, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
 import zlib from 'node:zlib';
 import { EXTENSIONS, extInfo, presentAs } from './extinstall.mjs';
 import { autoScripts, argKind, autoArgs, slugOf, compat, worksWith } from './public/autoext.js';
 import { pictureStats, brokenLook, shrink } from './public/corrupt.js';
+import { makeCull } from './public/cull.js';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
 assert.equal(fillTokens('[date] [time] [seed]', t), '2026-11-29 09-05-07 42');
@@ -578,10 +579,16 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   const procs = [{ pid: 10, ppid: 1, created: 500 }, { pid: 11, ppid: 10, created: 501 }, { pid: 12, ppid: 10, created: 400 }, { pid: 13, ppid: 99, created: 600 }];
   assert.deepEqual(killList(procs, 10), [10, 11]); // 12 is older than 10: its parent was another process with that PID
   assert.deepEqual(killList(null, 10), [10]); assert.deepEqual(killList(procs, 77), [77]);
+  { // Forge's own children at any depth (cmd → aria2), not an older process whose dead parent's PID was reused
+    const all = [{ pid: 10, ppid: 1, created: 100 }, { pid: 11, ppid: 10, created: 110 }, { pid: 20, ppid: 11, created: 120 }, { pid: 21, ppid: 20, created: 121 },
+      { pid: 30, ppid: 10, created: 50 }, { pid: 40, ppid: 2, created: 130 }];
+    assert.deepEqual(withChildren(all, [10, 11]).sort((a, b) => a - b), [10, 11, 20, 21]);
+    assert.deepEqual(withChildren(null, [10]), [10]);
+  }
 }
 { // extension install: a fixed list of official repositories; nothing from the page becomes a URL or a folder
   assert.deepEqual(Object.fromEntries(Object.entries(EXTENSIONS).map(([k, v]) => [k, v.repo])), { adetailer: 'Haoming02/ADetailer-Neo', dynprompts: 'adieyal/sd-dynamic-prompts',
-    couple: 'Haoming02/sd-forge-couple', layerdiffuse: 'lllyasviel/sd-forge-layerdiffuse', detaildaemon: 'muerrilla/sd-webui-detail-daemon' });
+    couple: 'Haoming02/sd-forge-couple', layerdiffuse: 'lllyasviel/sd-forge-layerdiffuse', detaildaemon: 'muerrilla/sd-webui-detail-daemon', rembg: 'AUTOMATIC1111/stable-diffusion-webui-rembg', tagger: 'hirorohi03/stable-diffusion-webui-wd14-tagger' });
   const x = extInfo('detaildaemon');
   assert.equal(x.url, 'https://github.com/muerrilla/sd-webui-detail-daemon.git'); assert.equal(x.zipPath, '/muerrilla/sd-webui-detail-daemon/zip/HEAD'); assert.equal(x.folder, 'sd-webui-detail-daemon');
   for (const bad of ['controlnet', 'toString', '__proto__', '../x', 'https://github.com/evil/x', '', null, undefined, 1, ['adetailer']]) assert.equal(extInfo(bad), null);
@@ -779,6 +786,110 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(whoIn('mika, smile', cards), []); // a card with a LoRA needs its tag
   assert.deepEqual(whoIn('1girl', cards), []); assert.deepEqual(whoIn('', null), []);
 }
+// Backups: one name a day, the newest 14 kept; a restore takes the collections and settings, never the gallery or the server's own settings
+{
+  assert.equal(backupDay(new Date(2026, 0, 5)), '2026-01-05');
+  const names = [...Array(16)].map((_, i) => `studio-data-2026-01-${String(i + 1).padStart(2, '0')}.json`);
+  assert.deepEqual(backupsToDrop(['notes.txt', 'studio-data-x.json', ...names].reverse()), names.slice(0, 2));
+  assert.deepEqual(backupsToDrop(names.slice(0, 14)), []);
+  assert.deepEqual(backupsToDrop([...names.slice(2), 'studio-data-2026-01-16-090000.json']), [names[2]]); // a timed one is newer than its day's own
+  const cur = { history: [{ file: 'a' }], albums: ['A'], rev: { presets: 3 }, presets: [], prompts: [], characters: [],
+    settings: { civitaiKey: 'k', forgeDir: 'C:\\F', background: { kind: 'color' }, saveFolder: 'C:\\Now', autoSave: true } };
+  const b = { presets: [{ name: 'Mika' }], prompts: [{ name: 'p' }], characters: [{ id: 'm', name: 'Mika' }], history: [], albums: [],
+    settings: { civitaiKey: 'old', civitaiKeySet: true, forgeDir: 'D:\\Old', background: { kind: 'image', file: 'bg-1.png' }, saveFolder: '\\\\server\\share\\[date]', autoSave: false } };
+  const r = restoreData(cur, b);
+  assert.deepEqual([r.presets, r.prompts, r.characters], [b.presets, b.prompts, b.characters]);
+  assert.ok(r.history === cur.history && r.albums === cur.albums && r.rev === cur.rev);
+  assert.deepEqual(r.settings, { civitaiKey: 'k', forgeDir: 'C:\\F', background: { kind: 'color' }, saveFolder: 'C:\\Now', autoSave: false }); // network folder: the current one stays
+  assert.equal(restoreData(cur, { ...b, settings: { saveFolder: 'D:\\Old\\[date]' } }).settings.saveFolder, 'D:\\Old\\[date]');
+  for (const bad of [[], null, { ...b, presets: null }, { ...b, presets: undefined }, { ...b, presets: {} }, { ...b, settings: [] }]) assert.throws(() => restoreData(cur, bad), { code: 400 });
+}
+// Fix face / hands: the result gets the source's settings text; a picture that came back unchanged is found
+{
+  const ihdr = (w, h) => { const d = Buffer.alloc(13); d.writeUInt32BE(w); d.writeUInt32BE(h, 4); d[8] = 8; d[9] = 2; return d; };
+  const mk = (w, h, v, text) => Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr(w, h)), ...(text ? [chunk('tEXt', Buffer.from('parameters\0' + text, 'latin1'))] : []),
+    chunk('IDAT', zlib.deflateSync(Buffer.alloc((w * 3 + 1) * h, v))), chunk('IEND', Buffer.alloc(0))]);
+  const a = mk(4, 3, 9, 'old\nSteps: 1, Seed: 1'), text = 'Mika, 笑顔, café\nSteps: 20, Seed: 5, Size: 4x3';
+  const b = pngText(a, text);
+  assert.deepEqual(await pngChunks(b), { parameters: text });
+  assert.deepEqual(pngParts(b).map(p => p.type), ['IHDR', 'iTXt', 'IDAT', 'IEND']);
+  assert.ok(pngParts(b).every((p, i, all) => { const at = 8 + all.slice(0, i).reduce((n, q) => n + 12 + q.data.length, 0); return b.readUInt32BE(at + 8 + p.data.length) === zlib.crc32(b.subarray(at + 4, at + 8 + p.data.length)); })); // CRCs
+  assert.deepEqual(await pngChunks(pngText(a, '')), {});
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]); assert.equal(pngText(jpg, text), jpg);
+  assert.ok(samePixels(a, b) && samePixels(a, mk(4, 3, 9)));
+  assert.ok(!samePixels(a, mk(4, 3, 10)) && !samePixels(a, mk(3, 4, 9)) && !samePixels(a, jpg) && !samePixels(jpg, jpg));
+  // Import: a PNG's settings and size from its first bytes; only folders on this PC outside Studio's own
+  assert.deepEqual(await pngHead(b), { infotext: text, w: 4, h: 3 });
+  for (const x of [mk(4, 3, 9), jpg, b.subarray(0, 30), Buffer.alloc(0)]) assert.equal(await pngHead(x), null);
+  assert.ok(!importOk('C:\\Studio', 'C:\\Studio') && !importOk('c:\\studio\\unsaved', 'C:\\Studio') && !importOk('\\\\server\\share\\pics', 'C:\\Studio') && !importOk('//server/share', 'C:\\Studio'));
+  assert.ok(importOk('C:\\x', 'C:\\Studio') && importOk('C:\\Studio Old', 'C:\\Studio'));
+}
+{ // Cull: marks in memory, undo steps back through every decision, next skips the decided ones and wraps
+  const c = makeCull(5);
+  assert.deepEqual(c.counts(), { keep: 0, reject: 0, left: 5 }); assert.equal(c.next(0), 1); assert.equal(c.undo(), -1);
+  c.decide(0, 'keep'); c.decide(1, 'reject'); c.decide(2, 'reject');
+  assert.equal(c.undo(), 2); assert.deepEqual(c.counts(), { keep: 1, reject: 1, left: 3 });
+  assert.equal(c.next(4), 2); assert.equal(c.next(2), 3);
+  c.decide(1, 'keep'); assert.equal(c.mark[1], 'keep'); assert.equal(c.undo(), 1); assert.equal(c.mark[1], 'reject'); // a changed mind undone
+  for (const i of [2, 3, 4]) c.decide(i, 'keep');
+  assert.equal(c.next(0), -1); assert.deepEqual(c.counts(), { keep: 4, reject: 1, left: 0 });
+}
+{ // Expand: the bigger canvas and the masked new parts, reaching a little into the old picture
+  assert.deepEqual(expandPlan(64, 48, { r: 128, b: 128 }), { W: 192, H: 176, x: 0, y: 0, rects: [[52, 0, 140, 176], [0, 36, 192, 140]] });
+  assert.deepEqual(expandPlan(832, 1216, { l: 256 }), { W: 1088, H: 1216, x: 256, y: 0, rects: [[0, 0, 288, 1216]] });
+  assert.deepEqual(expandPlan(832, 1216, {}), { W: 832, H: 1216, x: 0, y: 0, rects: [] });
+  assert.deepEqual(expandPlan(64, 48, { t: 128 }).rects, [[0, 0, 64, 140]]);
+}
+{ // Describe: the tagger's scores as a prompt, surest first; faces like ^_^ and :d kept as they are, brackets escaped
+  const cap = { tag: { long_hair: .9, '1girl': .99, ':d': .5, '^_^': .6, 'ganyu_(genshin_impact)': .7 } };
+  assert.equal(tagsToPrompt(cap), '1girl, long hair, ganyu \\(genshin impact\\), ^_^, :d');
+  assert.equal(tagsToPrompt(cap, 2), '1girl, long hair');
+  for (const x of [{}, { tag: {} }, null, undefined]) assert.equal(tagsToPrompt(x), '');
+}
+{ // CivitAI new versions: ask, hash and wait are stubs, so nothing goes out
+  const V = (id, baseModel, publishedAt, x) => ({ id, baseModel, publishedAt, ...x });
+  const vs = [V(1, 'Illustrious', '2026-01-01'), V(2, 'Illustrious', '2026-03-01'), V(5, 'Illustrious', '2026-02-01'), V(3, 'Pony', '2026-05-01'), V(4, 'Illustrious', '2026-06-01', { availability: 'EarlyAccess' })];
+  assert.equal(newerOf(vs, 1).id, 2); // two newer: the latest; another base and early access left out
+  assert.equal(newerOf(vs, 2), null); assert.equal(newerOf(vs, 99), null);
+  assert.equal(newerOf([V(1, 'SDXL 1.0', '2026-01-01'), V(3, 'Pony', '2026-05-01')], 1), null);
+  const model = { name: 'Mika style', modelVersions: [{ id: 10, name: 'v1', baseModel: 'Illustrious', publishedAt: '2026-01-01' }, { id: 11, name: 'v2', baseModel: 'Illustrious', publishedAt: '2026-04-01' }] };
+  const stub = answers => { const calls = []; return { calls, ask: async p => { calls.push(p); if (answers[p] instanceof Error) throw answers[p]; return answers[p] ?? null; } }; };
+  let hashed = 0, waits = 0; const hash = async () => (hashed++, 'abc'), wait = async () => { waits++; }, now = Date.parse('2026-12-03T12:00:00Z');
+  const side = { rel: 'Lora/mika.safetensors', file: 'C:\\F\\models\\Lora\\mika.safetensors', size: 10, mtime: 1, side: { modelId: 7, modelVersionId: 10 } };
+  const bare = { rel: 'Stable-diffusion/x.safetensors', file: 'C:\\F\\models\\Stable-diffusion\\x.safetensors', size: 5, mtime: 2, side: null };
+  // a Studio download's sidecar: no hashing, one model request
+  let s = stub({ 'models/7': model }), cache = {};
+  await checkUpdates({ files: [side], cache, ask: s.ask, hash, wait, now });
+  assert.deepEqual(s.calls, ['models/7']); assert.equal(hashed, 0); assert.equal(cache.checked, now); assert.equal(cache.error, undefined);
+  assert.deepEqual(cache.items, { 'lora/mika.safetensors': { modelId: 7, name: 'Mika style', latest: { id: 11, name: 'v2', published: '2026-04-01' } } });
+  s = stub({}); await checkUpdates({ files: [side], cache, ask: s.ask, hash, wait, now: now + 36e5 }); // within 20 h: nothing asked, the badge stays
+  assert.deepEqual(s.calls, []); assert.ok(cache.items['lora/mika.safetensors']);
+  // no sidecar: hashed once, found by its hash, then its model; one wait between the two requests
+  s = stub({ 'model-versions/by-hash/ABC': { id: 10, modelId: 7 }, 'models/7': model }); cache = {};
+  await checkUpdates({ files: [bare], cache, ask: s.ask, hash, wait, now });
+  assert.deepEqual(s.calls, ['model-versions/by-hash/ABC', 'models/7']); assert.equal(hashed, 1); assert.equal(waits, 1); assert.ok(cache.items['stable-diffusion/x.safetensors']);
+  s = stub({ 'model-versions/by-hash/ABC': { id: 10, modelId: 7 } }); // the file changed: hashed and asked again
+  await checkUpdates({ files: [{ ...bare, mtime: 3 }], cache, ask: s.ask, hash, wait, now: now + 36e5 });
+  assert.equal(hashed, 2); assert.deepEqual(s.calls, ['model-versions/by-hash/ABC']);
+  // not on CivitAI (404): kept, asked again only after 30 days
+  s = stub({}); cache = {};
+  await checkUpdates({ files: [bare], cache, ask: s.ask, hash, wait, now });
+  assert.equal(cache.files[bare.file.toLowerCase()].ver, null); assert.deepEqual(cache.items, {});
+  await checkUpdates({ files: [bare], cache, ask: s.ask, hash, wait, now: now + 29 * 864e5 }); assert.equal(s.calls.length, 1);
+  await checkUpdates({ files: [bare], cache, ask: s.ask, hash, wait, now: now + 31 * 864e5 }); assert.equal(s.calls.length, 2);
+  // an error on the second request ends the run and keeps what the first learnt
+  s = stub({ 'model-versions/by-hash/ABC': { id: 10, modelId: 7 }, 'models/7': Object.assign(new Error('CivitAI 429: slow down'), { status: 429 }) }); cache = {};
+  await checkUpdates({ files: [bare], cache, ask: s.ask, hash, wait, now });
+  assert.equal(cache.error, 'CivitAI 429: slow down'); assert.deepEqual(cache.files[bare.file.toLowerCase()].ver, { modelId: 7, versionId: 10 }); assert.deepEqual(cache.items, {});
+  // the newest is installed already as another file: no badge
+  s = stub({ 'models/7': model }); cache = {};
+  await checkUpdates({ files: [side, { ...side, rel: 'Lora/mika-v2.safetensors', file: 'C:\\F\\models\\Lora\\mika-v2.safetensors', side: { modelId: 7, modelVersionId: 11 } }], cache, ask: s.ask, hash, wait, now });
+  assert.deepEqual(s.calls, ['models/7']); assert.deepEqual(cache.items, {});
+  // at most max requests a run, and stopping there is no error
+  s = stub({ 'model-versions/by-hash/ABC': { id: 10, modelId: 7 }, 'models/7': model }); cache = {};
+  await checkUpdates({ files: [bare], cache, ask: s.ask, hash, wait, now, max: 1 });
+  assert.equal(s.calls.length, 1); assert.equal(cache.error, undefined);
+}
 // The page: ids are unique, every Settings id that code and links use is still there, each Settings tab has its panel
 {
   const html = fs.readFileSync(new URL('./public/index.html', import.meta.url), 'utf8');
@@ -787,7 +898,7 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   for (const id of ('settings updNote updNoteText updOpen updClose stabs sAutoSave sFolder sName sReplace sExample sSave sOpen sIncog sIncogForge sIncogPurge sStartup shareExport shareImport shareFile sTags ' +
     'sBg sBgKind sBgColor sBgDrop sBgFit sBgReset sChimeTest sChime sNotify sCivKey sCivSave sCivClear sCivState sForge sForgeRun sForgeWhy sForgeStart sForgeRestart sForgeStop sForgePage ' +
     'sForgeAuto sForgeWebui sOnClose sQuit sOpenAs sForgeExtra sForgeExtraSet sForgeArgs sForgeReveal sForgeLog sShortcut sFound sFoundDir sFoundUse sForgeDir sForgeSet sForgeState ' +
-    'sModelScan sModelsSeg sModelsTodo sModelSearch sModelList sVersion sUpd sUpdates sUpdState sUpdCheck sUpdShow sWelcome').split(' ')) assert.ok(ids.includes(id), `#${id} is gone`);
+    'sModelScan sModelsSeg sModelsTodo sModelSearch sModelList sVersion sUpd sUpdates sUpdState sUpdCheck sUpdShow sWelcome sBackups sBackupNow sBackupOpen sCivUpd sCivUpdState sCivUpdCheck').split(' ')) assert.ok(ids.includes(id), `#${id} is gone`);
   const tabs = [...html.matchAll(/<button data-tab="([\w-]+)"/g)].map(m => m[1]), panels = [...html.matchAll(/class="stab" data-tab="([\w-]+)"/g)].map(m => m[1]);
   assert.ok(tabs.length > 1); assert.deepEqual(tabs, panels);
   const secs = [...html.matchAll(/<(?:details|div)[^>]* data-sec="([^"]+)"/g)].map(m => m[1]).filter(s => s !== 'uniqueId'); // uniqueId: the how-to comment

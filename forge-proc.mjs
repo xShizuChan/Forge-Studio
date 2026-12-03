@@ -105,6 +105,25 @@ export function listPythons() {
   if (r.error || r.status !== 0) { console.error('Could not list Forge’s processes:', r.error?.message || r.stderr); return null; }
   try { const j = JSON.parse(r.stdout.trim() || '[]'); return Array.isArray(j) ? j : [j]; } catch { return []; }
 }
+// Every process, for the tree below: [{ pid, ppid, created }]. null when it can't be read.
+const ALL_PS = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'; @(Get-CimInstance Win32_Process | " +
+  'ForEach-Object { @{ pid = $_.ProcessId; ppid = $_.ParentProcessId; created = $(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() / 1e4 } else { 0 }) } }) | ConvertTo-Json -Compress';
+export function listAll() {
+  const r = spawnSync(PS, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ALL_PS, 'utf16le').toString('base64')], { encoding: 'utf8', windowsHide: true, timeout: 20e3 });
+  try { const j = JSON.parse(r.stdout.trim() || '[]'); return Array.isArray(j) ? j : [j]; } catch { return null; }
+}
+// roots and everything they started, at any depth: what Forge leaves running otherwise (an extension's helper such as
+// CivitAI Browser's aria2 downloader) keeps Studio's console window open and piles up with every Forge start. A child counts only
+// when it is younger than its parent (Windows reuses PIDs).
+export function withChildren(all, roots) {
+  const out = new Set(roots); if (!all) return [...out];
+  const by = new Map(all.map(p => [p.pid, p]));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of all) if (!out.has(p.pid) && out.has(p.ppid) && p.created >= (by.get(p.ppid)?.created ?? Infinity)) { out.add(p.pid); grew = true; }
+  }
+  return [...out];
+}
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const portOpen = (host, port) => new Promise(ok => {
   const s = net.connect(port, host), end = v => { s.destroy(); ok(v); };
@@ -152,7 +171,8 @@ export function makeForge({ root, dir, url, opts }) {
     const pk = envKey(env, 'PATH') || 'PATH';
     Object.assign(env, { COMMANDLINE_ARGS: p.args, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', ERROR_REPORTING: 'FALSE',
       ...(venv && { VIRTUAL_ENV: venv, [pk]: path.dirname(py) + ';' + (env[pk] || '') }), // no venv: as webui.bat, PATH unchanged
-      ...(p.page && { SD_WEBUI_RESTARTING: '1' }), ...(p.u.git && { GIT: p.u.git, GIT_PYTHON_GIT_EXECUTABLE: p.u.git }) });
+      ...(p.page && { SD_WEBUI_RESTARTING: '1' }), ...(!envKey(env, 'U2NET_HOME') && { U2NET_HOME: path.join(dir(), 'models', 'u2net') }), // rembg's API: Forge's models\u2net, as its Extras tab uses, not a second copy in the user folder
+      ...(p.u.git && { GIT: p.u.git, GIT_PYTHON_GIT_EXECUTABLE: p.u.git }) });
     // Not detached: Forge shares Studio's (hidden) console, so the helpers it starts open no window of their own.
     try { child = spawn(py, ['launch.py'], { cwd: dir(), windowsHide: true, stdio: ['ignore', fd, fd], env }); } finally { fs.closeSync(fd); }
     const me = child;
@@ -193,7 +213,7 @@ export function makeForge({ root, dir, url, opts }) {
     if (!ours(pid, list)) { dropPid(); return set('off'); } // not a Forge any more: never touch it
     set('stopping');
     const p = pid;
-    await new Promise(ok => spawn('taskkill', taskkill(killList(list, p)), { windowsHide: true, stdio: 'ignore' }).on('close', ok).on('error', ok));
+    await new Promise(ok => spawn('taskkill', taskkill(withChildren(listAll(), killList(list, p))), { windowsHide: true, stdio: 'ignore' }).on('close', ok).on('error', ok));
     for (let i = 0; i < 60 && (alive(p) || await portOpen(host, port)); i++) await new Promise(r => setTimeout(r, 500));
     dropPid(); set('off');
   }
@@ -213,7 +233,7 @@ export function makeForge({ root, dir, url, opts }) {
       const list = pid ? listPythons() : null;
       if (!pid || !ours(pid, list)) return;
       st = { state: 'stopping', since: Date.now() };
-      spawnSync('taskkill', taskkill(killList(list, pid)), { windowsHide: true, stdio: 'ignore', timeout: 15e3 });
+      spawnSync('taskkill', taskkill(withChildren(listAll(), killList(list, pid))), { windowsHide: true, stdio: 'ignore', timeout: 15e3 });
       dropPid();
     },
     info() { const p = plan(); return { ...st, managed: !!pid, mode: (pid ? last?.page : p.page) ? 'page' : 'api', args: pid && last?.args || p.args, user: p.u.args }; },

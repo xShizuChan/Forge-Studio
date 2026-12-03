@@ -172,6 +172,13 @@ export async function pngChunks(bytes) {
   return out;
 }
 
+// WD14 Tagger's answer as a prompt: the surest tags first, at most max; long_hair → long hair, but not ^_^ or :d (short or
+// letterless tags are faces); brackets escaped so they don't read as weights.
+export function tagsToPrompt(caption, max = 40) {
+  return Object.entries(caption?.tag || {}).sort((a, b) => b[1] - a[1]).slice(0, max)
+    .map(([t]) => (t.length <= 3 || !/[a-z]/i.test(t) ? t : t.replace(/_/g, ' ')).replace(/[()]/g, '\\$&')).join(', ');
+}
+
 if (globalThis.document) setup();
 
 function setup() {
@@ -205,20 +212,40 @@ function setup() {
     $('#piActions').hidden = !cur;
     $('#piUseAll').disabled = $('#piUsePrompt').disabled = !r || r.empty;
     if (!cur) { out.innerHTML = `<div class="empty">${icon('image')}<b>Drop a picture to read its settings</b><span>Pictures from Forge, Studio, A1111 and most from CivitAI carry their prompt and settings. You can also paste one with Ctrl+V.</span></div>`; return; }
-    if (r.empty) { out.innerHTML = `<div class="empty">${icon('image')}<b>No settings in this picture</b><span>It has no generation data. Screenshots, edited pictures and many downloads lose it. The picture itself can still go to Image → Image or Inpaint.</span></div>`; return; }
-    const { prompt, negative, params: p } = parseInfo(cur.text);
     const block = (title, text, id) => `<div class="fieldhead"><span>${title}</span>${text ? `<button class="mini" data-copy="${id}">${icon('copy')}Copy</button>` : ''}</div><p class="block${text ? '' : ' none'}">${esc(text || 'None')}</p>`;
+    const tg = cur.tags, tags = !tg ? '' : tg.none
+      ? `<div class="fieldhead"><span>Tags</span></div><p class="note">This Forge can't describe pictures by itself. The WD14 Tagger extension adds that.</p><div class="row"><button class="primary sm extInstall" type="button" data-ext="tagger">Install WD14 Tagger</button></div>`
+      : block('Tags', tg.text, 't') + (tg.text ? '<div class="row"><button class="ghost sm" data-tags="use">Use as prompt</button><button class="ghost sm" data-tags="add">Add to prompt</button></div>' : '') +
+        '<p class="hint">These are tags: what a tagger sees in the picture. Models that read tags (Illustrious, NoobAI, Pony, Anima) can use them as they are. Flux, Krea and other models that read sentences follow full sentences better: use the tags as a list of what to mention.</p>' +
+        (r.empty ? '' : '<p class="hint">This picture still has its own prompt (above). The tags are a second opinion.</p>');
+    if (r.empty) { out.innerHTML = `<div class="empty">${icon('image')}<b>No settings in this picture</b><span>It has no generation data. Screenshots, edited pictures and many downloads lose it. The picture itself can still go to Image → Image or Inpaint.</span></div>` + tags; out._copy = { t: tg?.text }; return; }
+    const { prompt, negative, params: p } = parseInfo(cur.text);
     const groups = [['Generation', k => !/^(Hires|ADetailer|ControlNet|Lora hashes|Denoising strength)/.test(k)], ['Hires fix', k => /^Hires|^Denoising strength/.test(k)],
       ['ADetailer', k => k.startsWith('ADetailer')], ['ControlNet', k => k.startsWith('ControlNet')]];
     const ck = r.checkpoint;
     const grid = groups.map(([g, test]) => { const keys = Object.keys(p).filter(test); return !keys.length ? '' : `<h3>${g}</h3><dl class="pigrid">` + keys.map(k =>
       `<div${k === 'Model' && ck && !ck.found ? ' class="miss"' : ''}><dt>${esc(k)}</dt><dd>${esc(p[k])}${k === 'Model' && ck ? (ck.found ? ' <span class="ok">✓ installed</span>' : ' <span class="no">not installed</span>') : ''}</dd></div>`).join('') + '</dl>'; }).join('');
     const loras = r.loras.length ? `<h3>LoRAs</h3><div class="chips">${r.loras.map(l => `<span class="chip${l.installed === false ? ' miss' : ''}" title="${l.installed === false ? 'Not installed' : l.installed ? 'Installed' : ''}">${esc(l.name)}${l.weight !== undefined ? ` <b>${l.weight}</b>` : ''}${l.installed === false ? ' · missing' : l.installed ? ' ✓' : ''}</span>`).join('')}</div>` : '';
-    out.innerHTML = block('Prompt', prompt, 'p') + block('Negative prompt', negative, 'n') + loras + grid +
+    out.innerHTML = block('Prompt', prompt, 'p') + block('Negative prompt', negative, 'n') + tags + loras + grid +
       (r.notes.length ? `<p class="note">${r.notes.map(esc).join('<br>')}</p>` : '') +
       `<details class="more"><summary>Raw text (read by ${esc(cur.how)})</summary><pre class="block">${esc(cur.text)}</pre></details>`;
-    out._copy = { p: prompt, n: negative };
+    out._copy = { p: prompt, n: negative, t: tg?.text };
   }
+  // Describe this picture: the WD14 Tagger extension inside Forge lists what it sees (tags scored above 0.35).
+  async function describe() {
+    const c = cur; if (!c) return;
+    if (!forgeUp) return toast('Start Forge first: the tagger runs inside it', 'bad');
+    const all = lists.taggers;
+    if (!all?.length) { c.tags = { none: true }; return draw(); }
+    const model = [/wd.*vit.*v3/i, /wd.*v3/i, /wd/i].map(re => all.find(m => re.test(m))).find(Boolean) || all[0];
+    const b = $('#piDescribe'); b.disabled = true; b.textContent = 'Describing…';
+    if (!store.get('taggerUsed')) toast('The first time, Forge downloads the tagger’s model (a few hundred MB). That can take a few minutes.');
+    try { c.tags = { text: tagsToPrompt((await api('/tagger/v1/interrogate', { method: 'POST', body: { image: c.url, model, threshold: 0.35 } })).caption) }; store.set('taggerUsed', '1'); }
+    catch (e) { toast('Could not describe the picture: ' + e.message, 'bad'); }
+    finally { b.disabled = false; b.textContent = 'Describe this picture'; }
+    if (cur === c) draw();
+  }
+  $('#piDescribe').onclick = describe;
   // Put the settings into the form. Shared with the gallery's open image.
   function useAll(text, only) {
     const r = infotextToForm(text, ctx());
@@ -247,7 +274,13 @@ function setup() {
     const file = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
     if (file) { e.preventDefault(); read(file); }
   });
-  $('#piOut').addEventListener('click', e => { const b = e.target.closest('[data-copy]'); if (b) copy($('#piOut')._copy[b.dataset.copy], b.dataset.copy === 'p' ? 'Prompt' : 'Negative prompt'); });
+  $('#piOut').addEventListener('click', e => {
+    const b = e.target.closest('[data-copy]'); if (b) return copy($('#piOut')._copy[b.dataset.copy], { p: 'Prompt', n: 'Negative prompt', t: 'Tags' }[b.dataset.copy]);
+    const u = e.target.closest('[data-tags]'), t = cur?.tags?.text; if (!u || !t) return;
+    const add = u.dataset.tags === 'add', p = readForm().prompt.trim().replace(/,$/, '');
+    window.Undo?.mark(add ? 'Added a picture’s tags to the prompt' : 'Used a picture’s tags as the prompt');
+    writeForm({ prompt: add && p ? `${p}, ${t}` : t }); show('create'); toast(add ? 'Tags added to the prompt' : 'Tags loaded as the prompt');
+  });
   $('#piUseAll').onclick = () => cur && useAll(cur.text);
   $('#piUsePrompt').onclick = () => cur && useAll(cur.text, true);
   $('#piActions').addEventListener('click', async e => {

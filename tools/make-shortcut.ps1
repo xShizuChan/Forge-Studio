@@ -1,4 +1,4 @@
-# Puts "Forge Studio" on this user's desktop (made again if it is there already): it starts Studio in a minimized window.
+# Puts "Forge Studio" on this user's desktop (made again if it is there already): it starts Studio in the background (the .bat's window closes at once).
 # Run by Settings, Forge ("Put a shortcut on my desktop"), or by hand. Prints the shortcut's path.
 # -IfOld: only redo a shortcut made before v1.3 (it ran "Forge Studio.vbs"); Studio runs this on every start.
 param([string]$Desktop = [Environment]::GetFolderPath('Desktop'), [switch]$IfOld)   # Windows' own Desktop folder, wherever it is

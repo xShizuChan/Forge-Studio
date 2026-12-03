@@ -14,6 +14,7 @@ import { setup as civitaiSetup } from './civitai.mjs';
 import { scan as scanModels, planRename, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
 import { whoIn } from './public/cards.js';
+import { pngChunks } from './public/pnginfo.js';
 import { loadTags, searchTags, tagQuery } from './tags.mjs';
 import { makeForge, extraProblem, pageOpen, closeDue } from './forge-proc.mjs';
 import { installState, installExtension } from './extinstall.mjs';
@@ -28,7 +29,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
-export const VERSION = '1.3.1';
+export const VERSION = '1.4.0';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
 // Forge's folder (read: models, tags, wildcards; written: CivitAI downloads into its model folders, and a model file renamed in Settings → Models). The FORGE_DIR environment
@@ -53,13 +54,44 @@ export function argDirs(s) {
   return out;
 }
 const extraModelDirs = () => argDirs(`${forgeCtl.info().user || ''} ${data.settings.forgeArgs || ''}`).map(([d, k]) => [path.resolve(forgeDir(), d), k]);
-// Started by the desktop shortcut ("Start Forge Studio.bat" min): a minimized window that is easy to forget, so closing Studio's page is what ends Studio.
+// Started by the desktop shortcut ("Start Forge Studio.bat" min): Studio runs in the background with no window, so closing
+// Studio's page is what ends Studio.
 const HIDDEN = process.env.STUDIO_HIDDEN === '1';
+const LAUNCHER = process.env.STUDIO_LAUNCHER === '1'; // started by "Start Forge Studio.bat": exit code 75 makes it start Studio again (Restart Studio)
+const BG = process.env.STUDIO_BG === '1'; // the background copy (below): Restart Studio starts a new one itself
+// "node server.mjs --background" (the .bat's "min"): start this server again with no window and no console, its messages in
+// logs\studio.log, then end. Node's own detached start: no script host, nothing hidden by a script.
+function startBackground(extra = {}) {
+  fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
+  const log = fs.openSync(path.join(ROOT, 'logs', 'studio.log'), 'a');
+  spawn(process.execPath, [fileURLToPath(import.meta.url)], { cwd: ROOT, detached: true, windowsHide: true, stdio: ['ignore', log, log],
+    env: { ...process.env, STUDIO_HIDDEN: '1', STUDIO_BG: '1', ...extra } }).unref();
+  fs.closeSync(log);
+}
+if (process.argv.includes('--background')) { startBackground(); process.exit(0); }
 
 // ---------- data file (settings, presets, prompt library, gallery history) ----------
+// Backups (Settings → Saving → Backups): copies of the data file in .\backups, one a day made just before that day's first write
+// (studio-data-YYYY-MM-DD.json), and timed ones ("Back up now", before a restore: -HHMMSS). The newest 14 are kept.
+const BACKUPS = path.join(ROOT, 'backups');
+export const BACKUP_NAME = /^studio-data-\d{4}-\d{2}-\d{2}(-\d{6})?\.json$/;
+const two = n => String(n).padStart(2, '0');
+export const backupDay = (d = new Date()) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+const backupKey = n => n.slice(0, -5); // a day's own backup sorts before that day's timed ones
+const backupsByAge = names => names.filter(n => BACKUP_NAME.test(n)).sort((a, b) => backupKey(a) < backupKey(b) ? -1 : 1);
+export const backupsToDrop = (names, keep = 14) => { const b = backupsByAge(names); return b.slice(0, Math.max(0, b.length - keep)); };
+let loadNote = ''; // said once on the page (forPage notice): the data file could not be read at start
 function loadData() {
   if (!fs.existsSync(DATA)) fs.copyFileSync(DEFAULTS, DATA);
-  const d = JSON.parse(fs.readFileSync(DATA, 'utf8'));
+  const read = f => { const d = JSON.parse(fs.readFileSync(f, 'utf8')); if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('not a data file'); return d; };
+  let d;
+  try { d = read(DATA); } catch (e) { // unreadable: kept in backups, the newest backup that reads is loaded (else the defaults)
+    console.error(`Studio's data file could not be read (${e.message})`);
+    fs.mkdirSync(BACKUPS, { recursive: true }); fs.renameSync(DATA, path.join(BACKUPS, `broken-${Date.now()}.json`));
+    for (const n of backupsByAge(fs.readdirSync(BACKUPS)).reverse()) try { d = read(path.join(BACKUPS, n)); fs.copyFileSync(path.join(BACKUPS, n), DATA);
+      loadNote = `Studio's data file could not be read, so the backup from ${n.slice(12, 22)} was loaded. The unreadable file is kept in the backups folder.`; break; } catch {}
+    if (!d) { fs.copyFileSync(DEFAULTS, DATA); d = read(DATA); loadNote = 'Studio’s data file could not be read and there was no backup, so Studio starts fresh. The unreadable file is kept in the backups folder.'; }
+  }
   return { ...JSON.parse(fs.readFileSync(DEFAULTS, 'utf8')), ...d }; // new keys from later versions get their defaults
 }
 let data = loadData();
@@ -75,9 +107,60 @@ export const forDisk = (d, inc) => ({ ...d, history: d.history.filter(h => !h.in
 function keep(key, value) {
   for (const s of [data.settings, incog?.settings].filter(Boolean)) if (value === undefined) delete s[key]; else s[key] = structuredClone(value);
 }
+let backedUp = ''; // the day whose backup is there
 function saveData() {
+  const day = backupDay();
+  if (backedUp !== day) try { if (!fs.existsSync(path.join(BACKUPS, `studio-data-${day}.json`))) backupNow(); backedUp = day; } // never blocks a save
+  catch (e) { console.error('Could not back up the data file:', e.message); }
   fs.writeFileSync(DATA + '.tmp', JSON.stringify(forDisk(data, incog), null, 2));
   fs.renameSync(DATA + '.tmp', DATA); // atomic-ish: never leaves a half-written file
+}
+// The data file as it is on disk now (so never anything from incognito); tag: '' (the day's own) or -HHMMSS. The oldest past 14 go.
+function backupNow(tag = '') {
+  fs.mkdirSync(BACKUPS, { recursive: true });
+  const name = `studio-data-${backupDay()}${tag}.json`;
+  fs.copyFileSync(DATA, path.join(BACKUPS, name));
+  for (const n of backupsToDrop(fs.readdirSync(BACKUPS))) rm(path.join(BACKUPS, n));
+  return name;
+}
+const backupTime = (d = new Date()) => '-' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(two).join('');
+// A save folder the page may set: on a drive of this PC once its [tokens] are filled in (\\server\share would be touched on every save).
+const saveFolderOk = f => localPath(fillTokens(String(f ?? ''), SAMPLE));
+// Restore: the collections and settings of backup b over cur. History, albums, revisions, the server's own settings (CivitAI key,
+// Forge's folder…) and the background stay as they are now; so does the save folder when the backup's is not one the page may set.
+export function restoreData(cur, b, folderOk = saveFolderOk) {
+  const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!plain(b) || !plain(b.settings) || !Array.isArray(b.presets) || !Array.isArray(b.prompts)) throw Object.assign(new Error('That backup can’t be read'), { code: 400 });
+  const out = { ...cur }, { civitaiKeySet, ...s } = b.settings;
+  for (const k of ['presets', 'prompts', 'characters', 'poses', 'folders', 'modelTags', 'typeExtras']) if (b[k] !== undefined) out[k] = b[k];
+  for (const x of [...SERVER_ONLY, 'background']) { delete s[x]; if (cur.settings[x] !== undefined) s[x] = cur.settings[x]; }
+  if (!folderOk(s.saveFolder)) s.saveFolder = cur.settings.saveFolder;
+  out.settings = s;
+  return out;
+}
+// GET /studio/backups: newest first
+function backupList() {
+  let names = []; try { names = fs.readdirSync(BACKUPS); } catch {}
+  return backupsByAge(names).reverse().flatMap(name => { try { const st = fs.statSync(path.join(BACKUPS, name)); return [{ name, bytes: st.size, time: st.mtime.toISOString() }]; } catch { return []; } });
+}
+// POST /studio/backups { op: now | reveal | restore, name }
+function backupOp({ op, name }) {
+  const no = (msg, code) => { throw Object.assign(new Error(msg), { code }); };
+  if (op === 'now') return { name: backupNow(backupTime()), items: backupList() };
+  if (op === 'reveal') { fs.mkdirSync(BACKUPS, { recursive: true }); explorer(`"${BACKUPS}"`); return { ok: true }; }
+  if (op !== 'restore') no('Unknown action', 400);
+  const f = typeof name === 'string' && BACKUP_NAME.test(name) && path.join(BACKUPS, name);
+  if (!f || !fs.existsSync(f)) no('That backup is not there any more', 404);
+  if (incog) no('Switch incognito off first, then restore', 409);
+  if (making()) no('Wait until the picture is finished, then restore', 409);
+  if (renaming) no('A model file is being renamed: try again in a moment', 409);
+  let b; try { b = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { no('That backup can’t be read', 400); }
+  const next = restoreData(data, b); // checked before anything is written
+  backupNow(backupTime()); // what is there now, so the restore can be undone
+  data = next;
+  for (const k of KEYS) data.rev[k] = (data.rev[k] || 0) + 1; // every tab takes the collections again
+  saveData();
+  return forPage();
 }
 
 // ---------- Forge calls (http.request: no 5-minute fetch timeout on long generations) ----------
@@ -176,11 +259,39 @@ function clearUnsaved() {
   if (gone.length) saveData();
 }
 // Save into the chosen folder using the name rules (used by auto-save and the Save button). tails: see pickFilename.
-function saveTarget(entry, ext = '.png', tails = []) {
+function saveTarget(entry, ext = '.png', tails = [], action = data.settings.replaceAction) {
   const s = data.settings, tok = { date: new Date(entry.time), seed: entry.seed, preset: entry.preset, model: entry.model };
   const dir = fillTokens(s.saveFolder, tok);
   fs.mkdirSync(dir, { recursive: true });
-  return pickFilename(dir, fileBase(fillTokens(s.filenamePattern, tok)), s.replaceAction, fs.existsSync, ext, tails);
+  return pickFilename(dir, fileBase(fillTokens(s.filenamePattern, tok)), action, fs.existsSync, ext, tails);
+}
+// Remove background: the rembg extension's own route (POST /rembg) cuts the subject out; the result is a new transparent PNG.
+export const REMBG_MODELS = ['isnet-anime', 'u2net_human_seg', 'isnet-general-use', 'u2net'];
+async function cutout({ file, time, model, priv: asked }) {
+  const src = entryOf(file, time);
+  if (!src || src.kind === 'video' || !fs.existsSync(file)) throw Object.assign(new Error('not in gallery'), { code: 404 });
+  if (!REMBG_MODELS.includes(model)) throw Object.assign(new Error('Pick a background remover model first'), { code: 400 });
+  const priv = !!incog || asked === true || !!src.incog, img = fs.readFileSync(file);
+  if (renaming) throw Object.assign(new Error('A model file is being renamed: try again in a moment'), { code: 409 });
+  upscaling++;
+  let res; try { res = await forge('POST', '/rembg', { input_image: img.toString('base64'), model }); }
+  catch (e) { throw /^Forge 404/.test(e.message) ? Object.assign(new Error('This Forge has no background remover: install the Rembg extension (▾ next to Remove background), then restart Forge'), { code: 424 }) : e; }
+  finally { upscaling--; }
+  return derived(src, res, priv, 'cut', { cutout: model });
+}
+// The Cutout tab: any picture (a data URL from the page), its background removed; nothing is kept (the page saves its edit through sheet()).
+async function cutoutAny(req) {
+  const { image, model } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most'));
+  const b64 = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(typeof image === 'string' ? image : '')?.[2];
+  if (!b64) throw Object.assign(new Error('That is not a PNG, JPEG or WebP picture'), { code: 400 });
+  if (!REMBG_MODELS.includes(model)) throw Object.assign(new Error('Pick a background remover model first'), { code: 400 });
+  upscaling++;
+  let res; try { res = await forge('POST', '/rembg', { input_image: b64, model }); }
+  catch (e) { throw /^Forge 404/.test(e.message) ? Object.assign(new Error('This Forge has no background remover: install the Rembg extension, then restart Forge'), { code: 424 }) : e; }
+  finally { upscaling--; }
+  const out = String(res?.image || '').replace(/^data:[^,]*,/, '');
+  if (!out) throw new Error('Forge sent no picture back');
+  return { image: 'data:image/png;base64,' + out };
 }
 // Move a file. overwrite false: never replaces anything (link + unlink, or an exclusive copy across drives); EEXIST if taken.
 function move(from, to, overwrite) {
@@ -190,11 +301,12 @@ function move(from, to, overwrite) {
 }
 const posterOf = f => f.replace(/\.mp4$/i, '.poster.png'); // a video's first frame, next to it (gallery thumbnail, "Use in")
 function saveEntry(entry) {
-  const was = path.parse(entry.file).name, ext = path.extname(entry.file), over = data.settings.replaceAction === 'Override';
+  // a fixed, upscaled or cut-out copy has its source's seed and date, so the name rules give the source's name: never replace that one
+  const derived = !!(entry.fixed || entry.upscaled || entry.cutout), was = path.parse(entry.file).name, ext = path.extname(entry.file), over = !derived && data.settings.replaceAction === 'Override';
   const tails = [...(entry.poster ? ['.poster.png'] : []), ...(entry.exports || []).map(x => path.basename(x.file).slice(was.length))]; // "<name> 128x128 12fps.gif"
   let to;
   for (let tries = 0; ; tries++) { // Number Suffix: if a name gets taken between the check and the move, pick the next one
-    to = saveTarget(entry, ext, tails);
+    to = saveTarget(entry, ext, tails, derived ? 'Number Suffix' : undefined);
     try { move(entry.file, to, over); break; } catch (e) { if (e.code !== 'EEXIST' || tries > 20) throw e; }
   }
   const dir = path.dirname(to), now = path.parse(to).name;
@@ -298,11 +410,15 @@ export function cleanDraft(d) {
 let generating = 0; // Studio jobs running: Forge's settings are not saved meanwhile (they hold the override above)
 let upscaling = 0; // upscales running (no override): with generating, what Stop / Restart / Quit and "Studio was closed" wait for
 const making = () => generating + upscaling;
-async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: want, draft }) {
+// from: { file, time, what } for Fix face / hands (the page's ADetailer with "Skip img2img" on a gallery picture): a picture that comes
+// back unchanged (nothing found) is dropped, and a new one keeps the source's settings text, prompt and seed (Forge's would say Steps 1).
+async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: want, draft, from }) {
   if (!['img2img', 'inpaint', 'video'].includes(mode)) mode = 'txt2img';
+  const src = from ? entryOf(from.file, from.time) : null;
+  if (from && (mode !== 'img2img' || !src || src.kind === 'video' || !fs.existsSync(src.file))) throw Object.assign(new Error('not in gallery'), { code: 404 });
   const video = mode === 'video', route = mode === 'txt2img' || (video && !payload.init_images) ? 'txt2img' : 'img2img';
   // judged once, when the request starts; asked: the job was queued in incognito (or by a tab that still thinks it is on)
-  const priv = !!incog || asked === true, dir = priv ? INCOG : UNSAVED;
+  const priv = !!incog || asked === true || !!src?.incog, dir = priv ? INCOG : UNSAVED, srcBytes = src && fs.readFileSync(src.file);
   if (video) await ensureGuard().catch(() => {}); // learn Forge's real video folder before the first clip changes it
   const tmp = video && path.join(dir, `forge-${Date.now()}`);
   payload.override_settings = { ...payload.override_settings, ...overridesFor(mode, tmp) };
@@ -320,7 +436,8 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
     const entries = [];
     fs.mkdirSync(dir, { recursive: true });
     for (const i of keep) {
-      const date = new Date(), buf = res.images[i];
+      if (src && samePixels(res.images[i], srcBytes)) continue; // best effort: a picture Forge encoded anew counts as changed
+      const date = new Date(), buf = src ? pngText(res.images[i], src.infotext || '') : res.images[i];
       const infotext = info.infotexts?.[i] || '', it = parseInfotext(infotext);
       const seed = it.seed ?? info.all_seeds?.[i - first] ?? info.seed;
       const model = payload.override_settings?.sd_model_checkpoint;
@@ -333,6 +450,8 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
         infotext, ...(png && { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) }),
         ...(i < first && { grid: true }), ...(dr && i >= first && { draft: dr }),
       };
+      if (src) { for (const k of ['mode', 'preset', 'seed', 'model', 'prompt', 'chars', 'negative', 'infotext']) if (src[k] === undefined) delete entry[k]; else entry[k] = src[k];
+        entry.fixed = from.what === 'hands' ? 'hands' : 'face'; }
       addEntry(entry, priv);
       entries.push(autoSave ? trySave(entry) : entry);
     }
@@ -345,27 +464,32 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
     if (tmp && !generating) await guardForgeDirs().catch(e => console.error('Could not check Forge\'s output folders:', e.message));
   }
 }
-// Upscale ×2 (the preview's and the lightbox's button): Forge's extras upscaler makes a bigger copy of a gallery picture, which
+// Upscale (the preview's and the lightbox's button, ×1.5 to ×4): Forge's extras upscaler makes a bigger copy of a gallery picture, which
 // becomes a new entry like a generated one (incognito and auto-save as for a generation). The source stays as it is.
 const pngSize = buf => buf.toString('latin1', 1, 4) === 'PNG' && buf.length >= 24 ? [buf.readUInt32BE(16), buf.readUInt32BE(20)] : null;
 async function upscale({ file, time, scale, upscaler, priv: asked }) {
   const src = entryOf(file, time);
   if (!src || src.kind === 'video' || !fs.existsSync(file)) throw Object.assign(new Error('not in gallery'), { code: 404 });
   scale = Math.min(4, Math.max(1, Number(scale) || 2));
-  if (typeof upscaler !== 'string' || !upscaler || upscaler.length > 80) throw Object.assign(new Error('Pick an upscaler in Hires fix first'), { code: 400 });
+  if (typeof upscaler !== 'string' || !upscaler || upscaler.length > 80) throw Object.assign(new Error('Pick an upscaler first'), { code: 400 });
   const img = fs.readFileSync(file), [w, h] = pngSize(img) || [src.w, src.h];
   if (w * h * scale * scale > 67e6) throw Object.assign(new Error(`That would be ${Math.round(w * scale)} × ${Math.round(h * scale)}: too big (67 megapixels at most)`), { code: 400 });
-  const priv = !!incog || asked === true || !!src.incog, dir = priv ? INCOG : UNSAVED;
+  const priv = !!incog || asked === true || !!src.incog;
   if (renaming) throw Object.assign(new Error('A model file is being renamed: try again in a moment'), { code: 409 }); // checked after the request's body arrived
   upscaling++;
   let res; try { res = await forge('POST', '/sdapi/v1/extra-single-image', { image: img.toString('base64'), resize_mode: 0, upscaling_resize: scale, upscaler_1: upscaler }); } finally { upscaling--; }
+  return derived(src, res, priv, 'up', { upscaled: { by: scale, with: upscaler } });
+}
+// A new gallery entry for a picture Forge made from a gallery picture (upscale, background removed): the source's prompt and
+// settings, its own file and size. Incognito and auto-save as for a generation; the source stays as it is.
+function derived(src, res, priv, tag, extra) {
   const buf = Buffer.from(String(res?.image || '').replace(/^data:[^,]*,/, ''), 'base64'), size = pngSize(buf);
   if (!buf.length) throw new Error('Forge sent no picture back');
-  const date = new Date(), out = path.join(dir, `${date.getTime()}-up.png`);
-  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(out, buf);
+  const date = new Date(), dir = priv ? INCOG : UNSAVED, out = path.join(dir, `${date.getTime()}-${tag}.png`);
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(out, src.infotext ? pngText(buf, src.infotext) : buf); // the source's settings in the file too (rembg's PNG has none); not a PNG: as it is
   const entry = {
     file: out, time: date.toISOString(), ...(src.mode && { mode: src.mode }), preset: src.preset, seed: src.seed, model: src.model, saved: false, fav: false,
-    prompt: src.prompt, ...(src.chars && { chars: src.chars }), negative: src.negative, infotext: src.infotext, ...(size && { w: size[0], h: size[1] }), upscaled: { by: scale, with: upscaler }, ...(src.grid && { grid: true }), ...(src.sheet && { sheet: true }),
+    prompt: src.prompt, ...(src.chars && { chars: src.chars }), negative: src.negative, infotext: src.infotext, ...(size && { w: size[0], h: size[1] }), ...extra, ...(src.grid && { grid: true }), ...(src.sheet && { sheet: true }),
   };
   addEntry(entry, priv);
   const autoSave = !priv && (incog?.settings || data.settings).autoSave !== false; // as in generate()
@@ -376,6 +500,34 @@ async function upscale({ file, time, scale, upscaler, priv: asked }) {
 // A character sheet (cards.js): the page puts the cells together on a canvas and sends the PNG. The server picks the file name;
 // the entry is like a generated grid (incognito and auto-save as for a generation).
 const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), SHEET_MAX = 40e6;
+// A PNG's chunks ([{ type, data }], up to IEND), or [] for anything else.
+export function pngParts(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) return [];
+  const out = [];
+  for (let i = 8; i + 12 <= buf.length;) {
+    const len = buf.readUInt32BE(i), type = buf.toString('latin1', i + 4, i + 8);
+    if (i + 12 + len > buf.length) break;
+    out.push({ type, data: buf.subarray(i + 8, i + 8 + len) }); i += 12 + len;
+    if (type === 'IEND') break;
+  }
+  return out;
+}
+const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc32 = b => { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
+const pngChunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length); b.write(type, 4, 'latin1'); data.copy(b, 8); b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length); return b; };
+// The same PNG with its "parameters" text (tEXt, zTXt or iTXt) replaced by text (one UTF-8 iTXt after IHDR; none for ''). Anything else: as it is.
+export function pngText(buf, text) {
+  const parts = pngParts(buf); if (!parts.length) return buf;
+  const key = d => d.toString('latin1', 0, Math.max(0, d.indexOf(0)));
+  const keep = parts.filter(p => !(['tEXt', 'zTXt', 'iTXt'].includes(p.type) && key(p.data) === 'parameters'));
+  const it = text ? [pngChunk('iTXt', Buffer.concat([Buffer.from('parameters\0\0\0\0\0', 'latin1'), Buffer.from(text, 'utf8')]))] : [];
+  return Buffer.concat([PNG_SIG, ...keep.flatMap((p, i) => [pngChunk(p.type, p.data), ...(i === 0 ? it : [])])]);
+}
+// Both PNGs, with the same header and the same pixel data (as encoded: the same picture encoded anew counts as different).
+export function samePixels(a, b) {
+  const px = ps => Buffer.concat(ps.filter(p => p.type === 'IHDR' || p.type === 'IDAT').map(p => p.data)), pa = pngParts(a), pb = pngParts(b);
+  return pa.length > 0 && pb.length > 0 && px(pa).equals(px(pb));
+}
 export function sheetPng(png) {
   const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(typeof png === 'string' ? png : '');
   const buf = m && Buffer.from(m[1], 'base64');
@@ -384,13 +536,13 @@ export function sheetPng(png) {
   return buf;
 }
 async function sheet(req) {
-  const { png, title, card, seed, model, priv: asked } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The sheet is too big: 40 MB at most')); // base64 is a third bigger
+  const { png, title, card, seed, model, priv: asked, cut } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The sheet is too big: 40 MB at most')); // base64 is a third bigger
   const buf = sheetPng(png), [w, h] = pngSize(buf), priv = !!incog || asked === true, dir = priv ? INCOG : UNSAVED;
-  const date = new Date(), file = path.join(dir, `${date.getTime()}-sheet.png`), c = typeof card === 'string' && data.characters?.find(x => x.id === card);
+  const date = new Date(), file = path.join(dir, `${date.getTime()}-${cut === true ? 'cut' : 'sheet'}.png`), c = typeof card === 'string' && data.characters?.find(x => x.id === card);
   fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, buf);
-  const entry = { file, time: date.toISOString(), mode: 'txt2img', preset: 'sheet', seed: Number.isFinite(seed) ? seed : -1,
+  const entry = { file, time: date.toISOString(), mode: 'txt2img', preset: cut === true ? 'cutout' : 'sheet', seed: Number.isFinite(seed) ? seed : -1,
     model: typeof model === 'string' ? model.slice(0, 300) : '', saved: false, fav: false, prompt: typeof title === 'string' ? title.slice(0, 500) : 'Sheet',
-    negative: '', infotext: '', w, h, grid: true, sheet: true, ...(c && { chars: [{ id: c.id, name: c.name }] }) };
+    negative: '', infotext: '', w, h, ...(cut === true ? { cutout: 'by hand' } : { grid: true, sheet: true }), ...(c && { chars: [{ id: c.id, name: c.name }] }) };
   addEntry(entry, priv);
   const done = !priv && (incog?.settings || data.settings).autoSave !== false ? trySave(entry) : entry; // as in generate()
   saveData();
@@ -576,6 +728,64 @@ async function bulk({ op, files, album, to, folder }) {
   saveData();
   return { ...out, albums: data.albums, rev: data.rev };
 }
+// ---------- Import (the gallery's Import…): PNGs with Forge's settings from another folder join the gallery where they are ----------
+// They count as saved (only the gallery's Delete removes a file). Nothing is copied, moved or written in that folder; links and junctions
+// are not followed. Duplicates by path, any case (the same picture reached by two paths comes in twice).
+export async function pngHead(buf) { // its settings text and size, from the first bytes of a PNG; null without settings
+  if (!Buffer.isBuffer(buf) || buf.length < 24 || !buf.subarray(0, 8).equals(PNG_SIG)) return null;
+  const infotext = (await pngChunks(buf)).parameters;
+  return infotext ? { infotext, w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) } : null;
+}
+export const importOk = (f, root = ROOT) => localPath(f) && !sameDir(root, f) && !within(root, f);
+const IMPORT_MAX = 5000, IMPORT_NAMES = 50000, IMPORT_DEPTH = 6;
+let importing = false;
+async function importFolder({ folder, dry }) {
+  const no = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
+  if (incog) no('Importing is off while incognito: the pictures would be kept', 409);
+  if (importing) no('Another import is running: wait until it is finished', 409);
+  if (!localPath(folder)) no('Pick a folder on this PC (network folders can’t be used)'); // before any file call
+  const dir = path.win32.resolve(folder);
+  let st = null; try { st = fs.statSync(dir); } catch {}
+  if (!st?.isDirectory()) no(`There is no folder ${dir}`, 404);
+  const real = fs.realpathSync.native(dir), roots = [ROOT]; try { roots.push(fs.realpathSync.native(ROOT)); } catch {}
+  if (!roots.every(r => importOk(dir, r) && importOk(real, r))) no('Pick a folder outside Studio’s own folder');
+  importing = true;
+  try {
+    const have = new Set(data.history.flatMap(filesOf).filter(Boolean).map(f => f.toLowerCase())), found = [];
+    let names = 0, dup = 0, plain = 0, more = false;
+    const head = async f => { // the first 64 KB: Forge writes its settings before the pixels
+      let fh; try { fh = await fs.promises.open(f, 'r'); const b = Buffer.alloc(65536), { bytesRead } = await fh.read(b, 0, b.length, 0), r = await pngHead(b.subarray(0, bytesRead));
+        return r && { ...r, time: (await fh.stat()).mtime.toISOString() }; } catch { return null; } finally { await fh?.close(); }
+    };
+    const walk = async (d, depth) => {
+      let list = []; try { list = await fs.promises.readdir(d, { withFileTypes: true }); } catch {}
+      list.sort((a, b) => b.name.localeCompare(a.name)); // Forge's dated folders and numbered files: newest first, so the cap keeps the new ones
+      for (const e of list) {
+        if (more) return;
+        if (e.isSymbolicLink()) continue; // links and junctions (Windows reports a junction as a link)
+        const f = path.join(d, e.name);
+        if (e.isDirectory()) { if (depth < IMPORT_DEPTH && !roots.some(r => sameDir(r, f))) await walk(f, depth + 1); continue; } // never Studio's own folder
+        if (!e.isFile() || !/\.png$/i.test(e.name)) continue;
+        if (have.has(f.toLowerCase())) { dup++; continue; }
+        if (++names > IMPORT_NAMES) { more = true; return; }
+        const x = await head(f); if (x) found.push({ file: f, ...x }); else plain++;
+      }
+    };
+    await walk(real, 0);
+    found.sort((a, b) => b.time.localeCompare(a.time));
+    const counts = { folder: real, found: found.length, take: Math.min(found.length, IMPORT_MAX), dup, plain, more };
+    if (dry) return counts;
+    if (incog) no('Importing is off while incognito: the pictures would be kept', 409); // switched on while the folder was read
+    const added = found.slice(0, IMPORT_MAX).filter(x => !known(x.file)).map(x => { // known: added by another tab meanwhile
+      const it = parseInfotext(x.infotext), model = /(?:^|, )Model: ([^,]*)/.exec(x.infotext.split('\n').pop())?.[1] || ''; // ponytail: Forge's short model name, so the Filters' model list may show one checkpoint twice; map it through Forge's list if that bothers
+      return { file: x.file, time: x.time, preset: 'imported', seed: it.seed ?? -1, model, saved: true, fav: false, prompt: it.prompt, ...charsOf(it.prompt),
+        negative: it.negative, infotext: x.infotext, w: x.w, h: x.h, imported: true };
+    });
+    data.history = [...data.history, ...added].sort((a, b) => b.time.localeCompare(a.time)); // the history as it is now (no await since)
+    saveData();
+    return { ...counts, added };
+  } finally { importing = false; }
+}
 
 // ---------- model browser: sidecar .json and preview images next to LoRAs and checkpoints (read only) ----------
 const PREVIEW_EXTS = Object.keys(IMAGES);
@@ -671,6 +881,7 @@ async function renameModel({ rel, name }) {
   if (making()) no('Wait until the picture is finished, then rename');
   if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
   if (renaming) no('Another file is being renamed: try again in a moment');
+  if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
   renaming = true; // before any await: one rename at a time, and no generation starts meanwhile
   try {
     const models = path.join(forgeDir(), 'models'), cache = path.join(ROOT, 'model-cache.json'), cats = scanModels(models, cache, extraModelDirs());
@@ -788,8 +999,21 @@ async function setBackground(req) {
 }
 
 // ---------- CivitAI browser (civitai.mjs). The API key stays here: the page only learns whether one is set ----------
-const civitai = civitaiSetup({ forgeDir, forge, getKey: () => data.settings.civitaiKey || '' });
-const forPage = () => { const { civitaiKey, ...settings } = data.settings; return { ...data, settings: { ...settings, civitaiKeySet: !!civitaiKey }, ffmpeg: ffmpegOk(), incognito: !!incog, boot: BOOT, saveSuggestion: saveSuggestion() }; };
+// The checkpoints and LoRAs the "new version" check looks at: size and time (a changed file is hashed again), the sidecar's
+// civitai block (Studio's downloads), and Forge's own hash of a checkpoint when it has one.
+async function civitaiModels() {
+  const models = path.join(forgeDir(), 'models'), shas = {};
+  try { for (const m of await forge('GET', '/sdapi/v1/sd-models')) if (m.sha256 && m.filename) shas[path.resolve(m.filename).toLowerCase()] = m.sha256; } catch {} // Forge off: Studio hashes
+  return Object.values(scanModels(models, path.join(ROOT, 'model-cache.json'), extraModelDirs())).filter(c => c.kind === 'ckpt' || c.kind === 'lora').flatMap(c => {
+    const file = path.win32.isAbsolute(c.rel) ? path.resolve(c.rel) : path.join(models, ...c.rel.split('/')); let st, side = null; // --ckpt-dirs / --lora-dirs: rel is the full path
+    try { st = fs.statSync(file); } catch { return []; }
+    try { side = JSON.parse(fs.readFileSync(file.replace(/\.[^.\\/]+$/, '.json'), 'utf8'))?.civitai || null; } catch {}
+    return [{ rel: c.rel, file, size: st.size, mtime: st.mtimeMs, side, sha: shas[file.toLowerCase()] }];
+  });
+}
+const civitai = civitaiSetup({ forgeDir, forge, getKey: () => data.settings.civitaiKey || '', listModels: civitaiModels, canAuto: () => !incog && data.settings.civitaiUpdates === true,
+  incognito: () => !!incog, cacheFile: path.join(ROOT, 'civitai-cache.json') });
+const forPage = () => { const { civitaiKey, ...settings } = data.settings; return { ...data, settings: { ...settings, civitaiKeySet: !!civitaiKey }, ffmpeg: ffmpegOk(), incognito: !!incog, boot: BOOT, saveSuggestion: saveSuggestion(), ...(loadNote && { notice: loadNote }) }; };
 
 // ---------- Forge's folder (Settings → Forge, the welcome guide): settings.forgeDir, set only through POST /studio/forge-dir ----------
 // What is wrong with a folder the user typed ('' = nothing). A local path first (no file call at all for \\server\…), then
@@ -989,23 +1213,26 @@ async function pullForge() {
 // Settings (read with fallbacks: existing users never got them): forgeAutoStart (true), forgeWebui (false: Forge's API only),
 // forgeArgs (extra options, SERVER_ONLY), onClose ('stop' | 'keep'), openAs ('tab' | 'app').
 const forgeCtl = makeForge({ root: ROOT, dir: () => forgePulling || forgeDir(), url: FORGE, opts: () => ({ extra: data.settings.forgeArgs || '', page: !!data.settings.forgeWebui }) });
-// Open pages: id → { at, sleep }. hello / ping / sleep from a page, bye when it goes away (pagehide).
+// Open pages: id → { at, sleep, live }. hello / ping / sleep from a page, bye when it goes away (pagehide). live: the page holds
+// GET /studio/alive open; Windows closes that connection the moment the browser or window goes, even when the bye never comes.
 const pages = new Map(), pagesGone = new Set(); // gone: pages that said bye (a closing tab also says sleep, and that may arrive second)
 let hadPage = false, emptySince = 0, quitting = false;
 const BUSY = { error: 'A picture is being made (maybe in another tab). Wait until it is finished, or confirm to stop it.', busy: true };
 function watchPages() { // HIDDEN only: no page open for a while → Studio was closed
   const now = Date.now();
-  for (const [id, p] of pages) if (!pageOpen(p, now)) pages.delete(id);
+  for (const [id, p] of pages) if (!p.live && !pageOpen(p, now)) pages.delete(id);
   const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() || !!forgePulling });
   emptySince = r.emptySince;
   if (r.due && data.settings.onClose !== 'keep') quit('its page was closed');
 }
 // End Studio: a Forge it started goes too (it would anyway: Windows ends a non-detached child with its parent).
-async function quit(why) {
+async function quit(why, code = 0) {
   if (quitting) return; quitting = true;
   console.log(`Studio is closing: ${why}`);
   try { if (forgeCtl.managed()) await forgeCtl.stop(); } catch (e) { console.error('Could not stop Forge:', e.message); }
-  wipeIncog(); process.exit(0);
+  wipeIncog();
+  if (code === 75 && BG) { server.close(); startBackground({ STUDIO_RESTARTED: '1' }); process.exit(0); } // no .bat to start it again: a new background copy
+  process.exit(code);
 }
 const SHORTCUT_PS = path.join(ROOT, 'tools', 'make-shortcut.ps1');
 function makeShortcut() { // tools\make-shortcut.ps1: "Forge Studio" on the desktop; answers the shortcut's path
@@ -1017,6 +1244,7 @@ function makeShortcut() { // tools\make-shortcut.ps1: "Forge Studio" on the desk
 
 // ---------- HTTP ----------
 // A path from the page: only a local one that is a file Studio itself made (string compare, before any file call).
+// ponytail: scans the whole history per request; a Set of paths if galleries grow past ~20,000 pictures (Import makes that easier).
 const known = f => localPath(f) && data.history.some(h => h.file === f || h.poster === f || h.exports?.some(x => x.file === f));
 // time: the entry's own time as the page saw it. A file name can be reused after a delete, so a stale tab must not act on the new picture.
 const entryOf = (f, time) => localPath(f) && typeof time === 'string' ? data.history.find(x => x.file === f && x.time === time) : undefined;
@@ -1052,9 +1280,9 @@ export const server = http.createServer(async (req, res) => {
       return send(res, 403, { error: 'bad origin' });
     // ...and no other website may make the browser fetch Studio's data or files (an <img> on another site, say).
     const site = req.headers['sec-fetch-site'];
-    if (site && site !== 'same-origin' && site !== 'none' && /^\/(studio|sdapi|controlnet|adetailer)\//.test(url.pathname)) return send(res, 403, { error: 'cross-site request' });
+    if (site && site !== 'same-origin' && site !== 'none' && /^\/(studio|sdapi|controlnet|adetailer|tagger)\//.test(url.pathname)) return send(res, 403, { error: 'cross-site request' });
 
-    if (/^\/(sdapi|controlnet|adetailer)\//.test(url.pathname)) { // plain pass-through to Forge (and its ControlNet / ADetailer routes)
+    if (/^\/(sdapi|controlnet|adetailer|tagger)\//.test(url.pathname)) { // plain pass-through to Forge (and its ControlNet / ADetailer / WD14 Tagger routes)
       // Saving Forge's settings while a Studio job runs would also save that job's temporary overrides (its video folder).
       if (generating && url.pathname === '/sdapi/v1/options' && req.method === 'POST') return send(res, 409, { error: 'Wait until the generation has finished, then save again' });
       const body = await readBody(req);
@@ -1066,7 +1294,7 @@ export const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/studio/forge' && req.method === 'GET') // the page asks every few seconds
-      return send(res, 200, { up: await forgeUp(), boot: BOOT, ...forgeCtl.info(), extra: data.settings.forgeArgs || '', hidden: HIDDEN, url: FORGE.origin, pages: pages.size });
+      return send(res, 200, { up: await forgeUp(), boot: BOOT, ...forgeCtl.info(), extra: data.settings.forgeArgs || '', hidden: HIDDEN, restartable: LAUNCHER || BG, url: FORGE.origin, pages: pages.size });
     if (url.pathname === '/studio/forge' && req.method === 'POST') { // { op: start | stop | restart | args | reveal-log, value }
       const { op, value, force } = JSON.parse(await readBody(req));
       if (['stop', 'restart'].includes(op) && !forgeCtl.managed()) return send(res, 409, { error: 'Studio did not start this Forge, so it will not stop it' });
@@ -1091,8 +1319,24 @@ export const server = http.createServer(async (req, res) => {
       if (typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id) || !['hello', 'ping', 'sleep', 'bye'].includes(state)) return send(res, 400, { error: 'bad page' });
       if (state === 'bye') { pages.delete(id); if (pagesGone.size > 500) pagesGone.clear(); pagesGone.add(id); }
       else if (pagesGone.has(id) && state !== 'hello') {} // a late sleep or ping of a page that has gone; hello = back from the browser's page cache
-      else if (pages.size < 100 || pages.has(id)) { pagesGone.delete(id); pages.set(id, { at: Date.now(), sleep: state === 'sleep' }); hadPage = true; } // also a page that loaded hidden (only sleep)
+      else if (pages.size < 100 || pages.has(id)) { pagesGone.delete(id); pages.set(id, { ...pages.get(id), at: Date.now(), sleep: state === 'sleep' }); hadPage = true; } // also a page that loaded hidden (only sleep)
       return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/studio/alive' && req.method === 'GET') { // a page's open line (EventSource): while it is open, so is the page
+      const id = url.searchParams.get('id');
+      if (typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id) || (pages.size >= 100 && !pages.has(id))) return send(res, 400, { error: 'bad page' });
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }); res.write(':\n\n');
+      pagesGone.delete(id); pages.set(id, { ...pages.get(id), at: Date.now(), live: true }); hadPage = true;
+      req.on('close', () => { pages.delete(id); pagesGone.add(id); }); // a reconnect (EventSource does that by itself) adds it again
+      return;
+    }
+    if (url.pathname === '/studio/restart' && req.method === 'POST') { // Settings → About: the .bat that started Studio starts it again (exit code 75)
+      if (!LAUNCHER && !BG) return send(res, 409, { error: 'Studio was not started with “Start Forge Studio.bat” or its desktop shortcut, so it can’t start itself again. Close it and start it again.' });
+      const b = await readBody(req);
+      if ((making() || forgePulling) && (b.length ? JSON.parse(b) : {}).force !== true) return send(res, 409, BUSY);
+      send(res, 200, { ok: true });
+      setTimeout(() => quit('restarting', 75), 200); // the answer goes out first
+      return;
     }
     if (url.pathname === '/studio/quit' && req.method === 'POST') {
       const b = await readBody(req);
@@ -1100,13 +1344,17 @@ export const server = http.createServer(async (req, res) => {
       send(res, 200, { ok: true }); return void setTimeout(() => quit('Quit was pressed'), 100);
     }
     if (url.pathname === '/studio/shortcut' && req.method === 'POST') return send(res, 200, { path: makeShortcut() });
-    if (url.pathname === '/studio/data' && req.method === 'GET') return send(res, 200, forPage());
+    if (url.pathname === '/studio/data' && req.method === 'GET') { // ?head=1: without the gallery (a tab coming back to the front)
+      const d = forPage(); if (url.searchParams.get('head') === '1') delete d.history;
+      return send(res, 200, d);
+    }
+    if (url.pathname === '/studio/import' && req.method === 'POST') return send(res, 200, await importFolder(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/data' && req.method === 'PUT') { // settings / presets / prompts (history stays server-owned)
       // { presets: [...], rev: { presets: 3 } }: only the collections sent, and only if this tab saw their latest revision.
       const b = JSON.parse(await readBody(req)), sent = KEYS.filter(k => b[k] !== undefined);
       // a tab from before a restart (boot) may hold incognito-time settings with a revision that matches by chance
       if ((b.boot && b.boot !== BOOT) || sent.some(k => (b.rev?.[k] || 0) !== (data.rev[k] || 0))) return send(res, 409, { error: 'Changed in another tab', data: forPage() });
-      if (b.settings !== undefined && !localPath(fillTokens(String(b.settings?.saveFolder ?? ''), SAMPLE))) // \\server\share would be touched on every save
+      if (b.settings !== undefined && !saveFolderOk(b.settings?.saveFolder))
         return send(res, 400, { error: 'The save folder must be on a drive of this PC, like D:\\Pictures\\Forge Studio' });
       for (const k of sent) {
         if (k === 'settings') {
@@ -1149,6 +1397,8 @@ export const server = http.createServer(async (req, res) => {
       if (why) return send(res, 409, { error: `Set Forge’s folder first (Settings → Forge): ${why}` });
       return send(res, 200, await installExtension(id, path.win32.resolve(forgeDir())));
     }
+    if (url.pathname === '/studio/backups' && req.method === 'GET') return send(res, 200, { keep: 14, items: backupList() });
+    if (url.pathname === '/studio/backups' && req.method === 'POST') return send(res, 200, backupOp(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/update' && req.method === 'GET') return send(res, 200, await updateState());
     if (url.pathname === '/studio/update' && req.method === 'POST') {
       const { op } = JSON.parse(await readBody(req));
@@ -1173,6 +1423,8 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/studio/generate' && req.method === 'POST')
       return send(res, 200, await generate(JSON.parse(await readBody(req))));
+    if (url.pathname === '/studio/rembg-any' && req.method === 'POST') return send(res, 200, await cutoutAny(req));
+    if (url.pathname === '/studio/rembg' && req.method === 'POST') return send(res, 200, await cutout(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/upscale' && req.method === 'POST') return send(res, 200, await upscale(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/sheet' && req.method === 'POST') return send(res, 200, await sheet(req));
     if (url.pathname === '/studio/tags' && req.method === 'GET') { // ?q=long_h&limit=12. Queries are never logged or stored.
@@ -1273,7 +1525,7 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
     [process.env['ProgramFiles(x86)'], 'Google\\Chrome'], [process.env.LOCALAPPDATA, 'Google\\Chrome']].filter(([b]) => b)
     .map(([b, d]) => path.join(b, d, 'Application', d.endsWith('Edge') ? 'msedge.exe' : 'chrome.exe')).find(f => fs.existsSync(f));
   const openPage = () => {
-    if (process.env.STUDIO_NO_BROWSER) return;
+    if (process.env.STUDIO_NO_BROWSER || process.env.STUDIO_RESTARTED) return; // restarted: the open page reloads itself
     const app = data.settings.openAs === 'app' && appBrowser();
     if (app) spawn(app, ['--app=' + page, '--no-first-run'], { detached: true, stdio: 'ignore' }).unref();
     else spawn('cmd.exe', ['/c', 'start', '""', page], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore', windowsHide: true }).unref();
@@ -1281,8 +1533,10 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // A bug in one request must not take the server down: a restart would throw away every unsaved picture.
   process.on('uncaughtException', e => console.error('Unexpected error (Studio keeps running):', e));
   process.on('unhandledRejection', e => console.error('Unexpected error (Studio keeps running):', e));
+  let waits = 0;
   server.on('error', e => {
     if (e.code !== 'EADDRINUSE') { console.error(e); process.exit(1); }
+    if (process.env.STUDIO_RESTARTED && waits++ < 40) return setTimeout(() => server.listen(PORT, '127.0.0.1'), 500); // Restart Studio: the old copy is still letting go of the port
     console.error(`\nPort ${PORT} is already in use: Forge Studio is probably already running. Opening its page: ${page}\n`);
     openPage();
     process.exit(1);

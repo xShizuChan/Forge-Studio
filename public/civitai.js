@@ -258,9 +258,36 @@ function setup() {
   $('#sCivSave').onclick = () => { const k = $('#sCivKey').value.trim(); if (!k) return toast('Paste your key first'); setKey(k); };
   $('#sCivClear').onclick = async () => { if (await ask('Remove the saved CivitAI API key?', { danger: true, ok: 'Remove' })) setKey(''); };
 
+  // ---------- Settings: new versions of my models (civitai.mjs checkUpdates); the badges in Browse read lists.upd ----------
+  let updTimer = 0;
+  async function updates() {
+    clearTimeout(updTimer);
+    let s; try { s = await api('/studio/civitai/updates'); } catch { return; }
+    lists.upd = s.items; const n = Object.keys(s.items).length;
+    $('#sCivUpd').checked = !!D.settings.civitaiUpdates; $('#sCivUpd').disabled = incog; $('#sCivUpdCheck').disabled = !s.enabled || !!s.busy;
+    $('#sCivUpdState').textContent = incog ? 'Off while incognito' : s.busy ? `Reading your model files: ${s.busy.done} of ${s.busy.total}…`
+      : s.error ? 'CivitAI did not answer. Studio tries again tomorrow.' : !s.checked ? 'Never checked'
+      : `Checked ${new Date(s.checked).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}: ${n ? `${plural(n, 'model')} ${n === 1 ? 'has' : 'have'} a new version` : 'everything is up to date'}`;
+    if ($('#netDlg').open) renderNet();
+    if (s.busy) updTimer = setTimeout(updates, 3000);
+  }
+  $('#sCivUpd').onchange = async e => {
+    D.settings.civitaiUpdates = e.target.checked;
+    try { if (await persist('settings')) updates(); } catch (err) { toast('Could not save: ' + err.message, 'bad'); }
+  };
+  $('#sCivUpdCheck').onclick = async () => {
+    try { await api('/studio/civitai/updates', { method: 'POST', body: { op: 'check' } }); } catch (e) { return toast(e.message, 'bad'); }
+    updates();
+  };
+  // A "New version" badge in Browse: that model's details here
+  async function openId(id) {
+    show('civitai');
+    try { openModel(await api(`/studio/civitai/model/${id}?mature=${f.mature ? 1 : 0}`)); } catch (e) { toast(e.message, 'bad'); }
+  }
+
   fill();
   window.Civitai = {
-    keyState,
+    keyState, updates, openId,
     shown() { // first visit: filters and the first page; afterwards just keep what's there
       syncBlur(); keyState(); fill(); // the blur switch follows Settings (another tab may have changed it)
       if (started) return; started = true;

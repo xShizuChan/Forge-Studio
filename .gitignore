@@ -3,7 +3,9 @@ studio-data.json
 studio-data.json.tmp
 model-cache.json
 model-cache.json.tmp
+civitai-cache.json
 unsaved/
+backups/
 backgrounds/
 logs/
 *.log

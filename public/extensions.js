@@ -191,7 +191,7 @@ function coupleArgs(f) {
 // ---------- the request ----------
 function extPayload(f, body) {
   const as = {}, put = (id, args) => { const k = scriptName(id); if (k) as[k] = { args }; };
-  if (f.ad) put('ad', [true, false, ...AD_TABS.map((_, i) => adTab(f, i + 1))]);
+  if (f.ad) put('ad', [true, !!f.adSkip, ...AD_TABS.map((_, i) => adTab(f, i + 1))]); // adSkip ("Skip img2img"): Fix face / hands only, never a form field
   if (f.cn) { const units = [...Array(CN)].map((_, i) => cnUnitArgs(f, i + 1)); if (units.some(u => u.enabled)) put('cn', units); }
   if (!f.dp) put('dp', [false]); // on by default in Forge: say so to turn it off
   else if (f.dpComb) put('dp', [true, true, 1, false, false, false, 1.1, 1.5, 100, 0.7, false, false, true, false, false, Math.round(+f.dpMax || 0)]);
@@ -215,8 +215,9 @@ function extPayload(f, body) {
 async function extLists(f, base) {
   xl = base;
   const get = p => api(p).catch(() => null);
-  const [info, ad, models, modules, types] = await Promise.all(['/sdapi/v1/script-info', '/adetailer/v1/ad_model', '/controlnet/model_list', '/controlnet/module_list', '/controlnet/control_types'].map(get));
+  const [info, ad, models, modules, types, tg] = await Promise.all(['/sdapi/v1/script-info', '/adetailer/v1/ad_model', '/controlnet/model_list', '/controlnet/module_list', '/controlnet/control_types', '/tagger/v1/interrogators'].map(get));
   if (Array.isArray(info)) scriptInfo = info;
+  lists.taggers = tg?.models || null; // WD14 Tagger: PNG Info's "Describe this picture" (pnginfo.js)
   buildAuto(); extModeChanged(); loadExtState();
   const axes = i2i => scriptInfo?.find(s => s.name.startsWith(SCRIPT.xyz) && !!s.is_img2img === i2i)?.args?.[0]?.choices;
   if (axes(false)?.length) XYZ_AXES = axes(false);
@@ -264,7 +265,7 @@ function drawMissing() {
 document.addEventListener('click', async e => {
   const b = e.target.closest('.extInstall, .extRestart'), x = b && extState?.list[b.dataset.ext]; if (!x) return;
   if (b.classList.contains('extRestart')) return extRestart(x.name);
-  if (!await ask(`${x.name} ${x.about}.\n\nIt is downloaded from github.com/${x.repo} into\n${extState.dir}\\${x.folder}\n\nForge must restart afterwards to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.`,
+  if (!await ask(`${x.name} ${x.about}.\n\nIt is downloaded from github.com/${x.repo} into\n${extState.dir}\\${x.folder}\n\nForge must restart afterwards to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.${x.warn ? `\n\n${x.warn}` : ''}`,
     { title: `Install ${x.name}?`, ok: 'Install' })) return;
   extState.busy = b.dataset.ext; drawMissing();
   try { await api('/studio/extensions', { method: 'POST', body: { id: b.dataset.ext } }); }

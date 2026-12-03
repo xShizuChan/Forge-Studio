@@ -43,7 +43,7 @@
 /* Color-coded: quiet surfaces, and one hue per kind of thing (--c-*). Whatever carries data-tint="name" or data-sec="name"
    takes that hue as its accent, so its header, switch, focus ring and selected items all show it. Legend: theme popover. */
 [data-palette="coded"] { --h: 285; --cs: .5;
-  --c-create: 350; --c-gallery: 300; --c-pnginfo: 190; --c-civitai: 245; --c-settings: 75;          /* the five tabs */
+  --c-create: 350; --c-gallery: 300; --c-pnginfo: 190; --c-cutout: 160; --c-civitai: 245; --c-settings: 75;          /* the five tabs */
   --c-txt2img: 270; --c-img2img: 152; --c-inpaint: 57; --c-video: 222; --c-prompt: 350; --c-negative: 25; /* modes, prompt, negative */
   --c-model: 304; --c-sampling: 247; --c-size: 190; --c-seed: 76; --c-hires: 323; --c-refiner: 266;  /* settings sections */
   --c-adetailer: 19; --c-detaildaemon: 133; --c-controlnet: 209; --c-couple: 342; --c-dynprompts: 95; --c-script: 228;
@@ -119,6 +119,7 @@
 [data-palette="coded"] [data-tint="gallery"] { --h: var(--c-gallery); }
 [data-palette="coded"] [data-tint="pnginfo"] { --h: var(--c-pnginfo); }
 [data-palette="coded"] [data-tint="civitai"] { --h: var(--c-civitai); }
+[data-palette="coded"] [data-tint="cutout"] { --h: var(--c-cutout); }
 [data-palette="coded"] [data-tint="settings"] { --h: var(--c-settings); }
 [data-palette="coded"] [data-tint="txt2img"] { --h: var(--c-txt2img); }
 [data-palette="coded"] :is([data-tint="img2img"], [data-tint="i2i"], [data-sec="i2i"]) { --h: var(--c-img2img); }
@@ -160,7 +161,7 @@
   --display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
   --bn-h: 0px; /* app.js: the height of the "Forge is off" banner (plus a gap) while it shows, so sticky panels stay under it */
-  --top: calc(74px + var(--bn-h)); /* sticky panels sit this far below the page top (header + gap + banner) */
+  --top: calc(var(--head-h, 60px) + 14px + var(--bn-h)); /* sticky panels sit this far below the page top (header as measured by app.js, gap, banner) */
   --ease: cubic-bezier(.2, .8, .2, 1);
 }
 
@@ -383,6 +384,12 @@ span.row { margin-top: 0; }
 .libmenu button:hover { background: var(--hover); }
 .libmenu button.on { background: var(--soft); color: var(--accent-ink); font-weight: 600; }
 .libmenu svg { color: var(--accent); }
+/* Upscale choices (app.js openUp) */
+.upmenu { padding: 10px; gap: 6px; min-width: 240px; }
+.upmenu h3 { margin: 0; }
+.upmenu .seg { display: flex; }
+.libmenu.upmenu .seg button { flex: 1; width: auto; justify-content: center; padding: 5px 8px; }
+.libmenu.upmenu .primary { justify-content: center; background: var(--cta); color: var(--cta-text); }
 .recentpop { width: 400px; max-width: min(400px, calc(100vw - 16px)); }
 .recentpop button:not(.danger) { flex-direction: column; align-items: flex-start; gap: 1px; }
 .recentpop .rtext { overflow-wrap: anywhere; }
@@ -463,6 +470,9 @@ span.row { margin-top: 0; }
 .thumb { position: relative; flex: none; height: 76px; padding: 0; border: 0; border-radius: 9px; overflow: hidden; background: var(--field); transition: transform .15s var(--ease), box-shadow .15s; }
 .thumb img { height: 100%; display: block; min-width: 40px; }
 .thumb:hover { transform: translateY(-2px); box-shadow: 0 0 0 2px var(--accent); }
+/* a picture with its background removed: a checkerboard shows through, as in image editors */
+img.cut, .thumb.cut img { background: repeating-conic-gradient(#cfcfcf 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+.thumb[aria-current] { box-shadow: 0 0 0 2px var(--accent); }
 .thumb.vid::before { content: ""; position: absolute; right: 5px; top: 5px; width: 0; height: 0; border: 6px solid transparent; border-left: 9px solid #fff; border-right: 0; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .7)); }
 .thumb.unsaved::after { content: "unsaved"; position: absolute; inset: auto 0 0 0; font-size: 10px; font-weight: 600; line-height: 14px; background: var(--warn-bg); color: var(--warn-text); }
 .thumb.incog::after { content: "incognito"; position: absolute; inset: auto 0 0 0; font-size: 10px; font-weight: 600; line-height: 14px; background: var(--incog); color: #fff; }
@@ -503,7 +513,8 @@ span.row { margin-top: 0; }
 .initcard { grid-area: init; display: flex; flex-direction: column; gap: 10px; }
 .initcard .fieldhead { margin: 0; }
 .initcard .fieldhead .mini { cursor: pointer; }
-.initcard:not(.has) :is(#initClear, .iptools, .iponly) { display: none !important; }
+.initcard:not(.has) :is(#initClear, #ipExpand, .iptools, .iponly) { display: none !important; }
+:root[data-mode="video"] #ipExpand { display: none; }
 .iptools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .iptools .seg button { padding: 5px 10px; }
 .iptools .seg svg { width: 14px; height: 14px; }
@@ -536,7 +547,7 @@ span.row { margin-top: 0; }
 .ipview[data-tool="pan"] { cursor: grab; }
 .ipcursor { position: absolute; border-radius: 50%; translate: -50% -50%; pointer-events: none; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(0, 0, 0, .35); }
 .sendto .hint { margin-right: 2px; }
-.row.tight.sendto { flex-wrap: wrap; } /* five "Use in" buttons in Video mode: wrap on narrow screens */
+.previewbar .row.tight, .lbside .row.tight, .row.tight.sendto { flex-wrap: wrap; } /* the buttons under a picture: wrap when the column is narrow, never past its edge */
 
 /* right: settings panel made of collapsible sections */
 .right { position: sticky; top: var(--top); max-height: calc(100vh - var(--top) - 16px); overflow: auto; padding: 12px 16px 6px; scrollbar-width: thin; }
@@ -797,6 +808,8 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .nethead { grid-column: 1 / -1; margin: 8px 2px -2px; font: 600 13px var(--display); color: var(--accent-ink); }
 .nethead .hint { font-weight: 400; margin-left: 4px; }
 .netitem { position: relative; display: grid; min-width: 0; }
+.netnew { position: absolute; top: 38px; left: 8px; /* under the type menu, which can be as wide as the card */ min-height: 0; padding: 2px 9px; border: 0; border-radius: 99px; font-size: 12px; font-weight: 600; line-height: 1.5; background: var(--accent); color: var(--cta-text); }
+.netnew:hover { background: var(--accent-ink); color: #fff; }
 select.netcat { position: absolute; top: 8px; right: 8px; width: auto; max-width: calc(100% - 16px); min-height: 0; padding: 2px 22px 2px 9px; border: 0; border-radius: 99px;
   font-size: 12px; font-weight: 600; line-height: 1.5; background: rgba(20, 8, 14, .62); color: #fff; backdrop-filter: blur(6px); box-shadow: none; }
 select.netcat:hover, select.netcat:focus { background: rgba(20, 8, 14, .82); box-shadow: 0 0 0 2px var(--ring); }
@@ -838,6 +851,16 @@ select.netcat:hover, select.netcat:focus { background: rgba(20, 8, 14, .82); box
 .lbnav:hover { background: rgba(255, 255, 255, .28); }
 .lbnav.prev { left: 12px; } .lbnav.next { right: 12px; }
 .lbcount { position: absolute; bottom: 12px; left: 50%; translate: -50% 0; font-size: 13px; color: #fff; background: rgba(0, 0, 0, .45); padding: 2px 10px; border-radius: 99px; }
+/* Cull (app.js openCull): the picture fills the window, the bar sorts it */
+#lightbox[data-cull] { width: 100vw; height: 100vh; max-width: none; max-height: none; border-radius: 0; }
+#lightbox[data-cull] .lb { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+#lightbox[data-cull] .lbside { display: none; }
+#lightbox[data-cull] .lbcount { top: 12px; bottom: auto; }
+.cullbar { position: absolute; bottom: 16px; left: 12px; right: 12px; width: fit-content; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 16px; background: var(--card); box-shadow: var(--pop); }
+.cullbar b { font-size: 13px; padding: 0 6px; }
+.cullbar[hidden], .cullmark[hidden] { display: none; }
+.cullmark { position: absolute; top: 12px; left: 12px; padding: 4px 12px; border-radius: 99px; font: 600 14px var(--display); color: #fff; background: var(--ok); }
+.cullmark[data-m="reject"] { background: var(--bad); }
 .lbside { padding: 14px 16px 16px; overflow: auto; border-left: 1px solid var(--line); scrollbar-width: thin; }
 .lbhead { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
 .lbhead b { font: 600 16px var(--display); }
@@ -849,6 +872,16 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 .more summary:hover { color: var(--accent-ink); }
 #lbFile { word-break: break-all; margin-top: 12px; }
 
+/* ---------- Cutout (cutout.js) ---------- */
+.codrop { min-height: 200px; }
+.codrop img { max-height: 30vh; }
+#coSide { display: grid; gap: 6px; margin-top: 6px; }
+#coSize { flex: 1; min-width: 80px; }
+[data-brush].on { border-color: var(--accent); background: var(--soft); color: var(--accent-ink); }
+.cowrap { position: relative; display: flex; justify-content: center; overflow: hidden; }
+#coCanvas { max-width: 100%; max-height: calc(100vh - var(--top) - 60px); width: auto; height: auto; cursor: none; touch-action: none; border-radius: 9px;
+  background: repeating-conic-gradient(#cfcfcf 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+#coRing { position: absolute; pointer-events: none; border: 1.5px solid #fff; outline: 1px solid #000; border-radius: 50%; transform: translate(-50%, -50%); }
 /* ---------- PNG Info (pnginfo.js) ---------- */
 .pi { display: grid; grid-template-columns: minmax(280px, 5fr) minmax(0, 7fr); gap: 16px; align-items: start; }
 .pileft { position: sticky; top: var(--top); display: grid; gap: 4px; }
@@ -1098,17 +1131,17 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
   .lb { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 52%) minmax(0, 1fr); }
   .lbside { border-left: 0; border-top: 1px solid var(--line); }
 }
-@media (max-width: 1099px) { /* the header needs up to about 970 px in one row (incognito, "Forge is starting"): the tabs get their own row */
+@media (max-width: 1349px) { /* the header needs up to about 1280 px in one row (both Restart buttons, incognito, "Forge is starting"): the tabs get their own row */
   header { flex-wrap: wrap; }
   header nav { order: 9; width: 100%; }
   header nav button { flex: 1; }
 }
-@media (max-width: 820px) { /* compact header: one row of controls above the tabs. Library is in the dock, Refresh in the Model section, Restart in Settings → Forge (the status dot opens it) */
-  #libToggle, #hdrRefresh, #hdrRestart, #helpBtn { display: none; } /* the 0 and ? keys still work */
+@media (max-width: 919px) { /* compact header: one row of controls above the tabs. Library is in the dock, Refresh in the Model section, Restart in Settings → Forge (the status dot opens it) */
+  #libToggle, #hdrRefresh, #hdrRestart, #sRestart, #helpBtn { display: none; } /* the 0 and ? keys still work */
   .status { font-size: 0; gap: 0; padding: 0; width: 34px; height: 34px; justify-content: center; }
   .power span { display: none; } /* icon only; its title and aria-label still say Start / Stop */
 }
-@media (max-width: 820px) and (pointer: coarse), (max-width: 640px) { .status { width: 40px; height: 40px; } } /* as big as the buttons beside it */
+@media (max-width: 919px) and (pointer: coarse), (max-width: 640px) { .status { width: 40px; height: 40px; } } /* as big as the buttons beside it */
 @media (max-width: 359px) { .brand { font-size: 0; gap: 0; } } /* very narrow phones: the logo alone */
 @media (max-width: 640px) {
   header { gap: 8px; padding: 8px 12px; }

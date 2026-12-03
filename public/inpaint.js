@@ -35,6 +35,13 @@ export function buildMask(mask, sketch, w, h, r) {
   return { mask: m, any: painted || sketched, sketched };
 }
 export const sketchGrow = (w, h) => Math.floor(0.015 * Math.min(w, h)); // Forge: int(0.015 * short side)
+// Expand: the bigger canvas (old picture at x, y) and one mask rect [x, y, w, h] per added side, reaching `lap` px into the
+// old picture so the seam is redrawn too (at most a quarter of a small picture).
+export function expandPlan(w, h, { l = 0, r = 0, t = 0, b = 0 }, lap = 32) {
+  const o = Math.min(lap, w >> 2, h >> 2), W = w + l + r, H = h + t + b;
+  const rects = [l && [0, 0, l + o, H], r && [l + w - o, 0, r + o, H], t && [0, 0, W, t + o], b && [0, t + h - o, W, b + o]].filter(Boolean);
+  return { W, H, x: l, y: t, rects };
+}
 
 if (globalThis.document) setup();
 
@@ -250,5 +257,42 @@ function setup() {
   // The picture's size afterwards: Only masked pastes the redrawn part back into the start image.
   const resultSize = (f, m) => !img ? null : m === 'inpaint' && f.ipArea === 'masked' ? [img.w, img.h] : workSize(f);
 
-  window.Inpaint = { has: () => !!img, image: () => img, read, setImage, fields, workSize, resultSize, fit: () => requestAnimationFrame(fit) };
+  // ---------- Expand: a bigger start image, its new edges masked for Inpaint ----------
+  const painted = () => !!img && [ctxM, ctxS].some(c => { const a = c.getImageData(0, 0, img.w, img.h).data; for (let i = 3; i < a.length; i += 4) if (a[i]) return true; return false; });
+  const pickedSides = () => Object.fromEntries($$('#ipExpandPop [data-side]').filter(c => c.checked).map(c => [c.dataset.side, +$('#ipExpandPx').value]));
+  function drawExpand() {
+    const p = img && expandPlan(img.w, img.h, pickedSides());
+    $('#ipExpandGo').disabled = !p?.rects.length;
+    $('#ipExpandSize').textContent = p ? `${img.w} × ${img.h} now, ${p.W} × ${p.H} after` : '';
+  }
+  function openExpand() {
+    if (!img) return toast('Add a start image first: drop, paste or choose one');
+    $('#ipExpandPx').value = store.get('ipExpandPx', '256'); $('#ipExpandNote').hidden = !painted(); drawExpand();
+    const pop = $('#ipExpandPop'); try { pop.showPopover(); } catch {}
+    placePop(pop, $('#ipExpand'));
+  }
+  async function expand(sides) {
+    if (!img) return toast('Add a start image first: drop, paste or choose one');
+    const p = expandPlan(img.w, img.h, sides), { w, h } = img; if (!p.rects.length) return;
+    const im = new Image(); im.src = img.url; await im.decode();
+    const c = document.createElement('canvas'); c.width = p.W; c.height = p.H; const x = c.getContext('2d'), r = p.W - p.x - w, b = p.H - p.y - h;
+    x.imageSmoothingEnabled = false; // smoothing would blend the 1 px strips with the empty pixels next to them
+    x.drawImage(im, p.x, p.y); // then the 1 px edges stretched outwards: left and right first, top and bottom from the canvas so the corners fill
+    if (p.x) x.drawImage(im, 0, 0, 1, h, 0, p.y, p.x, h);
+    if (r) x.drawImage(im, w - 1, 0, 1, h, p.x + w, p.y, r, h);
+    if (p.y) x.drawImage(c, 0, p.y, p.W, 1, 0, 0, p.W, p.y);
+    if (b) x.drawImage(c, 0, p.y + h - 1, p.W, 1, 0, p.y + h, p.W, b);
+    await setImage(c.toDataURL('image/png')); // a new picture: the mask, color and their undo steps start empty
+    ctxM.fillStyle = MASK; for (const rc of p.rects) ctxM.fillRect(...rc); changed();
+    if (mode !== 'inpaint') setMode('inpaint');
+    // ponytail: workSize rounds the size to 16, so a picture that isn't a multiple of 16 loses a few px at an edge; crop the plan to 16 if that shows
+    window.Undo?.mark('Expanded the picture');
+    writeForm({ ipFill: '0', ipDenoise: 0.9, ipBlur: 16, ipArea: 'whole', ipInvert: '0', i2iSizeMode: 'scale', i2iScale: 1 });
+    toast(`Expanded to ${p.W} × ${p.H}. The pink part will be drawn new: describe the whole picture in the prompt, then press Generate.`);
+  }
+  $('#ipExpand').onclick = openExpand;
+  $('#ipExpandPop').addEventListener('change', e => { if (e.target.id === 'ipExpandPx') store.set('ipExpandPx', e.target.value); drawExpand(); });
+  $('#ipExpandGo').onclick = () => { $('#ipExpandPop').hidePopover(); expand(pickedSides()); };
+
+  window.Inpaint = { has: () => !!img, image: () => img, read, setImage, fields, workSize, resultSize, fit: () => requestAnimationFrame(fit), openExpand };
 }

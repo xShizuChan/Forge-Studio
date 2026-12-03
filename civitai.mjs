@@ -85,7 +85,7 @@ async function getJson(u, key) {
   for await (const c of res) chunks.push(c);
   const text = Buffer.concat(chunks).toString('utf8');
   let j; try { j = JSON.parse(text); } catch { j = null; }
-  if (res.statusCode >= 400 || !j) throw new Error(res.statusCode === 401 ? 'CivitAI says the API key is wrong or missing' : `CivitAI ${res.statusCode}: ${(j?.error?.message || j?.error || text).toString().slice(0, 200)}`);
+  if (res.statusCode >= 400 || !j) throw Object.assign(new Error(res.statusCode === 401 ? 'CivitAI says the API key is wrong or missing' : `CivitAI ${res.statusCode}: ${(j?.error?.message || j?.error || text).toString().slice(0, 200)}`), { status: res.statusCode });
   return j;
 }
 const cache = new Map(); // url -> { at, data }: CivitAI's own edge cache is 5 minutes, so 3 here is plenty
@@ -97,9 +97,55 @@ async function cached(u, ttl = 180e3) {
   return data;
 }
 
+// ---------- new versions of the user's own models (pure: test.mjs stubs ask and hash) ----------
+// The newest version after haveId with the same base model, not early access; null when haveId isn't listed (removed).
+// ponytail: a newer version for another base model is never offered; list those too if people ask
+export function newerOf(versions, haveId) {
+  const t = v => Date.parse(v.publishedAt || v.createdAt) || 0, have = versions.find(v => v.id === haveId); if (!have) return null;
+  return versions.filter(v => v.id !== haveId && v.baseModel === have.baseModel && v.availability !== 'EarlyAccess' && t(v) > t(have)).sort((a, b) => t(b) - t(a))[0] || null;
+}
+// One run over files ({ rel, file, size, mtime, side: the sidecar's civitai block, sha: Forge's hash }), filling cache in place:
+// files[path] = { size, mtime, sha, ver: { modelId, versionId } | null (not on CivitAI), at }, models[id] = { at, name, versions },
+// items[rel lower] = { modelId, name, latest }. ask(path) answers CivitAI's JSON, null for 404, throws on anything else: that
+// ends the run with cache.error, keeping what was learnt. At most max requests, wait() between them.
+const DAY = 864e5, quiet = m => Object.assign(new Error(m), { quiet: true });
+export async function checkUpdates({ files, cache, ask, hash, wait = async () => {}, now = Date.now(), max = 300, save = () => {}, progress = () => {} }) {
+  cache.files ||= {}; cache.models ||= {}; let calls = 0;
+  const call = async p => { if (calls >= max) throw quiet('enough for one run'); if (calls++) await wait(); return ask(p); };
+  const fresh = f => { const c = cache.files[f.file.toLowerCase()]; return c?.size === f.size && c.mtime === f.mtime ? c : null; };
+  delete cache.error;
+  try {
+    const ids = new Set();
+    for (const [i, f] of files.entries()) {
+      progress(i, files.length);
+      const c = fresh(f) || { size: f.size, mtime: f.mtime }; cache.files[f.file.toLowerCase()] = c; // a renamed or replaced file starts over
+      if (f.side?.modelId && f.side?.modelVersionId) c.ver = { modelId: f.side.modelId, versionId: f.side.modelVersionId };
+      else if (!c.ver && !(c.ver === null && now - c.at < 30 * DAY)) { // not on CivitAI: asked again after 30 days
+        if (!c.sha) try { c.sha = String(f.side?.sha256 || f.sha || await hash(f.file)).toUpperCase(); save(); } catch { continue; } // unreadable now: next run
+        const v = await call('model-versions/by-hash/' + c.sha);
+        c.ver = v ? { modelId: v.modelId, versionId: v.id } : null; c.at = now; save();
+      }
+      if (c.ver) ids.add(c.ver.modelId);
+    }
+    for (const id of ids) {
+      if (now - (cache.models[id]?.at || 0) < 20 * 36e5) continue;
+      const m = await call('models/' + id);
+      cache.models[id] = { at: now, name: m?.name || '', versions: (m?.modelVersions || []).map(v => ({ id: v.id, name: v.name, baseModel: v.baseModel, publishedAt: v.publishedAt, createdAt: v.createdAt, availability: v.availability })) };
+      save();
+    }
+  } catch (e) { if (!e.quiet) cache.error = e.message; }
+  const have = new Set(files.map(f => fresh(f)?.ver?.versionId).filter(Boolean)), items = {};
+  for (const f of files) {
+    const v = fresh(f)?.ver, m = v && cache.models[v.modelId], n = m && newerOf(m.versions, v.versionId);
+    if (n && !have.has(n.id)) items[f.rel.toLowerCase()] = { modelId: v.modelId, name: m.name, latest: { id: n.id, name: n.name, published: n.publishedAt || n.createdAt } };
+  }
+  cache.items = items; cache.checked = now; save();
+  return cache;
+}
+
 // ---------- what is already on disk (for "Installed ✓") ----------
 // forgeDir: a function (Forge's folder is a setting that can change while Studio runs), read on every use.
-export function setup({ forgeDir, forge, getKey }) {
+export function setup({ forgeDir, forge, getKey, listModels = async () => [], canAuto = () => false, incognito = () => false, cacheFile }) {
   const dirOf = sub => sub === 'wildcards' ? path.join(forgeDir(), 'extensions', 'sd-dynamic-prompts', 'wildcards') : path.join(forgeDir(), 'models', sub);
   let disk = null;
   async function installed() { // { names: Set(lower-case file names), shas: Set(upper-case sha256) }; .part files never count
@@ -246,10 +292,43 @@ export function setup({ forgeDir, forge, getKey }) {
     else jobs.delete(j.id); // a finished row: "clear"
   }
 
+  // ---------- new versions of the user's models: off until switched on (canAuto), never in incognito ----------
+  // Only SHA-256 fingerprints and CivitAI's own ids are sent, never the key. Results and hashes stay in cacheFile (Studio's folder).
+  let upd = null, busy = null, stopping = false; // busy: { done, total } while a run goes
+  const loadUpd = () => upd ||= (() => { try { const j = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } })();
+  const saveUpd = () => { try { fs.writeFileSync(cacheFile + '.tmp', JSON.stringify(upd)); fs.renameSync(cacheFile + '.tmp', cacheFile); } catch (e) { console.warn('Could not write the CivitAI cache:', e.message); } };
+  const hashFile = f => new Promise((ok, bad) => { const h = crypto.createHash('sha256'); fs.createReadStream(f).on('error', bad).on('data', d => h.update(d)).on('end', () => ok(h.digest('hex'))); });
+  const ask = async p => { if (stopping) throw quiet('stopped'); try { return await getJson(API + p); } catch (e) { if (e.status === 404) return null; throw e; } };
+  async function runCheck() {
+    if (busy) return; busy = { done: 0, total: 0 }; stopping = false;
+    const c = loadUpd(); c.tried = Date.now();
+    try {
+      const files = await listModels(); busy.total = files.length;
+      await checkUpdates({ files, cache: c, ask, hash: hashFile, wait: () => new Promise(ok => setTimeout(ok, 1000)), save: saveUpd, progress: i => { busy.done = i; } });
+    } catch (e) { c.error = e.message; } finally { busy = null; saveUpd(); }
+  }
+
   // ---------- routes under /studio/civitai/ ----------
   const PARAMS = { query: 1, types: 1, baseModels: 1, sort: 1, period: 1, cursor: 1 };
-  return async function route(url, req, body) {
+  route.busy = () => !!busy; // server.mjs: no rename while files are being read
+  return route;
+  async function route(url, req, body) {
     const p = url.pathname.slice('/studio/civitai/'.length);
+    if (p === 'updates' && req.method === 'GET') { // the state; also starts the daily run (at most one try an hour)
+      const c = loadUpd(), now = Date.now();
+      if (canAuto() && !busy && now - (c.checked || 0) > DAY && now - (c.tried || 0) > 36e5) runCheck();
+      const have = new Set((await listModels()).map(f => f.rel.toLowerCase()));
+      return { enabled: canAuto(), checked: c.checked || null, busy, error: c.error || '', items: Object.fromEntries(Object.entries(c.items || {}).filter(([k]) => have.has(k))) };
+    }
+    if (p === 'updates' && req.method === 'POST') {
+      const op = JSON.parse(body || '{}').op;
+      if (op === 'stop') { stopping = true; return { ok: true }; }
+      if (op !== 'check') throw Object.assign(new Error('Unknown request'), { code: 400 });
+      if (incognito()) throw Object.assign(new Error('Off while incognito'), { code: 409 });
+      if (!canAuto()) throw Object.assign(new Error('Switch “Look for new versions” on first'), { code: 409 });
+      runCheck(); return { ok: true };
+    }
+    if (/^model\/\d+$/.test(p)) return slim(await cached(API + 'models/' + p.split('/')[1]), url.searchParams.get('mature') === '1', await installed()); // a badge's model, for its details
     if (p === 'models') {
       const q = new URLSearchParams({ limit: '24' }), mature = url.searchParams.get('mature') === '1';
       for (const [k, val] of url.searchParams) if (PARAMS[k] && val) for (const v of k === 'types' ? val.split(',') : [val]) q.append(k, v.trim().slice(0, 200)); // CivitAI wants types repeated
@@ -266,5 +345,5 @@ export function setup({ forgeDir, forge, getKey }) {
     if (p === 'download' && req.method === 'POST') return start(JSON.parse(body));
     if (p === 'cancel' && req.method === 'POST') { cancel(JSON.parse(body).id); return { ok: true }; }
     return null;
-  };
+  }
 }

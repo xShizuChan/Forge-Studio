@@ -16,7 +16,7 @@ const fileName = f => f.split(/[\\/]/).pop();
 
 let D = { settings: {}, presets: [], prompts: [], history: [], modelTags: {}, folders: { presets: [], prompts: [] }, characters: [] }; // studio-data.json
 // from Forge (net: sidecar .json + preview per model file; cats: what each model file is for; both from server.mjs)
-let lists = { modules: [], models: [], loras: [], ups: [], net: {}, cats: {} }; // ups: Forge's upscaler names (Upscale ×2)
+let lists = { modules: [], models: [], loras: [], ups: [], net: {}, cats: {} }; // ups: Forge's upscaler names (Upscale)
 let forgeOpts = {};               // Forge's settings: holds its per-model-type presets (anima_t2i_step, forge_checkpoint_anima, …)
 const ARCH_LABELS = { sd: 'SD 1.5', xl: 'SDXL / Illustrious / NoobAI', flux: 'Flux.1', klein: 'Flux.2 Klein', qwen: 'Qwen-Image', lumina: 'Lumina 2',
   zit: 'Z-Image Turbo', wan: 'Wan 2.2', anima: 'Anima', pid: 'PiD', krea: 'Krea 2', qwen21: 'Qwen-Image 2.1', moss: 'MOSS-Image' };
@@ -68,7 +68,7 @@ function takeData(d) {
 }
 // Back in this tab: pick up what another tab saved meanwhile.
 addEventListener('focus', async () => {
-  try { const d = await api('/studio/data'); if (d.boot !== D.boot || Object.keys({ ...d.rev, ...D.rev }).some(k => (d.rev?.[k] || 0) !== (D.rev?.[k] || 0))) takeData(d); } catch {}
+  try { const d = await api('/studio/data?head=1'); if (d.boot !== D.boot || Object.keys({ ...d.rev, ...D.rev }).some(k => (d.rev?.[k] || 0) !== (D.rev?.[k] || 0))) takeData(d); } catch {}
 });
 // v: the entry's time. A file name can be used again after a delete: a new v keeps the browser from showing the old picture.
 const imgUrl = (f, v) => '/studio/file?path=' + encodeURIComponent(f) + (v ? '&v=' + encodeURIComponent(v) : '');
@@ -300,7 +300,7 @@ async function loadLists(refresh) {
   listed = true; writeForm(Object.fromEntries($$('select[data-k], div[data-k]').map(el => [el.dataset.k, f[el.dataset.k]])));
   window.Undo?.rebase(); // the lists filled in what was waiting: that is not a step to undo
   if ($('#netDlg').open) renderNet(); if ($('#settings').classList.contains('on')) renderModels(); // whatever view is open shows the new lists (the header's Refresh works on every view)
-  askSorting(); readFlags();
+  askSorting(); readFlags(); upLabel();
 }
 
 // ---------- what each model file is for: server.mjs reads the header of every file in Forge's model folders ----------
@@ -545,8 +545,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) watc
 const PAGE_ID = crypto.randomUUID();
 const sayPage = state => { try { navigator.sendBeacon('/studio/page', JSON.stringify({ id: PAGE_ID, state })); } catch {} }; // a beacon still goes out while the tab closes
 document.addEventListener('visibilitychange', () => sayPage(document.hidden ? 'sleep' : 'hello'));
-addEventListener('pagehide', () => sayPage('bye'));
-addEventListener('pageshow', e => { if (e.persisted) sayPage('hello'); }); // back from the browser's page cache
+// The open line (server.mjs /studio/alive): closing the window or the whole browser closes it at once, even when no bye gets out.
+let alive = null; const keepAlive = () => { try { if (!alive || alive.readyState === 2) alive = new EventSource('/studio/alive?id=' + PAGE_ID); } catch {} };
+addEventListener('pagehide', () => { sayPage('bye'); alive?.close(); });
+addEventListener('pageshow', e => { if (e.persisted) { sayPage('hello'); keepAlive(); } }); // back from the browser's page cache
+keepAlive();
 setInterval(() => { if (!document.hidden) sayPage('ping'); }, 20e3);
 sayPage(document.hidden ? 'sleep' : 'hello');
 
@@ -563,6 +566,7 @@ function drawPower() {
     : ['Start Forge', 'Start Forge in the background', false];
   b.querySelector('span').textContent = label; b.title = tip; b.setAttribute('aria-label', label);
   b.disabled = off || forgeBusy || !st; $('#hdrRestart').disabled = !(stop && st === 'ready') || forgeBusy;  b.classList.toggle('on', stop); b.dataset.act = stop ? 'stop' : 'start';
+  $('#sRestart').hidden = !forgeInfo.restartable;
   b.hidden = $('#hdrRestart').hidden = st === 'external'; // nothing to press: Settings → Forge says why
 }
 $('#hdrRestart').onclick = () => $('#sForgeRestart').onclick();
@@ -637,6 +641,16 @@ $('#sForgeExtra').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault()
 $('#sShortcut').onclick = async () => {
   try { const { path } = await api('/studio/shortcut', { method: 'POST' }); toast('Shortcut made: ' + path); } catch (e) { toast(e.message, 'bad'); }
 };
+// Restart Studio: the server ends with code 75 and its .bat starts it again (Forge too); this page reloads once the new one answers.
+async function restartStudio(asked) {
+  if (!running && !asked && !await ask('Restart Studio? Forge restarts with it. Unsaved pictures are deleted, as when Studio closes.', { title: 'Restart Studio?', ok: 'Restart' })) return;
+  const go = async force => { try { await api('/studio/restart', { method: 'POST', body: { force } }); } catch (e) { if (e.body?.busy) return 'busy'; toast(e.message, 'bad'); return false; } return true; };
+  if (!await askFirst('Restart', go)) return;
+  toast('Restarting Studio…'); const was = D.boot;
+  for (let i = 0; i < 120; i++) { await new Promise(r => setTimeout(r, 1000)); try { if ((await api('/studio/forge')).boot !== was) return location.reload(); } catch {} }
+  toast('Studio did not come back. Start it again from the desktop shortcut.', 'bad');
+}
+$('#sRestart').onclick = () => restartStudio();
 $('#sQuit').onclick = async () => {
   if (!running && !await ask('Quit Studio and the Forge it started? Unsaved pictures are deleted, as when Studio closes.', { title: 'Quit Studio?', ok: 'Quit' })) return;
   const quit = async force => { try { await api('/studio/quit', { method: 'POST', body: { force } }); } catch (e) { if (e.body?.busy) return 'busy'; } return true; };
@@ -919,22 +933,23 @@ function netItems() {
         neg: j['negative text'] || '', weight: +j['preferred weight'] || 0, desc: j.description || '', tags: j['activation text'] ? [] : trainingTags(l.metadata), cat: modelCat(l.path) }; })
     : lists.models.map(c => { const m = netMeta(c.filename), j = m.json || {}; return { name: c.model_name, value: c.title.replace(/ \[[0-9a-f]+\]$/, ''), preview: m.preview, pv: m.pv,
         version: j['sd version'], desc: j.description || '', vaeTe: j.vae_te, trig: '', tags: [], cat: modelCat(c.filename) }; });
+  for (const it of items) it.upd = lists.upd?.[it.cat.rel?.toLowerCase()]; // CivitAI has a newer version (civitai.js updates)
   return items.filter(it => { const hay = [it.name, it.trig, it.desc, it.version, catHead(it.cat), ...it.tags].join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
 }
 const hue = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const initials = s => (s.match(/[A-Za-z0-9]+/g) || ['?']).slice(0, 2).map(w => w[0].toUpperCase()).join('');
 let netCat = 'all'; // the category chip: 'all', a model type, or '' (Needs sorting)
 function renderNet() {
-  const found = netItems(), counts = {};
+  const found = netItems(), counts = {}, nNew = found.filter(it => it.upd).length;
   for (const it of found) counts[it.cat.arch] = (counts[it.cat.arch] || 0) + 1;
-  if (netCat !== 'all' && !counts[netCat]) netCat = 'all';
+  if (netCat !== 'all' && !(netCat === 'new' ? nNew : counts[netCat])) netCat = 'all';
   $$('#netTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === netTab));
   $('#netWeight').parentElement.hidden = netTab !== 'lora';
   // chips: every type with files here, by name; Needs sorting last
   const types = Object.keys(counts).filter(Boolean).sort((a, b) => archLabel(a).localeCompare(archLabel(b)));
-  $('#netCats').innerHTML = !catsKnown() || !found.length ? '' : [['all', 'All', found.length], ...types.map(a => [a, archLabel(a), counts[a]]), ...(counts[''] ? [['', 'Needs sorting', counts['']]] : [])]
+  $('#netCats').innerHTML = !catsKnown() || !found.length ? '' : [['all', 'All', found.length], ...types.map(a => [a, archLabel(a), counts[a]]), ...(counts[''] ? [['', 'Needs sorting', counts['']]] : []), ...(nNew ? [['new', 'New versions', nNew]] : [])]
     .map(([v, t, n]) => `<button class="chip${v === netCat ? ' on' : ''}" data-cat="${esc(v)}" aria-pressed="${v === netCat}">${esc(t)} <b>${n}</b></button>`).join('');
-  const shown = netCat === 'all' ? found : found.filter(it => it.cat.arch === netCat), all = netTab === 'lora' ? lists.loras.length : lists.models.length, cur = $('#checkpoint').value;
+  const shown = netCat === 'all' ? found : found.filter(it => netCat === 'new' ? it.upd : it.cat.arch === netCat), all = netTab === 'lora' ? lists.loras.length : lists.models.length, cur = $('#checkpoint').value;
   const groups = netCat === 'all' && catsKnown() ? catGroups(shown.map(it => ({ ...it, label: it.name }))) : [['', shown]];
   netShown = groups.flatMap(g => g[1]); let i = 0;
   const card = it => `<div class="netitem"><button class="netcard${it.value && it.value === cur ? ' on' : ''}" data-i="${i++}">` +
@@ -942,7 +957,8 @@ function renderNet() {
     `<span class="netbody"><b>${esc(it.name)}</b>` +
     `<span class="hint">${esc([it.cat.sub, it.weight && `suggested weight ${it.weight}`].filter(Boolean).join(' · '))}</span>` +
     (it.trig ? `<span class="trig">${esc(it.trig)}</span>` : it.tags.length ? `<span class="hint" title="Most common tags in its training pictures">trained on: ${esc(it.tags.join(', '))}</span>` : '') +
-    (it.desc ? `<span class="hint desc">${esc(it.desc)}</span>` : '') + '</span></button>' + (it.cat.rel ? catSelect(it.cat, 'netcat') : '') + '</div>';
+    (it.desc ? `<span class="hint desc">${esc(it.desc)}</span>` : '') + '</span></button>' + (it.cat.rel ? catSelect(it.cat, 'netcat') : '') +
+    (it.upd ? `<button class="netnew" data-civ="${+it.upd.modelId}" title="${esc(`${it.upd.name} has a newer version on CivitAI: ${it.upd.latest.name}. Click to see it.`)}">New version</button>` : '') + '</div>';
   $('#netGrid').innerHTML = groups.map(([h, list]) => (h ? `<h3 class="nethead">${esc(h)} <span class="hint">${list.length}</span></h3>` : '') + list.map(card).join('')).join('')
     || `<div class="empty"><b>${all ? 'Nothing matches that' : 'Waiting for Forge…'}</b><span>${all ? 'Try another word.' : 'The list loads once Forge is connected.'}</span></div>`;
   $('#netFoot').textContent = netTab === 'lora' ? 'Click to add it at the cursor in the prompt, with its trigger words. The type in the corner was read from the file: change it if it is wrong. Previews: a picture named like the LoRA (name.png or name.preview.png) next to it in Forge\'s Lora folder.'
@@ -966,6 +982,7 @@ $('#netAuto').onclick = () => netW('');
 $('#netGrid').addEventListener('error', e => e.target.tagName === 'IMG' && e.target.remove(), true); // no preview after all: keep the initials
 $('#netGrid').onchange = e => { const s = e.target.closest('.netcat'); if (s) setTags([[s.dataset.rel, s.value]]).then(ok => ok && toast(`${fileName(s.dataset.rel)}: ${s.value === 'skip' ? 'left unsorted' : s.value ? archLabel(s.value) : 'type found automatically'}`)); };
 $('#netGrid').onclick = e => {
+  const c = e.target.closest('[data-civ]'); if (c) { $('#netDlg').close(); return window.Civitai.openId(+c.dataset.civ); }
   const b = e.target.closest('.netcard'); if (!b) return;
   const it = netShown[+b.dataset.i];
   if (netTab === 'ckpt') {
@@ -1088,7 +1105,7 @@ async function run(job) {
   let made = 0, msg, fix = false; curWhat = job.what;
   try {
     for (; job.done < job.count && !stopReq && !fix; job.done++) {
-      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); status(up ? 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
+      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); status(up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
       const entries = await api(job.url, { method: 'POST', body: job.body });
       for (const en of entries) {
@@ -1159,7 +1176,7 @@ $('#queuePop').onclick = e => {
   syncDock();
 };
 $('#queueAdd').onclick = () => { const job = shot(); if (job) queueJob(job); };
-// ---------- 4 variations and Upscale ×2 (preview bar and lightbox): queue jobs made from a gallery picture ----------
+// ---------- 4 variations and Upscale (preview bar and lightbox): queue jobs made from a gallery picture ----------
 // payload() and extensions.js read the global mode: set it only while the request is built, with nothing asynchronous inside.
 function withMode(m, fn) { const was = mode; mode = m; try { return fn(); } finally { mode = was; } }
 const canVary = h => !!h && !isVid(h) && !h.grid && (!h.mode || h.mode === 'txt2img');
@@ -1177,16 +1194,74 @@ function variations(h) {
   Object.assign(job, { per: 0, thumb: stillUrl(h), label: `4 variations · seed ${h.seed} · ${h.prompt.slice(0, 60)}` });
   start(job); if (running === job) toast('Making 4 variations…');
 }
-// Forge's extras upscaler: the Hires fix upscaler when Forge lists it (not a Latent one), else the first that isn't None.
-function upscaleJob(h) {
-  if (!canUpscale(h)) return;
-  const want = $('#hrUpscaler').value, ok = v => v && v !== 'None' && (lists.ups.length ? lists.ups.includes(v) : !/^Latent/i.test(v));
-  const upscaler = ok(want) ? want : lists.ups.find(v => v !== 'None');
-  if (!upscaler) return toast('Wait until Forge is connected: its list of upscalers is not loaded yet');
-  const [w, hh] = dims(h), job = { id: ++qid, kind: 'upscale', url: '/studio/upscale', body: { file: h.file, time: h.time, scale: 2, upscaler, priv: incog || !!h.incog },
-    count: 1, per: 0, seed: -1, what: 'Upscale', done: 0, thumb: stillUrl(h), label: `Upscale ×2 · ${w * 2} × ${hh * 2} · ${upscaler}` };
-  start(job); if (running === job) toast(`Upscaling with ${upscaler}…`);
+// Forge's extras upscaler: the one picked in the ▾ menu (store upName / upScale, per browser) while Forge lists it, else the Hires
+// fix upscaler when Forge lists it (not a Latent one), else the first that isn't None, Lanczos or Nearest. Scale: the one picked, else 2.
+const UP_SCALES = [1.5, 2, 3, 4], UP_MAX = 67e6, UP_BIG = 'That would be too big: 67 megapixels at most. Pick a smaller step.';
+function upChoice() {
+  const ups = lists.ups, want = store.get('upName'), hr = $('#hrUpscaler').value, s = +store.get('upScale');
+  const ok = v => v && v !== 'None' && (ups.length ? ups.includes(v) : !/^Latent/i.test(v));
+  return { name: want && ups.includes(want) ? want : ok(hr) ? hr : ups.find(v => !/^(None|Lanczos|Nearest)$/i.test(v)) || ups.find(v => v !== 'None'), scale: UP_SCALES.includes(s) ? s : 2 };
 }
+const upSize = (h, s) => { const [w, hh] = dims(h); return [w, hh, Math.round(w * s), Math.round(hh * s)]; };
+function upscaleJob(h, c = upChoice()) {
+  if (!canUpscale(h)) return;
+  if (!c.name) return toast('Wait until Forge is connected: its list of upscalers is not loaded yet');
+  const [, , W, H] = upSize(h, c.scale); if (W * H > UP_MAX) return toast(UP_BIG, 'bad');
+  const job = { id: ++qid, kind: 'upscale', url: '/studio/upscale', body: { file: h.file, time: h.time, scale: c.scale, upscaler: c.name, priv: incog || !!h.incog },
+    count: 1, per: 0, seed: -1, what: 'Upscale', done: 0, thumb: stillUrl(h), label: `Upscale ×${c.scale} · ${W} × ${H} · ${c.name}` };
+  start(job); if (running === job) toast(`Upscaling with ${c.name}…`);
+}
+// The Upscale buttons say the scale one click uses; ▾ (pvUpMore / lbUpMore) opens #upMenu to pick the upscaler and scale.
+function upLabel() {
+  const c = upChoice();
+  for (const b of [$('#pvUp'), $('#lbUp')]) { b.textContent = `Upscale ×${c.scale}`; b.title = `A bigger copy made by Forge's upscaler (${c.name || 'the Hires fix one'}). The picture stays the same, only bigger.`; }
+  $('#pvUpMore').hidden = $('#pvUp').hidden; $('#lbUpMore').hidden = $('#lbUp').hidden;
+  $('#pvCut').hidden = $('#pvCutMore').hidden = $('#pvUp').hidden; $('#lbCut').hidden = $('#lbCutMore').hidden = $('#lbUp').hidden;
+}
+function drawUp() {
+  const pop = $('#upMenu'), s = upChoice().scale, [w, h, W, H] = upSize(pop.pic, s), big = W * H > UP_MAX;
+  $$('#upScale button').forEach(b => { const on = +b.dataset.v === s; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('#upSize').textContent = big ? UP_BIG : `${w} × ${h} now, ${W} × ${H} after`; $('#upSize').classList.toggle('bad', big); $('#upGo').disabled = big;
+  upLabel();
+}
+function openUp(btn, h) {
+  if (!canUpscale(h)) return;
+  if (!lists.ups.length) return toast('Wait until Forge is connected: its list of upscalers is not loaded yet');
+  const pop = $('#upMenu'); (btn.closest('dialog') || document.body).append(pop); // inside the open lightbox, else it sits behind it
+  fill($('#upName'), lists.ups.filter(v => v !== 'None').map(v => [v]), upChoice().name);
+  pop.pic = h; drawUp();
+  try { pop.showPopover(); } catch {}
+  placePop(pop, btn, true);
+}
+$('#upName').onchange = e => { store.set('upName', e.target.value); drawUp(); };
+$('#upScale').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { store.set('upScale', b.dataset.v); drawUp(); } };
+$('#upGo').onclick = () => { const h = $('#upMenu').pic; $('#upMenu').hidePopover(); if ($('#lightbox').open) $('#lightbox').close(); upscaleJob(h); };
+$('#pvUpMore').onclick = e => openUp(e.currentTarget, shown);
+// Remove background (server.mjs cutout → Forge's Rembg extension): a new see-through PNG; ▾ (cutMenu) picks the model, per browser.
+const CUT_MODELS = [['isnet-anime', 'Anime pictures'], ['u2net_human_seg', 'Photos of people'], ['isnet-general-use', 'Anything else'], ['u2net', 'Anything else (older model)']];
+const cutModel = () => { const m = store.get('cutModel'); return CUT_MODELS.some(x => x[0] === m) ? m : 'isnet-anime'; };
+function cutJob(h, model = cutModel()) {
+  if (!canUpscale(h)) return;
+  const job = { id: ++qid, kind: 'upscale', busy: 'Removing background…', url: '/studio/rembg', body: { file: h.file, time: h.time, model, priv: incog || !!h.incog },
+    count: 1, per: 0, seed: -1, what: 'Cutout', done: 0, thumb: stillUrl(h), label: `Remove background · ${CUT_MODELS.find(x => x[0] === model)[1].toLowerCase()}` };
+  start(job); if (running === job) toast('Removing the background…');
+}
+async function openCut(btn, h) {
+  if (!canUpscale(h)) return;
+  const pop = $('#cutMenu'); (btn.closest('dialog') || document.body).append(pop);
+  fill($('#cutModel'), CUT_MODELS.map(([v, t]) => [v, t]), cutModel()); pop.pic = h;
+  const x = await api('/studio/extensions').then(s => s.list?.rembg).catch(() => null);
+  $('#cutInstall').hidden = !x || !!x.present;
+  try { pop.showPopover(); } catch {}
+  placePop(pop, btn, true);
+}
+$('#cutModel').onchange = e => store.set('cutModel', e.target.value);
+$('#cutGo').onclick = () => { const h = $('#cutMenu').pic; $('#cutMenu').hidePopover(); if ($('#lightbox').open) $('#lightbox').close(); cutJob(h); };
+$('#pvCut').onclick = () => cutJob(shown);
+$('#pvCutMore').onclick = e => openCut(e.currentTarget, shown);
+$('#lbCut').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); cutJob(h); };
+$('#lbCutMore').onclick = e => openCut(e.currentTarget, lbItems[lbIndex]);
+$('#lbUpMore').onclick = e => openUp(e.currentTarget, lbItems[lbIndex]);
 // ---------- Vary (subtle / strong) and Remix: a picture redrawn in Image → Image with its own settings and prompt ----------
 // Vary is a queue job with the picture as a one-off start image: the Image → Image editor's own picture and mask stay as they are.
 // Settings as "Use all settings" (pnginfo.js), the prompt as Dynamic Prompts picked it (styles are in it already).
@@ -1212,6 +1287,27 @@ async function vary(h, kind) {
   job.label = `Vary ${kind} · ${width} × ${height} · ${h.prompt.slice(0, 60)}`;
   start(job);
   if (notes.length) toast(notes.join('. '), 'bad');
+}
+// Fix face / hands: ADetailer on the picture as it is (its "Skip img2img": nothing else is redrawn), with the ADetailer tab's settings
+// from the form and the picture's own settings and prompt, a new seed each press. A new picture (server.mjs generate: from); the source stays.
+async function fix(h, what) {
+  if (!canRedo(h)) return;
+  if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
+  let src; try { src = await window.Inpaint.read(stillUrl(h)); } catch { return toast('Could not read that picture', 'bad'); }
+  const f = readForm(), r = window.PngInfo.formOf(h.infotext || ''), [width, height] = window.PngInfo.varySize(h.infotext || '', src.w, src.h);
+  const own = { ...r.form, ...(!r.form.checkpoint && h.model && { checkpoint: h.model }) }, fam = family({ ...f, ...own }), face = what !== 'hands';
+  if (window.AutoExt?.compat(fam, 'adetailer') === 'bad') return toast(`Fix ${face ? 'face' : 'hands'} uses ADetailer, which doesn't work with this picture's model type (${archLabel(fam)}): the result would be black.`, 'bad');
+  if (!withMode('img2img', () => scriptName('ad'))) return toast('ADetailer is not installed in this Forge: open the ADetailer section in Create to install it.', 'bad');
+  const prompt = h.prompt?.trim() ? h.prompt : f.prompt; if (!prompt.trim()) return toast('This picture has no prompt stored: write one first, it guides the fix');
+  const over = { ...own, ...Object.fromEntries(Object.entries(f).filter(([k]) => /^ad\d/.test(k))), prompt, negative: h.negative ?? '', seed: -1, subseed: -1, subseedStrength: 0, styles: [],
+    batch: 1, script: '', ad: true, adSkip: true, cn: false, fc: false, ld: false, dd: false, i2iSizeMode: 'size', width, height, i2iResize: '0',
+    ...(face ? { ad1On: true, ad2On: false, ad1Model: /face/i.test(f.ad1Model) ? f.ad1Model : 'face_yolov8n.pt' } : { ad1On: false, ad2On: true, ad2Model: /hand/i.test(f.ad2Model) ? f.ad2Model : 'hand_yolov8n.pt' }) };
+  const job = withMode('img2img', () => snapshot(over, 1, src)); if (!job) return;
+  job.body.from = { file: h.file, time: h.time, what: face ? 'face' : 'hands' };
+  job.body.priv = incog || !!h.incog; // as variations()
+  Object.assign(job, { per: 0, thumb: stillUrl(h), label: `Fix ${face ? 'face' : 'hands'} · ${prompt.slice(0, 60)}`,
+    onDone: en => { if (!en.length) toast(face ? 'No face was found in this picture, so nothing was changed' : 'No hands were found in this picture, so nothing was changed'); } });
+  start(job);
 }
 // Finish: a draft made again in full: the form it was made with (h.draft over the page's defaults), its seed and its prompt as
 // Dynamic Prompts picked it (styles are in it already), one picture. → the job, or null (toast says why).
@@ -1351,14 +1447,17 @@ function drawPreview() {
   const en = shown, n = unsaved().length, img = $('#previewImg'), vid = $('#previewVid'), uns = en?.saved === false;
   if (en && img.dataset.file !== en.file) { img.dataset.file = en.file; img.src = stillUrl(en); $('#previewEmpty').hidden = true; }
   if (isVid(en) && vid.dataset.file !== en.file) { vid.dataset.file = en.file; vid.poster = stillUrl(en); vid.src = imgUrl(en.file, en.time); }
-  img.hidden = isVid(en); vid.hidden = !isVid(en); if (!isVid(en) && vid.dataset.file) { vid.dataset.file = ''; vid.removeAttribute('src'); vid.load(); }
+  img.classList.toggle('cut', !!en?.cutout); img.hidden = isVid(en); vid.hidden = !isVid(en); if (!isVid(en) && vid.dataset.file) { vid.dataset.file = ''; vid.removeAttribute('src'); vid.load(); }
   $('#previewBadge').hidden = !uns && !en?.incog; $('#previewBadge').textContent = en?.incog ? 'Incognito' : 'Unsaved'; $('#previewBadge').classList.toggle('incog', !!en?.incog);
-  $('#pvSave').hidden = !uns; $('#pvSend').hidden = !en; $('#pvVaryRow').hidden = !canRedo(en); $('#pvVary').hidden = !canVary(en); $('#pvFinish').hidden = !canFinish(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en);
+  $('#pvSave').hidden = !uns; $('#pvSend').hidden = !en; $('#pvVaryRow').hidden = $('#pvFixRow').hidden = !canRedo(en); $('#pvVary').hidden = !canVary(en); $('#pvFinish').hidden = !canFinish(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en); $('#pvSend [data-send="expand"]').hidden = isVid(en); upLabel();
   $('#pvSaveAll').hidden = n < (uns ? 2 : 1); $('#pvSaveAll').textContent = `Save all unsaved (${n})`;
+  const ng = unsaved().filter(h => !isVid(h)).length; $('#pvGrid').hidden = ng < 2; $('#pvGrid').textContent = `Save as grid (${ng})`;
+  $('#pvClearUnsaved').hidden = !n; $('#pvClearUnsaved').textContent = `Delete unsaved (${n})…`;
+  const at = stripItems.indexOf(en); $('#pvPrev').hidden = at < 1; $('#pvNext').hidden = at < 0 || at >= stripItems.length - 1;
   $('#previewInfo').textContent = !en ? '' : uns ? (en.incog ? 'Incognito: not saved. Deleted when Studio closes.' : 'Not saved yet. It disappears when Studio closes.')
     : [(en.file === justSaved ? 'Saved ✓ ' : '') + fileName(en.file), en.draft && 'Draft', `seed ${en.seed}`, isVid(en) && `${en.frames} frames, ${(en.frames - 1) / en.fps} s`, en.secs && `made in ${dur(en.secs * 1000)}`].filter(Boolean).join(' · ');
   $('#strip').innerHTML = stripItems.map((h, i) =>
-    `<button class="thumb${h.saved === false ? ' unsaved' : ''}${h.incog ? ' incog' : ''}${isVid(h) ? ' vid' : ''}" data-i="${i}" title="${isVid(h) ? 'Video · ' : ''}Seed ${esc(h.seed)}${h.incog ? ' · incognito' : h.saved === false ? ' · not saved yet' : ''}"><img loading="lazy" src="${stillUrl(h)}" alt="Recent ${isVid(h) ? 'video' : 'image'}"></button>`).join('');
+    `<button class="thumb${h.cutout ? ' cut' : ''}${h.saved === false ? ' unsaved' : ''}${h.incog ? ' incog' : ''}${isVid(h) ? ' vid' : ''}" data-i="${i}"${h === en ? ' aria-current="true"' : ''} title="${isVid(h) ? 'Video · ' : ''}Seed ${esc(h.seed)}${h.incog ? ' · incognito' : h.saved === false ? ' · not saved yet' : ''}"><img loading="lazy" src="${stillUrl(h)}" alt="Recent ${isVid(h) ? 'video' : 'image'}"></button>`).join('');
   window.Poses?.drawPreview(); // poses.js: the "Redraw in …" button of the two-step pose route
 }
 // Redraw every place that shows gallery entries (after a new image, a save, a favorite…).
@@ -1401,12 +1500,13 @@ document.addEventListener('click', async e => {
   if ($('#lightbox').open) $('#lightbox').close();
   if (b.dataset.send === 'pose') return window.Poses.openCopy(stillUrl(h)); // poses.js: copy its pose
   if (b.dataset.send === 'last') return window.Video.useAsLast(stillUrl(h)); // video.js: First + last frame
-  const chain = b.dataset.send === 'chain', mode = chain ? 'video' : b.dataset.send;
+  const chain = b.dataset.send === 'chain', grow = b.dataset.send === 'expand', mode = chain ? 'video' : grow ? 'inpaint' : b.dataset.send;
   let src = stillUrl(h);
   if (chain) try { src = await lastFrame(imgUrl(h.file, h.time)); } catch { return toast('Could not read the last frame of that video', 'bad'); }
   show('create'); setMode(mode); if (mode === 'video') window.Video.wantImage();
   await window.Inpaint.setImage(src);
-  $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('#initCard').scrollIntoView({ behavior: grow ? 'instant' : 'smooth', block: 'start' });
+  if (grow) return window.Inpaint.openExpand(); // inpaint.js: the sides to add
   toast(chain ? 'Last frame set as the start image: Generate makes the next clip' : `Start image set: ${MODES[mode]}`);
 });
 // Vary / Remix under the preview and in an open image
@@ -1416,10 +1516,52 @@ document.addEventListener('click', e => {
   if ($('#lightbox').open) $('#lightbox').close();
   vary(h, b.dataset.vary);
 });
+// Fix face / hands under the preview and in an open image
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-fix]'); if (!b) return;
+  const h = b.closest('#lightbox') ? lbItems[lbIndex] : shown; if (!h) return;
+  if ($('#lightbox').open) $('#lightbox').close();
+  fix(h, b.dataset.fix);
+});
 $('#pvSaveAll').onclick = saveAll;
 $('#previewImg').onclick = $('#previewVid').onclick = () => { if (shown) openLb(shown, D.history); };
 $('#previewImg').onerror = e => { e.target.removeAttribute('src'); $('#previewEmpty').hidden = false; };
 $('#strip').onclick = e => { const b = e.target.closest('.thumb'); if (b) { shown = stripItems[+b.dataset.i]; drawPreview(); } };
+// ← / → (buttons on the picture, or the arrow keys on Create): step through the recent strip; the strip runs newest to oldest, left to right.
+function stepPreview(d) {
+  const i = stripItems.indexOf(shown) + d; if (i < 0 || i >= stripItems.length) return;
+  shown = stripItems[i]; drawPreview(); $('#strip [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+$('#pvPrev').onclick = () => stepPreview(-1);
+$('#pvNext').onclick = () => stepPreview(1);
+// Save as grid: the pictures (oldest first, videos left out) side by side in one PNG, made like a character sheet (server.mjs sheet),
+// then saved. Cells at most 512 px on their long side, 12 px gaps, no side over 8192 px; white, whatever the theme.
+async function saveGrid(list) {
+  const hs = list.filter(h => !isVid(h)).sort((a, b) => a.time < b.time ? -1 : 1); if (hs.length < 2) return;
+  try {
+    const imgs = await Promise.all(hs.map(h => new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('A picture could not be read')); im.src = stillUrl(h); })));
+    const GAP = 12, cols = Math.ceil(Math.sqrt(hs.length)), rows = Math.ceil(hs.length / cols);
+    const iw = Math.max(...imgs.map(i => i.naturalWidth)), ih = Math.max(...imgs.map(i => i.naturalHeight));
+    const sc = Math.min(512 / Math.max(iw, ih), (8192 - GAP) / (cols * (iw + GAP)), (8192 - GAP) / (rows * (ih + GAP)));
+    const cw = Math.floor(iw * sc), ch = Math.floor(ih * sc), cv = document.createElement('canvas'), cx = cv.getContext('2d');
+    cv.width = GAP + cols * (cw + GAP); cv.height = GAP + rows * (ch + GAP);
+    cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, cv.width, cv.height);
+    imgs.forEach((im, n) => { const k = Math.min(cw / im.naturalWidth, ch / im.naturalHeight), w = im.naturalWidth * k, h = im.naturalHeight * k;
+      cx.drawImage(im, GAP + (n % cols) * (cw + GAP) + (cw - w) / 2, GAP + Math.floor(n / cols) * (ch + GAP) + (ch - h) / 2, w, h); });
+    const en = await api('/studio/sheet', { method: 'POST', body: { png: cv.toDataURL('image/png'), title: `Grid of ${hs.length} pictures`, seed: hs[0].seed, model: hs[0].model, priv: incog || hs.some(h => h.incog) } });
+    D.history.unshift(en);
+    if (en.saved === false && !en.incog) await saveImage(en, true);
+    showResult(en); toast(en.error || (en.incog ? 'Grid made ✓ (incognito: not saved)' : `Grid saved ✓ ${fileName(en.file)}`), en.error ? 'bad' : '');
+  } catch (e) { toast('Could not make the grid: ' + e.message, 'bad'); }
+}
+$('#pvGrid').onclick = () => saveGrid(unsaved());
+$('#pvClearUnsaved').onclick = async () => {
+  const hs = unsaved(); if (!hs.length) return;
+  if (!await ask(`${plural(hs.length, 'unsaved picture')} will be deleted. They were never saved to your folder, so they are gone for good.`, { title: 'Delete all unsaved?', ok: 'Delete', danger: true })) return;
+  const r = await bulk('recycle', hs); if (!r) return;
+  dropGone(r.gone); if (!shown) shown = D.history[0] || null; drawImages(); toast(`${plural(r.done, 'unsaved picture')} deleted`);
+  if (r.failed.length) toast(`Not deleted: ${someNames(r.failed)}${r.why ? ` (${r.why})` : ''}`, 'bad');
+};
 
 const AUTOSAVE_TIP = $('#autoSave').closest('label').title;
 function syncAutoSave() { // off and locked while incognito (the server keeps it off); back as it was when switched off
@@ -1580,7 +1722,7 @@ function drawSel() {
   $('#selNote').textContent = selNote; $('#selNote').hidden = !selNote;
   for (const b of ['#selNone', '#selFav', '#selAlbum', '#selExport', '#selForget', '#selDelete']) $(b).disabled = !n;
   $('#selFav').innerHTML = icon('heart') + (n && hs.every(h => h.fav) ? 'Unfavorite' : 'Favorite');
-  $('#selCmp').disabled = n < 2 || n > 4 || hs.some(isVid);
+  $('#selCmp').disabled = n < 2 || n > 4 || hs.some(isVid); $('#selGrid').disabled = hs.filter(h => !isVid(h)).length < 2;
   const nd = hs.filter(canFinish).length; $('#selFinish').textContent = `Finish drafts (${nd})`; $('#selFinish').disabled = !nd;
 }
 function markSel(items = galleryItems()) {
@@ -1678,6 +1820,7 @@ function openCompare(hs, pick) {
   $('#cmpDlg').showModal();
 }
 $('#selCmp').onclick = () => openCompare(selected());
+$('#selGrid').onclick = () => saveGrid(selected());
 // A weight test's Use button: the first tag of that LoRA in the prompt gets the weight.
 // ponytail: the first tag only; a prompt with the same LoRA twice gets the other one by hand.
 $('#cmpGrid').addEventListener('click', e => {
@@ -1721,6 +1864,23 @@ $$('[data-filter]').forEach(b => b.onclick = () => { setGFilter(b.dataset.filter
 $('#gSearch').oninput = renderGallery;
 $('#gSaveAll').onclick = saveAll;
 $('#gOpen').onclick = $('#sOpen').onclick = () => api('/studio/open', { method: 'POST', body: {} });
+// Import (server.mjs importFolder): counted first (dry), then added where they are. The new entries join the history by their time.
+$('#gImport').onclick = async () => {
+  if (incog) return toast('Importing is off while incognito: the pictures would be kept', 'bad');
+  let def = ''; try { def = (await api('/studio/forge-dir')).dir + '\\output'; } catch {}
+  const folder = (await ask('Folder with your older pictures. Studio looks in it and the folders inside it.', { input: true, title: 'Import pictures', ok: 'Look', max: 400, value: def }))?.trim();
+  if (!folder) return;
+  const go = dry => api('/studio/import', { method: 'POST', body: { folder, dry } });
+  let r; try { r = await go(true); } catch (e) { return toast(e.message, 'bad'); }
+  if (!r.take) return toast('No pictures with stored settings were found in that folder', 'bad');
+  const is = n => n === 1 ? '1 is' : `${n} are`;
+  if (!await ask([`Found ${plural(r.take, 'picture')} with their settings in ${r.folder}. Add them to the gallery? The files stay where they are; nothing is copied or moved.`,
+    r.dup && `${is(r.dup)} already in the gallery.`, r.plain && `${r.plain === 1 ? '1 has' : `${r.plain} have`} no settings stored and ${r.plain === 1 ? 'is' : 'are'} left out.`, r.found > r.take && 'Only the newest 5,000 are added.', r.more && 'That folder holds more pictures than Studio looks through at once: import its folders one by one to get the rest.'].filter(Boolean).join('\n\n'),
+    { title: 'Import pictures', ok: 'Add them' })) return;
+  try { r = await go(false); } catch (e) { return toast(e.message, 'bad'); }
+  D.history = [...D.history, ...r.added].sort((a, b) => b.time.localeCompare(a.time)); renderGallery();
+  toast(`Added ${plural(r.added.length, 'picture')}. They sit under their own dates; type "imported" in the search box to see only them.`);
+};
 
 // ---------- lightbox ----------
 function openLb(en, list = galleryItems()) {
@@ -1733,20 +1893,70 @@ function drawLb() {
   if (img.dataset.file !== h.file) { img.dataset.file = h.file; img.src = stillUrl(h); }
   if (isVid(h) && vid.dataset.file !== h.file) { vid.dataset.file = h.file; vid.poster = stillUrl(h); vid.src = imgUrl(h.file, h.time); }
   if (!isVid(h)) stopLbVid();
-  img.hidden = isVid(h); vid.hidden = !isVid(h); $('#lightbox [data-send="chain"]').hidden = !isVid(h);
+  img.classList.toggle('cut', !!h.cutout); img.hidden = isVid(h); vid.hidden = !isVid(h); $('#lightbox [data-send="chain"]').hidden = !isVid(h); $('#lightbox [data-send="expand"]').hidden = isVid(h);
   $('#lbTitle').textContent = h.preset || 'custom';
-  $('#lbMeta').textContent = [modeName(h), whoOf(h).map(charName).join(', '), h.draft && 'Draft', h.upscaled && `upscaled ×${h.upscaled.by} with ${h.upscaled.with}`, new Date(h.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), `seed ${h.seed}`, h.secs && `made in ${dur(h.secs * 1000)}`,
+  $('#lbMeta').textContent = [modeName(h), whoOf(h).map(charName).join(', '), h.draft && 'Draft', h.upscaled && `upscaled ×${h.upscaled.by} with ${h.upscaled.with}`, h.cutout && 'background removed', h.fixed && `${h.fixed} fixed`, new Date(h.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), `seed ${h.seed}`, h.secs && `made in ${dur(h.secs * 1000)}`,
     isVid(h) ? `${h.w} × ${h.h} · ${h.frames} frames, ${(h.frames - 1) / h.fps} s at ${h.fps} fps`
       : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
   window.Video?.drawExports(h);
   $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);
-  $('#lbSave').hidden = !uns; $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h);
+  $('#lbSave').hidden = !uns; $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); upLabel();
   $('#lbUnsaved').textContent = !h.incog ? 'Not saved yet. It disappears when Studio closes.' : uns ? 'Incognito: not saved. Deleted when Studio closes.' : 'Incognito: the file stays in your folder; the gallery forgets it when Studio closes.';
   $('#lbPrompt').textContent = h.prompt; $('#lbInfo').textContent = h.infotext || h.prompt;
   $('#lbFile').textContent = uns ? '' : (h.file === justSaved ? 'Saved ✓ ' : '') + h.file;
   $('#lbCount').textContent = `${lbIndex + 1} / ${lbItems.length}`;
   $('#lbPrev').hidden = $('#lbNext').hidden = $('#lbCount').hidden = lbItems.length < 2;
+  $('#cullBar').hidden = $('#cullMark').hidden = !cull;
+  if (cull) {
+    const c = cull.counts(), m = cull.mark[lbIndex];
+    $('#cullCount').textContent = `Kept ${c.keep} · Rejected ${c.reject} · ${c.left} left`;
+    $('#cullMark').hidden = !m; $('#cullMark').dataset.m = m; $('#cullMark').textContent = m === 'keep' ? 'Kept' : 'Rejected';
+    for (const k of [1, 2]) new Image().src = stillUrl(lbItems[(lbIndex + k) % lbItems.length]); // the next two load while this one is looked at
+  }
 }
+// Cull: the gallery as filtered now, one at a time in the lightbox. The marks stay in page memory (cull.js) until the summary's
+// Apply, so closing the tab mid-way changes nothing. A picture made meanwhile is not in the run.
+let cull = null;
+function openCull() {
+  const items = galleryItems(); if (!items.length) return toast('There are no pictures here to go through');
+  if (gSelMode) setSelMode(false);
+  cull = Cull.makeCull(items.length); $('#lightbox').toggleAttribute('data-cull', true);
+  openLb(items[0], items);
+}
+function cullDo(v) {
+  cull.decide(lbIndex, v); const i = cull.next(lbIndex);
+  if (i < 0) return $('#lightbox').close(); // all sorted: the summary
+  lbIndex = i; drawLb();
+}
+function cullUndo() { const i = cull.undo(); if (i < 0) return toast('Nothing to undo yet'); lbIndex = i; drawLb(); }
+// Every way out of the lightbox (Done, Esc, the last picture) comes here once.
+async function cullEnd() {
+  const c = cull.counts(), live = new Set(D.history), marked = v => lbItems.filter((h, i) => cull.mark[i] === v && live.has(h));
+  const stop = () => { cull = null; $('#lightbox').removeAttribute('data-cull'); };
+  if (!c.keep && !c.reject) return stop();
+  const rej = marked('reject'), temp = rej.filter(h => h.saved === false).length, kept = rej.length - temp;
+  const keep = marked('keep').filter(h => h.saved === false).sort((a, b) => a.time.localeCompare(b.time)); // oldest first, so numbered names follow the order they were made
+  $('#cullSum').textContent = [kept && `${plural(kept, 'saved picture')} ${kept === 1 ? 'moves' : 'move'} to the Windows Recycle Bin, where you can put ${kept === 1 ? 'it' : 'them'} back.`,
+    temp && `${plural(temp, 'unsaved picture')} will be gone for good.`, keep.length && `${plural(keep.length, 'kept picture')} that ${keep.length === 1 ? 'was' : 'were'} not saved yet will be saved.`]
+    .filter(Boolean).join('\n\n') || 'Nothing changes: the pictures you kept are already saved.';
+  const v = await dlgResult($('#cullDlg'));
+  if (!v || v === 'back') { drawLb(); return $('#lightbox').showModal(); } // Esc on the summary too: back to the same picture, marks kept
+  stop(); if (v !== 'apply') return;
+  let d = 0, s = 0, why = ''; const failed = [];
+  for (let i = 0; i < rej.length; i += 200) { // the server's Recycle Bin call has a time limit: big deletes go in parts
+    const r = await bulk('recycle', rej.slice(i, i + 200)); if (!r) break;
+    dropGone(r.gone); d += r.done; failed.push(...r.failed); why ||= r.why;
+  }
+  for (const h of keep) if (await saveImage(h, true)) s++; else break;
+  drawImages(); toast(`${d} deleted, ${s} saved`);
+  if (failed.length) toast(`Not deleted: ${someNames(failed)}${why ? ` (${why})` : ''}`, 'bad');
+}
+$('#lightbox').addEventListener('close', () => { if (cull) cullEnd(); });
+$('#gCull').onclick = openCull;
+$('#cullKeep').onclick = () => cullDo('keep');
+$('#cullReject').onclick = () => cullDo('reject');
+$('#cullUndo').onclick = cullUndo;
+$('#cullDone').onclick = () => $('#lightbox').close();
 function stopLbVid() { const v = $('#lbVid'); if (v.dataset.file) { v.dataset.file = ''; v.removeAttribute('src'); v.load(); } }
 $('#lightbox').addEventListener('close', stopLbVid);
 const lbStep = n => { lbIndex = (lbIndex + n + lbItems.length) % lbItems.length; drawLb(); };
@@ -1850,9 +2060,28 @@ function renderSettings() {
   $$('#sStartup button').forEach(b => b.classList.toggle('on', b.dataset.v === (D.settings.startup || 'continue')));
   $('#sChime').checked = store.get('chime', '1') === '1'; $('#sTags').checked = store.get('tags', '1') === '1'; $('#sFit').checked = store.get('fit', '1') === '1';
   $('#sNotify').checked = store.get('notify') === '1' && window.Notification?.permission === 'granted';
-  window.Civitai?.keyState(); // civitai.js: whether an API key is saved
-  renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeUpdates(); drawForgeRun(); pollForgeLog();
+  window.Civitai?.keyState(); window.Civitai?.updates(); // civitai.js: whether an API key is saved; the new-version check's state
+  renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeUpdates(); drawForgeRun(); pollForgeLog(); drawBackups();
 }
+// ---------- backups (server.mjs /studio/backups): the data file once a day; Restore brings back the shared collections and settings ----------
+const bkWhen = n => { const [, y, m, d, hh, mi, ss] = /(\d{4})-(\d\d)-(\d\d)(?:-(\d\d)(\d\d)(\d\d))?/.exec(n) || [], day = new Date(+y, m - 1, +d, +hh || 0, +mi || 0, +ss || 0);
+  return day.toLocaleDateString(undefined, { dateStyle: 'medium' }) + (hh ? ' ' + day.toLocaleTimeString(undefined, { timeStyle: 'medium' }) : ''); };
+async function drawBackups() {
+  let r; try { r = await api('/studio/backups'); } catch { return; }
+  $('#sBackups').innerHTML = r.items.map(it => `<div class="row between bkrow"><span>${esc(bkWhen(it.name))}${/-\d{6}\.json$/.test(it.name) ? '' : ' <span class="hint">· daily</span>'}</span>` +
+    `<span class="row tight"><span class="hint">${Math.max(1, Math.round(it.bytes / 1024))} KB</span><button class="ghost sm" data-bk="${esc(it.name)}">Restore…</button></span></div>`).join('')
+    || '<p class="hint">No backup yet: the first is made with your first change today.</p>';
+}
+$('#sBackups').onclick = async e => {
+  const b = e.target.closest('[data-bk]'); if (!b) return;
+  if (incog) return toast('Switch incognito off first, then restore', 'bad');
+  const when = bkWhen(b.dataset.bk);
+  if (!await ask(`Bring back presets, saved prompts, character cards, poses and settings as they were on ${when}? What you have now is backed up first, so you can go back. Your gallery stays as it is.`, { title: 'Restore a backup?', ok: 'Restore' })) return;
+  try { takeData(await api('/studio/backups', { method: 'POST', body: { op: 'restore', name: b.dataset.bk } })); } catch (err) { return toast(err.message, 'bad'); }
+  drawBackups(); toast(`Restored the backup from ${when}`);
+};
+$('#sBackupNow').onclick = async () => { try { await api('/studio/backups', { method: 'POST', body: { op: 'now' } }); drawBackups(); toast('Backed up ✓'); } catch (e) { toast(e.message, 'bad'); } };
+$('#sBackupOpen').onclick = () => api('/studio/backups', { method: 'POST', body: { op: 'reveal' } }).catch(e => toast(e.message, 'bad'));
 function example() {
   const d = new Date(), p = n => String(n).padStart(2, '0');
   const fill = s => s.replace(/\[date\]/g, `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`).replace(/\[time\]/g, `${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`)
@@ -2001,8 +2230,9 @@ async function openUpdate() {
     const lines = r.output.split('\n').map(x => x.trim()).filter(Boolean); // git's own reason: its fatal / error line, else its first line
     if (!r.ok) throw new Error(lines.find(x => /^(fatal|error):/.test(x)) || lines[0] || 'git pull did not work');
     store.set('updateSeen', l.tag); drawUpdates();
-    $('#sUpdState').textContent = 'Updated. Close Studio and start it again to finish.';
-    await ask('Updated. Close Studio and start it again to finish.', { title: 'Updated', ok: 'OK' });
+    $('#sUpdState').textContent = 'Updated. Restart Studio to finish.';
+    if (forgeInfo.restartable) { if (await ask('Updated. Restart Studio now to finish?', { title: 'Updated', ok: 'Restart now' })) restartStudio(true); }
+    else await ask('Updated. Close Studio and start it again to finish.', { title: 'Updated', ok: 'OK' });
   } catch (e) { $('#sUpdState').textContent = 'The update did not work: ' + e.message; toast('The update did not work: ' + e.message, 'bad'); }
 }
 $('#updLink').onclick = () => { window.open(upd.latest.url, '_blank', 'noopener,noreferrer'); $('#updDlg').close(); };
@@ -2234,7 +2464,7 @@ function revealSec(id) {
 
 // ---------- views, themes, dialogs, keyboard ----------
 function show(v) {
-  if (!['create', 'gallery', 'settings', 'pnginfo', 'civitai'].includes(v)) v = 'create';
+  if (!['create', 'gallery', 'settings', 'pnginfo', 'cutout', 'civitai'].includes(v)) v = 'create';
   setDrawer('');
   $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
@@ -2306,9 +2536,11 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select')) return;
   const k = e.key.toLowerCase(), view = /^[1-5]$/.test(k) && $$('nav button')[k - 1]?.dataset.view; // 1-5 follow the tabs
   let hit = true;
-  if ($('#lightbox').open) { const b = { arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav', c: '#lbCopy' }[k]; if (b) $(b).click(); else hit = false; }
+  if (cull && $('#lightbox').open && !$('#cullDlg').open && !$('#askDlg').open) { const b = { k: '#cullKeep', arrowup: '#cullKeep', x: '#cullReject', arrowdown: '#cullReject', delete: '#cullReject', z: '#cullUndo', backspace: '#cullUndo', arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav' }[k]; if (b) $(b).click(); else hit = false; }
+  else if ($('#lightbox').open) { const b = { arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav', c: '#lbCopy' }[k]; if (b) $(b).click(); else hit = false; }
   else if ($('dialog[open]')) hit = false;
   else if (view) show(view);
+  else if ((k === 'arrowleft' || k === 'arrowright') && $('#create').classList.contains('on')) stepPreview(k === 'arrowleft' ? -1 : 1);
   else if (k === '/') {
     const gal = $('#gallery').classList.contains('on');
     if ($('#civitai').classList.contains('on')) return e.preventDefault(), $('#cvQuery').focus();
@@ -2332,6 +2564,7 @@ addEventListener('DOMContentLoaded', async () => {
   applyLayout(); setPanel(FIRST_LOOK ? 'simple' : undefined);
   try { D = await api('/studio/data'); } catch (e) { return toast('Could not load your Studio data: ' + e.message, 'bad'); }
   setIncog(D.incognito); // before the form is written: in incognito the page stores nothing from here on
+  if (D.notice) toast(D.notice, 'bad'); // the data file could not be read at start (server.mjs loadData)
   applyBackground(); renderPresets(); renderPrompts(); window.Cards?.render(); syncAutoSave();
   // Settings > When Studio opens: continue (the remembered form, mode and recent pictures) or start blank. Blank only
   // changes what is on screen; the gallery, presets and prompt library are untouched, and the form is remembered again from here.
@@ -2344,7 +2577,7 @@ addEventListener('DOMContentLoaded', async () => {
   drawPreview();
   show(store.get('view', 'create')); setTab(store.get('stab'));
   watchForge();
-  const updates = () => { checkUpdates(); checkForgeUpdates(); };
+  const updates = () => { checkUpdates(); checkForgeUpdates(); window.Civitai?.updates(); };
   updates(); setInterval(updates, 6 * 36e5); // the server asks GitHub at most once a day (and only with a repository set)
   if (D.settings.welcome) openWelcome(); // fresh installs only: default-data.json has it, existing data never got it
 });

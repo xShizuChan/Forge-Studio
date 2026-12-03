@@ -117,16 +117,17 @@ export function readHeader(file) {
 const FOLDERS = { 'Stable-diffusion': 'ckpt', Lora: 'lora', VAE: 'vae', text_encoder: 'te' };
 const EXT = /\.(safetensors|sft|gguf|ckpt|pt|pth|bin)$/i;
 // { "<full path, lower case>": { kind, rel, arch, sub, how } }; arch '' = couldn't tell (Studio asks).
-export function scan(modelsDir, cacheFile) {
+// extra: [[folder, kind]] Forge was given with --ckpt-dirs / --lora-dirs; their files' rel is the full path (with /).
+export function scan(modelsDir, cacheFile, extra = []) {
   let cache = {}; try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch {}
   const out = {}, next = {}; let dirty = false;
-  const walk = (dir, kind, depth) => {
+  const walk = (dir, kind, depth, far) => {
     let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of list) {
       const f = path.join(dir, e.name);
       // a junction or linked folder too, as Forge follows them (os.walk followlinks); the depth limit also ends a link loop
       let isDir = e.isDirectory(); if (e.isSymbolicLink()) try { isDir = fs.statSync(f).isDirectory(); } catch { continue; }
-      if (isDir) { if (depth < 3) walk(f, kind, depth + 1); continue; }
+      if (isDir) { if (depth < 3) walk(f, kind, depth + 1, far); continue; }
       if (!EXT.test(e.name)) continue;
       const side = f.replace(EXT, '.json');
       let st, sm = 0; try { st = fs.statSync(f); } catch { continue; } try { sm = fs.statSync(side).mtimeMs; } catch {}
@@ -137,9 +138,10 @@ export function scan(modelsDir, cacheFile) {
         r = classify({ kind, name: e.name, header: /\.(safetensors|sft)$/i.test(e.name) ? readHeader(f) : null, sidecar }); dirty = true;
       }
       next[id] = { v: VERSION, size: st.size, mtime: st.mtimeMs, sm, r };
-      out[id] = { kind, rel: path.relative(modelsDir, f).replace(/\\/g, '/'), ...r };
+      out[id] = { kind, rel: (far ? f : path.relative(modelsDir, f)).replace(/\\/g, '/'), ...r };
     }
   };
+  for (const [d, kind] of extra) walk(d, kind, 0, true); // first: a folder that is also one of Forge's own keeps its short rel
   for (const [d, kind] of Object.entries(FOLDERS)) walk(path.join(modelsDir, d), kind, 0);
   if (dirty || Object.keys(cache).length !== Object.keys(next).length) {
     try { fs.writeFileSync(cacheFile + '.tmp', JSON.stringify(next)); fs.renameSync(cacheFile + '.tmp', cacheFile); } catch (e) { console.warn('Could not write the model cache:', e.message); }

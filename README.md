@@ -111,6 +111,7 @@ No shortcut (or it was deleted)? Settings → General → **Put a shortcut on my
 **Settings → Forge** shows whether Forge is running, with **Start**, **Restart** and **Stop**, and Forge's own messages (press the header's "Forge connected" to get there). Also there:
 - **Start Forge with Studio** (on): switch off to start Forge yourself with the buttons.
 - **Show Forge's own page too** (off): Forge normally runs without its own web page (faster start, less memory). Switch it on and press Restart to get Forge's page back, for styles, extensions or its own settings; **Open Forge's page** then opens it.
+- **Models on another drive**: tell Forge where they are in **Extra options for Forge**, for example `--ckpt-dirs "D:\AI\Checkpoints" --lora-dirs "D:\AI\Lora"` (quotes around each folder), then press **Restart**. Studio reads those folders too, so their model types show; renaming and model previews work only in Forge's own `models` folder.
 - **Extra options for Forge**: added after your own `COMMANDLINE_ARGS` from Forge's `webui-user.bat` (Studio only reads that file). Studio always adds `--api --port 7860 --no-prompt-history --nowebui --server-name 127.0.0.1` itself, so Forge listens on this PC only and doesn't write your last prompt to its `params.txt`.
 
 If Forge was started some other way (its own `webui-user.bat`), Studio uses that one, starts no second one, and leaves it alone: its Stop and Restart are greyed out.

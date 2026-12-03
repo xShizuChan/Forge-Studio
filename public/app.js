@@ -1009,15 +1009,18 @@ function payload(f, seed, src) { // src: a one-off start image (Vary), instead o
     Object.assign(body, window.Video.fields(f));
     extPayload({ ...f, ad: false, cn: false, fc: false, ld: false, dd: false, script: '' }, body);
     window.Video.stitch(f, body);
-    return body;
+    return noBlanks(body);
   }
   if (mode !== 'txt2img') { // img2img / inpaint: no hires fix; the start image, mask and their settings come from inpaint.js
     for (const k of Object.keys(body)) if (/^(enable_hr|hr_)/.test(k)) delete body[k];
     Object.assign(body, window.Inpaint.fields(f, mode, src));
   }
   extPayload(f, body); // extensions.js: alwayson_scripts (ADetailer, ControlNet…) and script_name / script_args
-  return body;
+  return noBlanks(body);
 }
+// A number box left empty reads as "": Forge refuses that (422 "unable to parse string as a number"), so the field is left
+// out and Forge uses its own default.
+const noBlanks = b => { for (const k of Object.keys(b)) if (b[k] === '') delete b[k]; return b; };
 let curJob = '', tImg = 0, curWhat = 'Image';
 // ---------- the queue: one job per click on Generate or + Queue, run one after another ----------
 // A job keeps the finished request, built at the click: the start image, mask, last frame and ControlNet images are in it,

@@ -28,7 +28,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
-export const VERSION = '1.3.0';
+export const VERSION = '1.3.1';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
 // Forge's folder (read: models, tags, wildcards; written: CivitAI downloads into its model folders, and a model file renamed in Settings → Models). The FORGE_DIR environment
@@ -40,6 +40,19 @@ let foundForge = null; // the folders findForgeDirs found, looked up once (again
 const foundOne = () => { foundForge ??= findForgeDirs(FORGE_BASES); return foundForge.length === 1 ? foundForge[0] : ''; };
 const forgeDir = () => process.env.FORGE_DIR || data.settings.forgeDir || foundOne() || STD_FORGE_DIR;
 const modelDirs = () => ['Lora', 'Stable-diffusion'].map(d => path.join(forgeDir(), 'models', d));
+// Model folders Forge was given in its options (webui-user.bat or Settings → Forge): --ckpt-dirs / --lora-dirs, each may come
+// more than once, with "=" or a space, quoted when the path has spaces. → [[folder, 'ckpt' | 'lora']]. Studio reads their files'
+// types; it renames and puts previews only in Forge's own folders.
+export function argDirs(s) {
+  const t = (String(s).match(/(?:"[^"]*"|'[^']*'|[^\s"']+)+/g) || []).map(x => x.replace(/["']/g, '')), out = [];
+  for (let i = 0; i < t.length; i++) {
+    const [, n, v] = /^(--[\w-]+)(?:=(.*))?$/.exec(t[i]) || [], kind = { '--ckpt-dir': 'ckpt', '--ckpt-dirs': 'ckpt', '--lora-dir': 'lora', '--lora-dirs': 'lora' }[n?.toLowerCase()];
+    const dir = v ?? (kind && t[i + 1] && !t[i + 1].startsWith('--') ? t[++i] : '');
+    if (kind && dir) out.push([dir, kind]);
+  }
+  return out;
+}
+const extraModelDirs = () => argDirs(`${forgeCtl.info().user || ''} ${data.settings.forgeArgs || ''}`).map(([d, k]) => [path.resolve(forgeDir(), d), k]);
 // Started by the desktop shortcut ("Start Forge Studio.bat" min): a minimized window that is easy to forget, so closing Studio's page is what ends Studio.
 const HIDDEN = process.env.STUDIO_HIDDEN === '1';
 
@@ -612,7 +625,7 @@ async function modelPreview({ file, time, rel, replace }) {
   const buf = fs.readFileSync(file);
   if (imageType(buf) !== 'png') no('Only a PNG picture can be a preview', 400);
   const models = path.join(forgeDir(), 'models');
-  const c = typeof rel === 'string' && Object.values(scanModels(models, path.join(ROOT, 'model-cache.json'))).find(x => x.rel === rel && (x.kind === 'ckpt' || x.kind === 'lora'));
+  const c = typeof rel === 'string' && Object.values(scanModels(models, path.join(ROOT, 'model-cache.json'), extraModelDirs())).find(x => x.rel === rel && (x.kind === 'ckpt' || x.kind === 'lora'));
   if (!c) no('That model is not in Forge’s model folders any more', 404);
   const from = path.join(models, ...c.rel.split('/')), dir = path.dirname(from), p = previewPlan(fs.readdirSync(dir), path.basename(from, path.extname(from))), to = path.join(dir, p.to);
   if (!modelDirTarget(to)) no('That model sits in a linked folder outside Forge’s model folders: put the preview there yourself', 400);
@@ -653,13 +666,14 @@ export function forgeFix(opts, { kind, was, now, from, to }) {
 }
 async function renameModel({ rel, name }) {
   const no = (msg, code = 409) => { throw Object.assign(new Error(msg), { code }); };
+  if (typeof rel === 'string' && path.isAbsolute(rel)) no('This model is in a folder Forge was given with --ckpt-dirs or --lora-dirs: rename it there yourself, then press Read again', 400);
   if (incog) no('Renaming files is off while incognito (the new names would be kept)');
   if (making()) no('Wait until the picture is finished, then rename');
   if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
   if (renaming) no('Another file is being renamed: try again in a moment');
   renaming = true; // before any await: one rename at a time, and no generation starts meanwhile
   try {
-    const models = path.join(forgeDir(), 'models'), cache = path.join(ROOT, 'model-cache.json'), cats = scanModels(models, cache);
+    const models = path.join(forgeDir(), 'models'), cache = path.join(ROOT, 'model-cache.json'), cats = scanModels(models, cache, extraModelDirs());
     const p = planRename(cats, models, rel, name), old = Object.values(cats).find(c => c.rel === rel);
     if ((p.kind === 'vae' || p.kind === 'te') && !forgeCtl.managed()) no('Studio did not start this Forge, so it can’t restart it to learn the new name. Close Forge, start it from Studio, then rename');
     // Forge idle first: a refresh waits behind its queue, and a busy Forge may be reading the file
@@ -690,7 +704,7 @@ async function renameModel({ rel, name }) {
       if (JSON.stringify(v) !== JSON.stringify(data[k])) { data[k] = v; changed.push(k); }
     }
     // your own type for the file moves with it; none, and the new name reads as another type: the old one is kept as yours
-    const after = Object.values(scanModels(models, cache)).find(c => c.rel === p.rel), from = rel.toLowerCase(), to = p.rel.toLowerCase();
+    const after = Object.values(scanModels(models, cache, extraModelDirs())).find(c => c.rel === p.rel), from = rel.toLowerCase(), to = p.rel.toLowerCase();
     const tags = { ...data.modelTags }, tag = tags[from];
     if (tag && from !== to) { delete tags[from]; tags[to] = tag; }
     else if (!tag && old.arch && after && after.arch !== old.arch) tags[to] = old.arch;
@@ -1229,7 +1243,7 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());
     // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path
-    if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json')));
+    if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs()));
     if (url.pathname === '/studio/rename-model' && req.method === 'POST') return send(res, 200, await renameModel(JSON.parse(await readBody(req)))); // { rel, name }: rel is looked up in a fresh scan
     if (url.pathname === '/studio/model-preview' && req.method === 'POST') return send(res, 200, await modelPreview(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/thumb') { // model preview images, only from Forge's model folders

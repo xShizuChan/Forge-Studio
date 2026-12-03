@@ -793,4 +793,18 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   const secs = [...html.matchAll(/<(?:details|div)[^>]* data-sec="([^"]+)"/g)].map(m => m[1]).filter(s => s !== 'uniqueId'); // uniqueId: the how-to comment
   assert.equal(new Set(secs).size, secs.length);
 }
+// argDirs: Forge's own extra model folders
+{
+  const { argDirs } = await import('./server.mjs');
+  assert.deepEqual(argDirs('--xformers --ckpt-dirs "D:/My Models/SD" --lora-dirs=E:/Lora --lora-dir F:/L2'), [['D:/My Models/SD', 'ckpt'], ['E:/Lora', 'lora'], ['F:/L2', 'lora']]);
+  assert.deepEqual(argDirs('--ckpt-dirs --api'), []);
+  assert.deepEqual(argDirs(''), []);
+  // scan: an extra folder's files get their full path as rel, Forge's own keep the short one
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xdir-')), far = path.join(root, 'far'), mdl = path.join(root, 'models');
+  fs.mkdirSync(far); fs.mkdirSync(path.join(mdl, 'Lora'), { recursive: true });
+  fs.writeFileSync(path.join(far, 'a.safetensors'), 'x'); fs.writeFileSync(path.join(mdl, 'Lora', 'b.safetensors'), 'x');
+  const cats = Object.values(scan(mdl, path.join(root, 'c.json'), [[far, 'ckpt'], [path.join(mdl, 'Lora'), 'lora']]));
+  assert.deepEqual(cats.map(c => [c.kind, c.rel]).sort(), [['ckpt', path.join(far, 'a.safetensors').replace(/\\/g, '/')], ['lora', 'Lora/b.safetensors']]);
+  fs.rmSync(root, { recursive: true });
+}
 console.log('ok');

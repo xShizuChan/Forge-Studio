@@ -24,7 +24,8 @@ const archLabel = a => ARCH_LABELS[a] || a || '';
 let selPreset = null, selPrompt = null, lastSeed = -1, busy = false, stopReq = false;
 let gFilter = 'all', lbIndex = -1, lbItems = [];
 // Gallery: the album on show ('' = all pictures); Select mode and the picked entry objects (Save moves a file: read h.file when acting)
-let gAlbum = '', gSelMode = false, gSel = new Set(), gAnchor = null;
+let gAlbum = '', gSelMode = false, gSel = new Set(), gAnchor = null, selNote = '';
+let gF = { model: '', lora: '', mode: '', shape: '', date: '' }; // the Filters row (galfilter.js): '' = any
 let shown = null, stripItems = [], justSaved = ''; // preview: the entry on show, the recent strip, the last file the Save button wrote
 // Mode: txt2img, img2img, inpaint or video. Per browser (not in presets). <html data-mode> switches the layout (style.css).
 const MODES = { txt2img: 'Text → Image', img2img: 'Image → Image', inpaint: 'Inpaint', video: 'Video' };
@@ -297,6 +298,7 @@ async function loadLists(refresh) {
   // Only the fields the lists fill go back: this also runs by itself when Forge comes back, and must not undo typing.
   listed = true; writeForm(Object.fromEntries($$('select[data-k], div[data-k]').map(el => [el.dataset.k, f[el.dataset.k]])));
   window.Undo?.rebase(); // the lists filled in what was waiting: that is not a step to undo
+  if ($('#netDlg').open) renderNet(); if ($('#settings').classList.contains('on')) renderModels(); // whatever view is open shows the new lists (the header's Refresh works on every view)
   askSorting(); readFlags();
 }
 
@@ -351,6 +353,7 @@ const catSelect = (c, cls, ask) => `<select class="${cls}" data-rel="${esc(c.rel
   Object.keys(ARCH_LABELS).map(a => `<option value="${a}"${c.tag === a ? ' selected' : ''}>${esc(archLabel(a))}</option>`).join('') +
   `<option value="skip"${c.tag === 'skip' ? ' selected' : ''}>${ask ? 'Skip, leave unsorted' : 'Leave unsorted'}</option></select>`;
 async function setTags(pairs) { // [[rel, type or '' for automatic or 'skip']]
+  if (renamingFile) { toast('Wait until the file is renamed, then pick its type', 'bad'); return renderModels(); } // the server moves tags meanwhile
   const t = { ...D.modelTags };
   for (const [rel, v] of pairs) { if (v) t[rel.toLowerCase()] = v; else delete t[rel.toLowerCase()]; }
   D.modelTags = t;
@@ -358,13 +361,14 @@ async function setTags(pairs) { // [[rel, type or '' for automatic or 'skip']]
   drawModelLists(); if ($('#netDlg').open) renderNet(); if ($('#settings').classList.contains('on')) renderModels();
   return true;
 }
+const KINDS = { ckpt: 'Checkpoint', lora: 'LoRA', vae: 'VAE', te: 'Text encoder' };
 // Files the header doesn't tell about (and you haven't sorted): ask once per start, with a type picker for each.
 let asked = false;
 function askSorting() {
   const todo = Object.values(lists.cats).filter(c => !c.arch && !D.modelTags?.[c.rel.toLowerCase()]);
   if (asked || !todo.length || $('dialog[open]')) return;
   asked = true;
-  $('#sortList').innerHTML = todo.map(c => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc({ ckpt: 'Checkpoint', lora: 'LoRA', vae: 'VAE', te: 'Text encoder' }[c.kind])} · ${esc(c.rel.replace(/\/[^/]*$/, ''))}</span></span>${catSelect({ ...c, auto: '', tag: '' }, 'sortpick', true)}</div>`).join('');
+  $('#sortList').innerHTML = todo.map(c => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc(KINDS[c.kind])} · ${esc(c.rel.replace(/\/[^/]*$/, ''))}</span></span>${catSelect({ ...c, auto: '', tag: '' }, 'sortpick', true)}</div>`).join('');
   $('#sortDlg').showModal();
 }
 $('#sortSave').onclick = async () => {
@@ -381,13 +385,58 @@ function renderModels() {
   $('#sModelsTodo').textContent = `Needs sorting (${todo})`;
   const shown = all.filter(c => (modelsFilter === 'all' || (modelsFilter === 'todo' ? !c.arch : c.kind === modelsFilter)) && (!q || `${c.rel} ${archLabel(c.arch)} ${c.sub}`.toLowerCase().includes(q)));
   $('#sModelList').innerHTML = shown.length ? catGroups(shown.map(c => ({ value: c.rel, label: fileName(c.rel), cat: c }))).map(([h, list]) => `<h3>${esc(h)} <span class="hint">${list.length}</span></h3>` +
-    list.map(({ cat: c }) => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc({ ckpt: 'Checkpoint', lora: 'LoRA', vae: 'VAE', te: 'Text encoder' }[c.kind])}${c.tag ? ' · set by you' : c.how ? ` · found by its ${c.how === 'keys' ? 'contents' : c.how}` : ''}</span></span>${catSelect(c, 'modelpick')}</div>`).join('')).join('')
+    list.map(({ cat: c }) => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc(KINDS[c.kind])}${c.tag ? ' · set by you' : c.how ? ` · found by its ${c.how === 'keys' ? 'contents' : c.how}` : ''}</span></span>${catSelect(c, 'modelpick')}<button type="button" class="mini" data-rename="${esc(c.rel)}" title="Rename ${esc(fileName(c.rel))}">Rename</button></div>`).join('')).join('')
     : `<p class="hint">${catsKnown() ? 'Nothing matches that.' : 'The list loads once Forge is connected.'}</p>`;
 }
 $('#sModelSearch').oninput = renderModels;
 $('#sModelsSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { modelsFilter = b.dataset.v; renderModels(); } };
 $('#sModelList').onchange = e => { const s = e.target.closest('.modelpick'); if (s) setTags([[s.dataset.rel, s.value]]).then(ok => ok && toast(`${fileName(s.dataset.rel)}: ${s.value === 'skip' ? 'left unsorted' : s.value ? archLabel(s.value) : 'automatic'}`)); };
-$('#sModelScan').onclick = () => loadLists(true).then(() => { renderModels(); toast('Model folders read again'); }, e => fail(e));
+$('#sOpenDirs').onclick = e => { const b = e.target.closest('[data-folder]'); if (b) api('/studio/open-folder', { method: 'POST', body: { key: b.dataset.folder } }).catch(x => toast(x.message, 'bad')); }; // Explorer, on the server's own path for that name
+$('#sModelList').onclick = e => { const b = e.target.closest('[data-rename]'); if (b) renameFile(b.dataset.rename); };
+// After a rename: the page's own copies follow the same way the server's did (rename.mjs), so a change made while the request ran,
+// still waiting in the save queue, is kept and then saved on top. A collection another tab also saved meanwhile (its revision moved
+// by more than the rename's one step): the server's copy, as after any 409. Your own model types: always the server's (setTags
+// waits while a rename runs).
+let renamingFile = false;
+function takeRenamed(r) {
+  for (const k of r.changed) {
+    D[k] = k !== 'modelTags' && r.data.rev[k] === (D.rev?.[k] || 0) + 1 ? window.Rename.renameIn(D[k], r) : r.data[k];
+    D.rev = { ...D.rev, [k]: r.data.rev[k] };
+  }
+  renderPresets(); renderPrompts(); window.Cards?.render(); window.Poses?.refresh?.(); drawModelLists();
+}
+// Rename (server.mjs renameModel): the file and its sidecars; presets, saved prompts, cards, poses and Forge's settings follow
+// on the server, the form and Video's stored copy of it here. Past pictures and recent prompts keep the old name.
+async function renameFile(rel) {
+  if (incog) return toast('Renaming files is off while incognito', 'bad');
+  if (running || queue.length) return toast('Wait until the queue is empty, then rename', 'bad');
+  if (!forgeUp) return toast('Forge is not connected: start it, then rename', 'bad');
+  const c = Object.values(lists.cats).find(x => x.rel === rel); if (!c) return;
+  const base = fileName(rel), ext = /\.[^.]+$/.exec(base)?.[0] || '', mods = c.kind === 'vae' || c.kind === 'te';
+  const msg = `New name for ${base} (${ext} stays). Presets, saved prompts and character cards follow; past pictures keep the old name.` +
+    (mods ? ' Forge restarts after this.' : '') + (/wan|umt5|lightx2v|lightning/i.test(base) ? ' Video mode finds Wan files by their names: keep the words it looks for (wan2.2, i2v, high_noise, lightx2v, umt5…).' : '');
+  let name = base.slice(0, base.length - ext.length), why = '', r;
+  for (;;) { // a bad name: the box again, with what was typed and why
+    if ((name = await ask(why ? `${why}.\n\n${msg}` : msg, { title: 'Rename file', input: true, value: name, ok: 'Rename', max: 150 })) === null) return;
+    renamingFile = true;
+    try { r = await inOrder(() => api('/studio/rename-model', { method: 'POST', body: { rel, name } })); break; }
+    catch (e) { if (e.status !== 400) return toast(e.message, 'bad'); why = e.message; }
+    finally { renamingFile = false; }
+  }
+  takeRenamed(r);
+  const f = window.Rename.renameIn(readForm(), r);
+  try { const im = JSON.parse(store.get('imageForm')); if (im) store.set('imageForm', JSON.stringify(window.Rename.renameIn(im, r))); } catch {}
+  if (r.kind === 'vae' || r.kind === 'te') { // Forge reads that list again only as it starts: until then the page's own copy
+    lists.cats = await api('/studio/models').catch(() => lists.cats);
+    lists.modules = lists.modules.map(m => m.model_name === r.was ? { model_name: r.now, filename: r.file } : m);
+    drawModelLists(f);
+  }
+  writeForm(f); window.Undo?.reset();
+  if (r.kind === 'ckpt' || r.kind === 'lora') await loadLists().catch(() => renderModels()); else { watchForge(); renderModels(); }
+  toast(`Renamed to ${fileName(r.rel)}${r.moved > 1 ? ` (and ${plural(r.moved - 1, 'file')} beside it)` : ''}`);
+  if (r.warn) toast(r.warn, 'bad');
+}
+$('#sModelScan').onclick = () => loadLists(true).then(() => toast('Model folders read again'), e => fail(e));
 // ---------- model types: Forge's own per-type presets, shared with Forge's UI ----------
 // Forge keeps <type>_t2i_step/_cfg/_dcfg/_width/…, forge_checkpoint_<type> and forge_additional_modules_<type> in its settings.
 // Hires on/off, upscaler, scale and denoise have no Forge setting, so Studio keeps those in D.typeExtras.
@@ -1272,10 +1321,12 @@ $('#autoSave').onchange = $('#sAutoSave').onchange = async e => {
 // ---------- gallery ----------
 function galleryItems() {
   const q = $('#gSearch').value.toLowerCase();
+  const fl = window.GalFilter, on = fl.active(gF), now = new Date();
   return D.history.filter(h => (gFilter === 'all' || (gFilter === 'fav' ? h.fav : gFilter === 'video' ? isVid(h) : h.saved === false)) && (!gAlbum || h.albums?.includes(gAlbum))
-    && (!q || (h.prompt + ' ' + h.preset + ' ' + modeName(h)).toLowerCase().includes(q)));
+    && (!q || (h.prompt + ' ' + h.preset + ' ' + modeName(h)).toLowerCase().includes(q)) && (!on || fl.match(h, gF, sizeOf(h), now)));
 }
 const modeName = h => h.mode && h.mode !== 'txt2img' ? MODES[h.mode] || '' : ''; // older entries have no mode: text to image
+const sizeOf = h => h.w || /Size: \d+x\d+/.test(h.infotext || '') ? dims(h) : null; // null: no size stored
 const dims = h => { if (h.w) return [h.w, h.h]; const m = /Size: (\d+)x(\d+)/.exec(h.infotext || ''); return m ? [+m[1], +m[2]] : [3, 4]; };
 function dayOf(time) {
   const d = new Date(time), now = new Date(), mid = x => new Date(x.getFullYear(), x.getMonth(), x.getDate());
@@ -1285,8 +1336,10 @@ function dayOf(time) {
 }
 function renderGallery() {
   const n = unsaved().length;
-  if (!n && gFilter === 'unsaved') { gFilter = 'all'; $$('[data-filter]').forEach(x => x.classList.toggle('on', x.dataset.filter === 'all')); }
-  $('#gUnsaved').hidden = $('#gSaveAll').hidden = !n; $('#gUnsaved').textContent = `Unsaved (${n})`; $('#gSaveAll').textContent = `Save all unsaved (${n})`;
+  if (!n && gFilter === 'unsaved') { setGFilter('all'); if (selNote) { gSel.clear(); selNote = ''; } } // "Delete unsaved…" picks that got saved meanwhile: not picked any more
+  $('#gUnsaved').hidden = $('#gSaveAll').hidden = $('#gClearUnsaved').hidden = !n; $('#gUnsaved').textContent = `Unsaved (${n})`; $('#gSaveAll').textContent = `Save all unsaved (${n})`;
+  $('#gClearUnsaved').textContent = `Delete unsaved (${n})…`;
+  drawFilters();
   const all = galleryItems(), items = all.slice(0, 400), days = new Map(), q = $('#gSearch').value;
   items.forEach((h, i) => { const d = dayOf(h.time); if (!days.has(d)) days.set(d, []); days.get(d).push([h, i]); });
   $('#grid').innerHTML = [...days].map(([day, list]) => `<h3 class="day">${esc(day)}<span>${list.length}</span></h3><div class="grid">` + list.map(([h, i]) => { const [w, hh] = dims(h); return (
@@ -1299,12 +1352,34 @@ function renderGallery() {
     `<figcaption>${modeName(h) ? `${esc(modeName(h))} · ` : ''}${esc(h.preset)} · seed ${esc(h.seed)}</figcaption></figure>`); }).join('') + '</div>').join('');
   $('#gCount').textContent = all.length ? plural(all.length, 'image') + (all.length > 400 ? ' · showing the newest 400' : '') : '';
   $('#gEmpty').hidden = all.length > 0;
-  $('#gEmptyTitle').textContent = q ? 'Nothing matches that' : gFilter === 'fav' ? 'No favorites yet' : gFilter === 'video' ? 'No videos yet' : gAlbum ? 'This album is empty' : 'Nothing here yet';
-  $('#gEmptyText').textContent = q ? 'Try a different word, or clear the search.' : gFilter === 'fav' ? 'Press the heart on an image to keep it here.'
+  const nf = window.GalFilter.active(gF); $('#gEmptyClear').hidden = !nf;
+  $('#gEmptyTitle').textContent = q ? 'Nothing matches that' : nf ? 'No pictures match those filters' : gFilter === 'fav' ? 'No favorites yet' : gFilter === 'video' ? 'No videos yet' : gAlbum ? 'This album is empty' : 'Nothing here yet';
+  $('#gEmptyText').textContent = q ? 'Try a different word, or clear the search.' : nf ? 'Change the filters, or clear them to see everything again.' : gFilter === 'fav' ? 'Press the heart on an image to keep it here.'
     : gFilter === 'video' ? 'Make one in Create → Video, or press “Animate” under a picture.' : gAlbum ? `Press Select, pick pictures, then Album… → Add to “${gAlbum}”.` : 'Images you generate will land here.';
   drawAlbums(); drawSel();
   if (document.activeElement !== $('#gSize')) $('#gSize').value = parseInt(getComputedStyle($('#grid')).getPropertyValue('--gh')) || 250; // the stored size, or the default for this width
 }
+// Filters row (galfilter.js): a menu for each choice, built from what the gallery holds now, with how many pictures each has.
+const SHAPES = { portrait: 'Portrait', landscape: 'Landscape', square: 'Square' }, DATES = { today: 'Today', week: 'Last 7 days', month: 'Last 30 days' };
+function setGFilter(f) { gFilter = f; $$('[data-filter]').forEach(x => x.classList.toggle('on', x.dataset.filter === f)); }
+function drawFilters() {
+  const t = window.GalFilter.tally(D.history, sizeOf), top = m => [...m].sort((a, b) => b[1].n - a[1].n || a[1].label.localeCompare(b[1].label)).map(([v, x]) => [v, `${x.label} (${x.n})`]);
+  const fixed = (m, names) => Object.entries(names).map(([v, l]) => [v, `${l} (${m.get(v)?.n || 0})`]);
+  const lists = { model: ['Any model', top(t.model).map(([v, l]) => [v, l.replace(/^.*[\\/]/, '')])], lora: ['Any LoRA', top(t.lora)], mode: ['Any mode', fixed(t.mode, MODES)],
+    shape: ['Any shape', fixed(t.shape, SHAPES)], date: ['Any date', Object.entries(DATES)] };
+  for (const [k, [any, list]] of Object.entries(lists)) {
+    if (gF[k] && !list.some(([v]) => v === gF[k])) gF[k] = ''; // its pictures are gone
+    const sel = $(`#gFilters [data-f="${k}"]`), html = `<option value="">${any}</option>` + list.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+    if (sel.dataset.sig !== html) { sel.dataset.sig = html; sel.innerHTML = html; }
+    sel.value = gF[k]; sel.classList.toggle('on', !!gF[k]);
+  }
+  const n = window.GalFilter.active(gF);
+  $('#gFilterBtn span').textContent = n ? `Filters (${n})` : 'Filters'; $('#gFilterBtn').classList.toggle('on', n > 0); $('#gfClear').disabled = !n;
+}
+function clearFilters() { gF = { ...window.GalFilter.BLANK }; renderGallery(); }
+$('#gFilterBtn').onclick = () => { const row = $('#gFilters'); row.hidden = !row.hidden; $('#gFilterBtn').setAttribute('aria-expanded', !row.hidden); };
+$('#gFilters').onchange = e => { const k = e.target.dataset.f; if (k) { gF[k] = e.target.value; renderGallery(); } };
+$('#gfClear').onclick = $('#gEmptyClear').onclick = clearFilters;
 // ---------- gallery: albums, Select mode (many at once), compare, thumbnail size ----------
 const NEW_ALBUM = ' new', EDIT_ALBUM = ' edit'; // album names never start with a space (server.mjs albumName trims them)
 const inAlbum = n => D.history.filter(h => h.albums?.includes(n)).length;
@@ -1358,9 +1433,9 @@ $('#gAlbum').onchange = async e => {
   renderGallery();
 };
 // Select mode: a click picks a picture instead of opening it, Shift+click the ones between, Esc leaves.
-const selected = () => { const on = new Set(galleryItems()); return [...gSel].filter(h => on.has(h)); }; // what is on show only: not one removed meanwhile, nor one another album, filter or search hides
+const selected = () => { const on = new Set(galleryItems().slice(0, 400)); return [...gSel].filter(h => on.has(h)); }; // what is on show only (the 400 drawn tiles): not one removed meanwhile, nor one another album, filter or search hides
 function setSelMode(on) {
-  gSelMode = on; gSel.clear(); gAnchor = null;
+  gSelMode = on; gSel.clear(); gAnchor = null; selNote = '';
   $('#gallery').toggleAttribute('data-sel', on); $('#gSelect').setAttribute('aria-pressed', on); $('#gSelect').classList.toggle('on', on);
   renderGallery();
 }
@@ -1368,7 +1443,8 @@ function drawSel() {
   const hs = selected(), n = hs.length;
   $('#selBar').hidden = !gSelMode;
   $('#selCount').textContent = n ? `${n} selected` : 'Click pictures to pick them';
-  for (const b of ['#selFav', '#selAlbum', '#selExport', '#selForget', '#selDelete']) $(b).disabled = !n;
+  $('#selNote').textContent = selNote; $('#selNote').hidden = !selNote;
+  for (const b of ['#selNone', '#selFav', '#selAlbum', '#selExport', '#selForget', '#selDelete']) $(b).disabled = !n;
   $('#selFav').innerHTML = icon('heart') + (n && hs.every(h => h.fav) ? 'Unfavorite' : 'Favorite');
   $('#selCmp').disabled = n < 2 || n > 4 || hs.some(isVid);
 }
@@ -1378,12 +1454,12 @@ function markSel(items = galleryItems()) {
 }
 function pick(items, i, range) {
   const h = items[i], a = items.indexOf(gAnchor);
-  if (range && a >= 0) for (const x of items.slice(Math.min(a, i), Math.max(a, i) + 1)) gSel.add(x);
+  if (range && a >= 0 && a < 400) for (const x of items.slice(Math.min(a, i), Math.max(a, i) + 1)) gSel.add(x);
   else { if (gSel.has(h)) gSel.delete(h); else gSel.add(h); gAnchor = h; }
   markSel(items);
 }
 // After an action: the entries are already updated in place; the selection empties, Select mode stays on.
-function doneSel(msg, r) { gSel.clear(); gAnchor = null; drawImages(); toast(msg + (r?.skipped ? ` (${r.skipped} no longer in the gallery)` : '')); }
+function doneSel(msg, r) { gSel.clear(); gAnchor = null; selNote = ''; drawImages(); toast(msg + (r?.skipped ? ` (${r.skipped} no longer in the gallery)` : '')); }
 function dropGone(files) { // entries the server took out of the gallery
   const gone = new Set(files), out = h => gone.has(h.file);
   D.history = D.history.filter(h => !out(h)); stripItems = stripItems.filter(h => !out(h)); if (shown && out(shown)) shown = stripItems[0] || null;
@@ -1392,7 +1468,16 @@ const neverSaved = n => !n ? '' : `\n\n${n === 1 ? 'One of them was' : `${n} of 
 const someNames = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
 $('#gSelect').onclick = () => setSelMode(!gSelMode);
 $('#selDone').onclick = () => setSelMode(false);
-$('#selAll').onclick = () => { for (const h of galleryItems().slice(0, 400)) gSel.add(h); markSel(); }; // the tiles drawn (the newest 400)
+const pickShown = () => { for (const h of galleryItems().slice(0, 400)) gSel.add(h); }; // the tiles drawn (the newest 400)
+$('#selAll').onclick = () => { pickShown(); markSel(); };
+$('#selNone').onclick = () => { gSel.clear(); gAnchor = null; markSel(); };
+// Delete unsaved: Select mode on, every unsaved picture picked (nothing is deleted yet: the person unpicks the ones to keep, then presses Delete).
+$('#gClearUnsaved').onclick = () => {
+  gAlbum = ''; $('#gSearch').value = ''; gF = { ...window.GalFilter.BLANK }; setGFilter('unsaved');
+  setSelMode(true); pickShown();
+  selNote = 'Unselect any you want to keep, then press Delete.' + (unsaved().length > 400 ? ' Only the newest 400 are picked.' : '');
+  renderGallery();
+};
 $('#selFav').onclick = async () => {
   const hs = selected(), fav = !hs.every(h => h.fav), r = await bulk(fav ? 'fav' : 'unfav', hs); if (!r) return;
   for (const h of hs) h.fav = fav;
@@ -1432,9 +1517,9 @@ $('#selForget').onclick = async () => {
   dropGone(r.gone); doneSel(`Removed ${plural(r.done, 'picture')} from the gallery`, r);
 };
 $('#selDelete').onclick = async () => {
-  const hs = selected(), temp = hs.filter(h => h.saved === false).length;
-  if (!await ask(`Move ${plural(hs.length, 'picture')} to the Windows Recycle Bin? You can put ${hs.length === 1 ? 'it' : 'them'} back from there. Files on a USB stick or network drive have no Recycle Bin, so they are left alone.` +
-    neverSaved(temp), { title: 'Delete files', ok: 'Move to Recycle Bin', danger: true })) return;
+  const hs = selected(), temp = hs.filter(h => h.saved === false).length, kept = hs.length - temp; // unsaved ones are Studio's own temp files: deleted for good (server.mjs bulk recycle)
+  if (!hs.length || !await ask([kept && `${plural(kept, 'saved picture')} will move to the Windows Recycle Bin, where you can put ${kept === 1 ? 'it' : 'them'} back. Files on a USB stick or network drive have no Recycle Bin, so they are left alone.`,
+    temp && `${plural(temp, 'unsaved picture')} will be gone for good.`].filter(Boolean).join('\n\n'), { title: `Delete ${plural(hs.length, 'picture')}?`, ok: 'Delete', danger: true })) return;
   const r = await bulk('recycle', hs); if (!r) return;
   dropGone(r.gone); doneSel(`${plural(r.done, 'picture')} deleted${r.done - temp > 0 ? `: ${r.done - temp === 1 ? 'it is' : 'they are'} in the Recycle Bin` : ''}`, r);
   if (r.failed.length) toast(`Not deleted: ${someNames(r.failed)}${r.why ? ` (${r.why})` : ''}`, 'bad');
@@ -1479,9 +1564,10 @@ async function toggleFav(h, btn) {
 $('#grid').onclick = e => {
   const fg = e.target.closest('figure'); if (!fg) return;
   const items = galleryItems(), h = items[+fg.dataset.i], heart = e.target.closest('.heart');
+  if (!h) return renderGallery(); // a stale tile (e.g. "Today" past midnight): draw again
   if (gSelMode) pick(items, +fg.dataset.i, e.shiftKey); else if (heart) toggleFav(h, heart); else openLb(h);
 };
-$$('[data-filter]').forEach(b => b.onclick = () => { gFilter = b.dataset.filter; $$('[data-filter]').forEach(x => x.classList.toggle('on', x === b)); renderGallery(); });
+$$('[data-filter]').forEach(b => b.onclick = () => { setGFilter(b.dataset.filter); renderGallery(); });
 $('#gSearch').oninput = renderGallery;
 $('#gSaveAll').onclick = saveAll;
 $('#gOpen').onclick = $('#sOpen').onclick = () => api('/studio/open', { method: 'POST', body: {} });
@@ -1538,7 +1624,7 @@ $('#lbForget').onclick = async () => {
 let incog = false, incogAsked = false, forgeNoHistory = false;
 const incogTold = new Set(); // which "what a save means in incognito" notes were shown since it was switched on
 const INCOG_TEXT = 'While incognito is on, Studio remembers nothing new:\n\n• New pictures are never auto-saved and are deleted when Studio closes. Press Save on one to keep its file.\n• Settings, the form, layout, theme and recent prompts you change now are forgotten. Switching off brings your settings and auto-save back as they were.\n• Presets, saved prompts and poses you save yourself are still kept.\n\nWhat is on screen stays as it is.';
-const FORGE_TRACE = 'This Forge was not started by Studio, so it still writes your last prompt to params.txt in its folder and shows prompts in its own window. Studio never changes Forge’s files. A Forge that Studio starts does not write params.txt.';
+const FORGE_TRACE = 'This Forge was not started by Studio, so it still writes your last prompt to params.txt in its folder and shows prompts in its own window. Studio changes no file of Forge’s except a model you rename. A Forge that Studio starts does not write params.txt.';
 function setIncog(on) {
   on = !!on;
   if (incog && !on) for (const k of store.mem.keys()) if (k !== 'imageForm') store.mem.delete(k); // the stored values count again; imageForm is Video's copy of what is on screen

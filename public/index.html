@@ -599,24 +599,33 @@
       <div class="seg"><button data-filter="all" class="on">All</button><button data-filter="fav">♥ Favorites</button><button data-filter="video">Videos</button><button data-filter="unsaved" id="gUnsaved" hidden>Unsaved</button></div>
       <select id="gAlbum" aria-label="Album" title="Show one album"></select>
       <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="gSearch" type="search" placeholder="Search prompts and presets…" aria-label="Search the gallery"></label>
+      <button class="ghost" id="gFilterBtn" aria-expanded="false" aria-controls="gFilters" title="Narrow the pictures down by model, LoRA, mode, shape or date"><svg class="i"><use href="#i-sliders"/></svg><span>Filters</span></button>
       <span class="hint" id="gCount"></span>
       <button class="primary sm" id="gSaveAll" hidden></button>
+      <button class="ghost sm danger" id="gClearUnsaved" hidden title="Picks every unsaved picture so you can delete them. Nothing is deleted until you press Delete."></button>
       <label class="gsize" title="Thumbnail size"><svg class="i"><use href="#i-image"/></svg><input type="range" id="gSize" min="120" max="480" step="10" aria-label="Thumbnail size"></label>
       <button class="ghost" id="gSelect" aria-pressed="false" title="Pick several pictures: favorite, put in an album, compare, export or delete them together"><svg class="i"><use href="#i-check"/></svg>Select</button>
       <button class="ghost" id="gOpen"><svg class="i"><use href="#i-folder"/></svg>Open folder</button>
     </div>
+    <div class="gtools gfilters" id="gFilters" hidden>
+      <select data-f="model" aria-label="Model"></select><select data-f="lora" aria-label="LoRA"></select><select data-f="mode" aria-label="Mode"></select>
+      <select data-f="shape" aria-label="Shape"></select><select data-f="date" aria-label="Date"></select>
+      <button class="ghost sm" id="gfClear">Clear filters</button>
+    </div>
     <div id="grid"></div>
-    <div id="gEmpty" class="empty" hidden><svg class="i"><use href="#i-spark"/></svg><b id="gEmptyTitle"></b><span id="gEmptyText"></span></div>
+    <div id="gEmpty" class="empty" hidden><svg class="i"><use href="#i-spark"/></svg><b id="gEmptyTitle"></b><span id="gEmptyText"></span><button class="ghost sm" id="gEmptyClear" hidden>Clear filters</button></div>
     <!-- Select mode (app.js): what to do with the picked pictures -->
     <div class="card selbar" id="selBar" hidden>
+      <span class="hint" id="selNote" hidden></span>
       <b id="selCount" aria-live="polite"></b>
-      <button class="ghost sm" id="selAll">Select all shown</button>
+      <button class="ghost sm" id="selAll" title="Every picture on screen now (after the filters, album and search)">Select all</button>
+      <button class="ghost sm" id="selNone">Select none</button>
       <button class="ghost sm" id="selFav"></button>
       <button class="ghost sm" id="selAlbum">Album…</button>
       <button class="ghost sm" id="selCmp" title="2 to 4 pictures, no videos">Compare</button>
       <button class="ghost sm" id="selExport" title="Copy the files into a folder">Export…</button>
       <button class="ghost sm" id="selForget" title="The files stay in your folder">Remove from gallery</button>
-      <button class="ghost sm danger" id="selDelete" title="Move the files to the Windows Recycle Bin">Delete files…</button>
+      <button class="ghost sm danger" id="selDelete" title="Delete the picked pictures: saved ones go to the Recycle Bin, unsaved ones are gone for good">Delete…</button>
       <button class="primary sm" id="selDone">Done</button>
     </div>
   </section>
@@ -780,7 +789,7 @@
       </details>
       <details class="card narrow sset" data-tint="forge" data-sec="s-forgedir" open>
         <summary><h2>Forge’s folder</h2></summary>
-        <p class="hint">Studio reads Forge’s models, tag list and wildcards from Forge’s folder, and CivitAI downloads go into it. Studio never changes anything else there.</p>
+        <p class="hint">Studio reads Forge’s models, tag list and wildcards from Forge’s folder, and CivitAI downloads go into it. Besides those, Studio only renames a model file when you press Rename in Settings → Models.</p>
         <p class="wfound" id="sFound" hidden><span>Forge is running from <b id="sFoundDir"></b></span><button class="ghost sm" id="sFoundUse">Use this folder</button></p>
         <label class="lbl" for="sForgeDir">Forge’s folder (the one with webui-user.bat)</label>
         <div class="row tight"><input id="sForgeDir" spellcheck="false" autocomplete="off"><button class="primary" id="sForgeSet">Check and use</button></div>
@@ -797,12 +806,13 @@
     <div class="stab" data-tab="models" hidden>
       <details class="card narrow sset" data-tint="model" data-sec="s-models" open>
         <summary><h2>Models</h2><button class="mini" id="sModelScan" title="Read Forge's model folders again"><svg class="i"><use href="#i-refresh"/></svg>Read again</button></summary>
-        <p class="hint">Studio reads what each checkpoint, LoRA, VAE and text encoder is for from the file itself (never the whole file, only its list of contents). If one is wrong, pick the right type; your choice always wins.</p>
+        <p class="hint">Studio reads what each checkpoint, LoRA, VAE and text encoder is for from the file itself (never the whole file, only its list of contents). If one is wrong, pick the right type; your choice always wins. <b>Rename</b> renames a file in its folder, with its preview and info files; presets, saved prompts and character cards follow.</p>
         <div class="row">
           <div class="seg" id="sModelsSeg"><button data-v="all">All</button><button data-v="ckpt">Checkpoints</button><button data-v="lora">LoRAs</button><button data-v="vae">VAE</button><button data-v="te">Text encoders</button><button data-v="todo" id="sModelsTodo">Needs sorting</button></div>
           <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="sModelSearch" type="search" placeholder="Search files…" aria-label="Search model files"></label>
         </div>
         <div class="modellist" id="sModelList"></div>
+        <div class="row" id="sOpenDirs"><span class="lbl">Open folder</span><button class="ghost sm" data-folder="forge">Forge</button><button class="ghost sm" data-folder="ckpt">Checkpoints</button><button class="ghost sm" data-folder="lora">LoRAs</button><button class="ghost sm" data-folder="vae">VAE</button><button class="ghost sm" data-folder="te">Text encoders</button><button class="ghost sm" data-folder="controlnet">ControlNet</button><button class="ghost sm" data-folder="esrgan">Upscalers</button></div>
       </details>
       <details class="card narrow sset" data-sec="s-civitai" open>
         <summary><h2>CivitAI</h2></summary>
@@ -1158,6 +1168,8 @@
 <script type="module" src="undo.js"></script>
 <script type="module" src="recent.js"></script>
 <script type="module" src="prompttools.js"></script>
+<script type="module" src="galfilter.js"></script>
+<script type="module" src="rename.mjs"></script>
 <script type="module" src="cards.js"></script>
 <script type="module" src="autoext.js"></script>
 <script type="module" src="corrupt.js"></script>

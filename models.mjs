@@ -124,7 +124,9 @@ export function scan(modelsDir, cacheFile) {
     let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of list) {
       const f = path.join(dir, e.name);
-      if (e.isDirectory()) { if (depth < 3) walk(f, kind, depth + 1); continue; }
+      // a junction or linked folder too, as Forge follows them (os.walk followlinks); the depth limit also ends a link loop
+      let isDir = e.isDirectory(); if (e.isSymbolicLink()) try { isDir = fs.statSync(f).isDirectory(); } catch { continue; }
+      if (isDir) { if (depth < 3) walk(f, kind, depth + 1); continue; }
       if (!EXT.test(e.name)) continue;
       const side = f.replace(EXT, '.json');
       let st, sm = 0; try { st = fs.statSync(f); } catch { continue; } try { sm = fs.statSync(side).mtimeMs; } catch {}
@@ -143,4 +145,65 @@ export function scan(modelsDir, cacheFile) {
     try { fs.writeFileSync(cacheFile + '.tmp', JSON.stringify(next)); fs.renameSync(cacheFile + '.tmp', cacheFile); } catch (e) { console.warn('Could not write the model cache:', e.message); }
   }
   return out;
+}
+
+// ---------- renaming a model file (Settings → Models): same folder, same extension, its sidecars follow ----------
+// What is wrong with a new name (the part before the extension), '' = fine. Never fixed silently: the user retypes it.
+export function nameProblem(stem) {
+  if (typeof stem !== 'string' || !stem) return 'Type a name';
+  if (/[<>:"/\\|?*{}]/.test(stem)) return 'A name can’t hold any of these: < > : " / \\ | ? * { }';
+  if (/[\x00-\x1f\x7f]/.test(stem)) return 'A name can’t hold control characters';
+  if (/^[. ]|[. ]$/.test(stem)) return 'A name can’t start or end with a dot or a space';
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(stem)) return `${stem} is a name Windows keeps for itself`;
+  if (stem.length > 150) return 'At most 150 characters';
+  return '';
+}
+// Files that belong to a model by name: a fixed list of tails after its stem (never "starts with": foo.high.safetensors is not foo's).
+const IMG_TAILS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'jxl', 'heif', 'mp4', 'webm'].flatMap(x => ['.' + x, '.preview.' + x]);
+const TAILS = ['.json', '.api_info.json', '.civitai.info', '.html', '.txt', '.description.txt', '.yaml', ...IMG_TAILS];
+export const sidecars = (names, stem) => names.filter(n => n.length > stem.length && n.slice(0, stem.length).toLowerCase() === stem.toLowerCase() && TAILS.includes(n.slice(stem.length).toLowerCase()));
+const no = (msg, code) => { throw Object.assign(new Error(msg), { code }); };
+// cats: a fresh scan(); rel: as the scan gave it; name: the new stem. Nothing from the request becomes a path: the file is the scan's.
+// → { kind, from, to, rel, was, now, pairs: [[from, to], …] }. was / now: how Forge and presets name it (checkpoint: sub\x.safetensors;
+// LoRA: its stem; VAE / text encoder: its file name).
+export function planRename(cats, modelsDir, rel, name, list = fs.readdirSync) {
+  const c = typeof rel === 'string' && Object.values(cats).find(x => x.rel === rel);
+  if (!c) no('That file is not in Forge’s model folders any more. Press Read again.', 404);
+  const why = nameProblem(name); if (why) no(why, 400);
+  const from = path.join(modelsDir, ...c.rel.split('/')), dir = path.dirname(from), base = path.basename(from);
+  const ext = EXT.exec(base)[0], stem = base.slice(0, -ext.length), to = path.join(dir, name + ext);
+  if (name === stem) no('That is its name already', 400);
+  const names = list(dir), lower = s => s.toLowerCase();
+  const twin = names.some(n => lower(n) !== lower(base) && EXT.test(n) && lower(n.replace(EXT, '')) === lower(stem)); // foo.safetensors + foo.gguf: whose sidecars?
+  const pairs = [[from, to], ...(twin ? [] : sidecars(names, stem).map(n => [path.join(dir, n), path.join(dir, name + n.slice(stem.length))]))];
+  if (pairs.some(([, t]) => t.length > 259)) no('That name makes the path too long for Windows: pick a shorter one', 400);
+  for (const [f, t] of pairs) if (names.some(n => n !== path.basename(f) && lower(n) === lower(path.basename(t)))) no(`There is already a file called ${path.basename(t)} in that folder`, 409);
+  // Forge names LoRAs by stem, and VAEs and text encoders by file name, whatever their folder: those must stay one of a kind
+  const others = Object.values(cats).filter(x => x !== c && (c.kind === 'lora' ? x.kind === 'lora' : c.kind !== 'ckpt' && (x.kind === 'vae' || x.kind === 'te')));
+  if (others.some(x => lower(path.posix.basename(x.rel)) === lower(name + ext) || (c.kind === 'lora' && lower(path.posix.basename(x.rel).replace(EXT, '')) === lower(name))))
+    no(`Another ${c.kind === 'lora' ? 'LoRA' : 'VAE or text encoder'} is already called ${name}: Forge would mix them up`, 409);
+  const key = n => c.kind === 'ckpt' ? [...c.rel.split('/').slice(1, -1), n + ext].join('\\') : c.kind === 'lora' ? n : n + ext;
+  return { kind: c.kind, from, to, rel: [...c.rel.split('/').slice(0, -1), name + ext].join('/'), was: key(stem), now: key(name), pairs };
+}
+// One file under both names (a case-only rename)? Asked of the file system: JS's toLowerCase is not NTFS's (the Kelvin sign K
+// lower-cases to k, NTFS keeps them apart). An unknown file id (0, as on some drives) counts as two files.
+export function sameFile(a, b) {
+  try { const x = fs.statSync(a, { bigint: true }), y = fs.statSync(b, { bigint: true }); return x.ino !== 0n && x.ino === y.ino && x.dev === y.dev; } catch { return false; }
+}
+// Model file first, then its sidecars; on any failure the ones already moved go back, in reverse order. If one of those can't go
+// back, a ROLLBACK error says which file now has which name (and the caller must not try again).
+// ponytail: exists-then-rename race (another program could make the target in between); a no-replace move needs a native call.
+export function renameFiles(pairs, exists = fs.existsSync, mv = fs.renameSync, same = sameFile) {
+  const done = [];
+  try {
+    for (const [f, t] of pairs) {
+      if (exists(t) && !same(f, t)) throw Object.assign(new Error(`${path.basename(t)} already exists`), { code: 'EEXIST' });
+      mv(f, t); done.push([f, t]);
+    }
+  } catch (e) {
+    const stuck = [];
+    for (const [f, t] of done.reverse()) try { mv(t, f); } catch (b) { console.error(`Could not put back ${f}: ${b.message}`); stuck.push(`${path.basename(t)} (was ${path.basename(f)})`); }
+    if (stuck.length) throw Object.assign(new Error(`Renamed only in part (${e.code || e.message}), and these could not be put back: ${stuck.join(', ')}. Give them their old names in Explorer`), { code: 'ROLLBACK', cause: e });
+    throw e;
+  }
 }

@@ -688,6 +688,12 @@ span.row { margin-top: 0; }
 .selbar { position: sticky; bottom: 14px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding: 10px 12px; box-shadow: var(--pop); }
 .selbar[hidden] { display: none; }
 #selCount { margin-right: auto; font-weight: 600; }
+/* gallery filters row (app.js drawFilters): a menu per choice, two to a line on a phone; a chosen one is tinted */
+.gfilters select { width: auto; flex: 1 1 150px; min-width: 0; max-width: 240px; }
+.gfilters select.on { border-color: var(--accent); color: var(--accent-ink); }
+#gFilterBtn[aria-expanded="true"], #gFilterBtn.on { background: var(--soft); color: var(--accent-ink); border-color: var(--accent); }
+#selNote { flex-basis: 100%; }
+#gEmpty .ghost { margin-top: 8px; }
 /* compare (app.js): equal boxes, or two in one box with a slider (--cut: how much of picture 1 shows) */
 #cmpDlg { width: 96vw; height: 92vh; }
 #cmpMode[hidden] { display: none; }
@@ -723,6 +729,7 @@ mark { background: var(--warn-bg); color: var(--warn-text); border-radius: 3px; 
   .cmpgrid img, .cmpbox { height: 42vh; }
   .gsize { flex: 1 1 140px; } .gsize input { flex: 1; width: auto; }
   #gAlbum { max-width: none; flex: 1 1 140px; }
+  .gfilters select { max-width: none; flex-basis: 140px; }
 }
 
 /* ---------- settings page ---------- */

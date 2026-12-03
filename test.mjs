@@ -1,10 +1,11 @@
-// Run: node test.mjs   (checks file naming, reading Forge's results, the model-folder guard, the inpaint mask, poses, PNG Info, CivitAI downloads and Video)
+// Run: node test.mjs   (checks file naming, reading Forge's results, the model-folder guard, the inpaint mask, poses, PNG Info, CivitAI downloads, Video and renaming model files)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir } from './server.mjs';
-import { classify, readHeader, archFromText } from './models.mjs';
+import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix } from './server.mjs';
+import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, renameFiles, sameFile } from './models.mjs';
+import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
 import { dilate, buildMask, sketchGrow } from './public/inpaint.js';
@@ -14,6 +15,7 @@ import { allowedUrl, safeName, inside, sdVersion, isMature } from './civitai.mjs
 import { explainError } from './public/errors.js';
 import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
 import { findLoras, setLoraWeight, removeLora, tagWord, tagInsert } from './public/prompttools.js';
+import * as GF from './public/galfilter.js';
 import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells } from './public/cards.js';
 import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
 import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, isForge, forgePython, killList, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
@@ -599,6 +601,117 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   const big = shrink(fill(1248, 1824, (x, y) => [x % 2 ? 200 : 100, y >= 912 ? 255 : 0, 7]), 1248, 1824); // 6.5 × 9.5 pixels per square: an average
   assert.deepEqual([big.w, big.h, ...big.px.slice(0, 4), big.px[(191 * 131) * 4 + 1]], [131, 192, 150, 0, 7, 255, 255]);
   const small = shrink(fill(64, 48, () => [60, 60, 60]), 64, 48); assert.deepEqual([small.w, small.h, small.px[0]], [64, 48, 60]); // never made bigger
+}
+{ // Renaming a model file (models.mjs, public/rename.mjs, server.mjs forgeFix): name rules, sidecars, clashes, undo on failure, what follows
+  for (const ch of '<>:"/\\|?*{}') assert.ok(nameProblem(`a${ch}b`), ch);
+  for (const n of ['', 'a\x01b', 'a\x7fb', 'con', 'CON', 'nul.v2', 'com1', 'lpt9', '.x', 'x.', ' x', 'x ', 'a'.repeat(151), 5]) assert.ok(nameProblem(n), String(n));
+  for (const n of ['Console', 'my.model v2', 'Mika ✿ 春', 'a'.repeat(150)]) assert.equal(nameProblem(n), '', n);
+  const ns = ['my.model.v2.safetensors', 'my.model.v2.json', 'my.model.v2.preview.png', 'my.model.v2.civitai.info', 'foo.safetensors', 'foo.json', 'foo.high.safetensors', 'foo.high.json', 'foo.png', 'FOO.TXT', 'foobar.json', 'foo.notes.md'];
+  assert.deepEqual(sidecars(ns, 'my.model.v2'), ['my.model.v2.json', 'my.model.v2.preview.png', 'my.model.v2.civitai.info']);
+  assert.deepEqual(sidecars(ns, 'foo'), ['foo.json', 'foo.png', 'FOO.TXT']); // not foo.high.*, foobar.json or foo.notes.md
+  assert.deepEqual(sidecars(ns, 'foo.high'), ['foo.high.json']);
+  // a made-up model folder
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-rn-')), M = path.join(root, 'models');
+  const put = r => { const f = path.join(M, ...r.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, r); };
+  ['Stable-diffusion/anima.safetensors', 'Stable-diffusion/sub/illu.safetensors', 'Stable-diffusion/sub/illu.png', 'Lora/Mika Test.safetensors', 'Lora/Mika Test.json',
+    'Lora/Mika Test.preview.png', 'Lora/Mika Test.civitai.info', 'Lora/Mika Test 2.safetensors', 'Lora/sub/Other.safetensors', 'Lora/twin.safetensors', 'Lora/twin.gguf',
+    'Lora/twin.json', 'Lora/taken.json', 'VAE/ae.safetensors', 'text_encoder/qwen.safetensors'].forEach(put);
+  const cats = scan(M, path.join(root, 'cache.json')), plan = (rel, name) => planRename(cats, M, rel, name), code = (fn, c) => assert.throws(fn, e => e.code === c && !!e.message);
+  const a = plan('Stable-diffusion/anima.safetensors', 'anima v2');
+  assert.deepEqual([a.kind, a.was, a.now, a.rel, a.pairs.length, a.to], ['ckpt', 'anima.safetensors', 'anima v2.safetensors', 'Stable-diffusion/anima v2.safetensors', 1, path.join(M, 'Stable-diffusion', 'anima v2.safetensors')]);
+  const s = plan('Stable-diffusion/sub/illu.safetensors', 'illu2');
+  assert.deepEqual([s.was, s.now, s.pairs.length], ['sub\\illu.safetensors', 'sub\\illu2.safetensors', 2]); // Forge's name for it, and its preview
+  const l = plan('Lora/Mika Test.safetensors', 'Mika New');
+  assert.deepEqual([l.kind, l.was, l.now, l.pairs.map(([, t]) => path.basename(t)).sort()], ['lora', 'Mika Test', 'Mika New', ['Mika New.civitai.info', 'Mika New.json', 'Mika New.preview.png', 'Mika New.safetensors']]);
+  assert.equal(plan('Lora/twin.safetensors', 'twin2').pairs.length, 1); // twin.gguf too: whose twin.json is it? Neither moves
+  const v = plan('VAE/ae.safetensors', 'flux ae'); assert.deepEqual([v.kind, v.was, v.now], ['vae', 'ae.safetensors', 'flux ae.safetensors']);
+  code(() => plan('Lora/Mika Test.safetensors', 'Mika Test 2'), 409); // that file is there
+  code(() => plan('Lora/Mika Test.safetensors', 'taken'), 409); // its .json would land on taken.json
+  code(() => plan('Lora/Mika Test.safetensors', 'other'), 409); // Lora\sub\Other: Forge names LoRAs by stem
+  code(() => plan('text_encoder/qwen.safetensors', 'ae'), 409); // VAEs and text encoders share one list
+  code(() => plan('Lora/nope.safetensors', 'x'), 404); code(() => plan('../x.safetensors', 'x'), 404);
+  code(() => plan('Lora/Mika Test.safetensors', 'Mika Test'), 400); code(() => plan('Lora/Mika Test.safetensors', 'a/b'), 400);
+  code(() => planRename({ x: { kind: 'lora', rel: 'Lora/a.safetensors' } }, 'C:\\' + 'd'.repeat(100), 'Lora/a.safetensors', 'b'.repeat(150), () => ['a.safetensors', 'a.civitai.info']), 400); // path too long
+  // the files: case only, a sidecar target that turns up meanwhile (all goes back), then for real
+  renameFiles(plan('Stable-diffusion/anima.safetensors', 'Anima').pairs);
+  assert.ok(fs.readdirSync(path.join(M, 'Stable-diffusion')).includes('Anima.safetensors'));
+  const before = fs.readdirSync(path.join(M, 'Lora')).sort(), late = path.join(M, 'Lora', 'Mika New.preview.png');
+  assert.throws(() => renameFiles(l.pairs, f => f === late || fs.existsSync(f)), e => e.code === 'EEXIST');
+  assert.deepEqual(fs.readdirSync(path.join(M, 'Lora')).sort(), before);
+  renameFiles(l.pairs);
+  assert.deepEqual(fs.readdirSync(path.join(M, 'Lora')).filter(n => n.startsWith('Mika')).sort(), ['Mika New.civitai.info', 'Mika New.json', 'Mika New.preview.png', 'Mika New.safetensors', 'Mika Test 2.safetensors']);
+  assert.equal(fs.readFileSync(path.join(M, 'Lora', 'Mika New.json'), 'utf8'), 'Lora/Mika Test.json');
+  // the Kelvin sign: JS lower-cases it to k, NTFS keeps the two names apart. A "case-only" rename must never land on the other file
+  const kel = 'Koala.safetensors', L = n => path.join(M, 'Lora', n);
+  fs.writeFileSync(L(kel), 'kelvin'); fs.writeFileSync(L('koala.safetensors'), 'other');
+  assert.ok(sameFile(L('koala.safetensors'), L('KOALA.safetensors'))); // one file, two spellings: a case-only rename may go ahead
+  if (fs.readdirSync(path.join(M, 'Lora')).includes(kel)) { // two files on this drive
+    assert.equal(sameFile(L(kel), L('koala.safetensors')), false);
+    assert.throws(() => renameFiles([[L(kel), L('koala.safetensors')]]), e => e.code === 'EEXIST');
+    assert.equal(fs.readFileSync(L('koala.safetensors'), 'utf8'), 'other'); assert.equal(fs.readFileSync(L(kel), 'utf8'), 'kelvin');
+    code(() => planRename(scan(M, path.join(root, 'cache.json')), M, 'Lora/' + kel, 'koala'), 409);
+  }
+  // a file that can't be put back: one error naming what is now called what, and the first error as its cause
+  const busy = (x, y) => { if (x === 'd/B' || y === 'd/A') throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
+  assert.throws(() => renameFiles([['d/A', 'd/A2'], ['d/B', 'd/B2']], () => false, busy), e => e.code === 'ROLLBACK' && /A2 \(was A\)/.test(e.message) && e.cause.code === 'EBUSY');
+  // a junction inside Lora (Forge follows it): a LoRA in there still counts for the name check
+  const away = path.join(root, 'away'); fs.mkdirSync(away); fs.writeFileSync(path.join(away, 'Deep.safetensors'), 'x');
+  fs.symlinkSync(away, L('linked'), 'junction');
+  const jc = scan(M, path.join(root, 'cache2.json'));
+  assert.ok(Object.values(jc).some(c => c.rel === 'Lora/linked/Deep.safetensors'));
+  code(() => planRename(jc, M, 'Lora/Mika New.safetensors', 'deep'), 409);
+  fs.rmSync(root, { recursive: true });
+  // what names the file: LoRA tags (weight and further parts kept), card LoRA fields, checkpoints, VAE / text encoder lists
+  const lr = { kind: 'lora', was: 'Mika Test', now: 'Mika $& New' };
+  const txt = '<lora:Mika Test>, <lora:Mika Test:0.8:lbw=1>, <LORA:Mika Test:1>, <lora:Mika Test 2:1>, <lora:mika test:1>, <lora: Mika Test :0.5>, Mika Test';
+  assert.deepEqual(findLoras(renameLoras(txt, lr.was, lr.now)).map(t => [t.name, t.weight, t.rest]),
+    [['Mika $& New', undefined, ''], ['Mika $& New', '0.8', ':lbw=1'], ['Mika $& New', '1', ''], ['Mika Test 2', '1', ''], ['mika test', '1', ''], [' Mika $& New ', '0.5', '']]);
+  assert.ok(renameLoras(txt, lr.was, lr.now).endsWith(', Mika Test')); // words outside a tag stay
+  const presets = [{ name: 'p', checkpoint: 'sub/ILLU.safetensors', hrCheckpoint: 'Use same checkpoint', refinerCheckpoint: 'sub\\illu.safetensors', prompt: 'x, <lora:Mika Test:0.8>', modules: ['ae.safetensors', 'qwen.safetensors'], hrModules: ['AE.safetensors'] }];
+  const cards = [{ name: 'Mika Test', trigger: 'mika', types: { anima: { lora: 'Mika Test', weight: 1 }, xl: { lora: 'Mika Test 2', weight: 1 } }, outfits: [{ name: 'o', text: '<lora:Mika Test:0.4>, dress' }] }];
+  const frozen = JSON.stringify([presets, cards]);
+  const ck = renameIn(presets, { kind: 'ckpt', was: 'sub\\illu.safetensors', now: 'sub\\illu v2.safetensors' })[0];
+  assert.deepEqual([ck.checkpoint, ck.hrCheckpoint, ck.refinerCheckpoint, ck.prompt], ['sub\\illu v2.safetensors', 'Use same checkpoint', 'sub\\illu v2.safetensors', 'x, <lora:Mika Test:0.8>']);
+  const md = renameIn(presets, { kind: 'vae', was: 'ae.safetensors', now: 'flux ae.safetensors' })[0];
+  assert.deepEqual([md.modules, md.hrModules, md.checkpoint], [['flux ae.safetensors', 'qwen.safetensors'], ['flux ae.safetensors'], 'sub/ILLU.safetensors']);
+  const lc = renameIn(cards, lr)[0], lp = renameIn(presets, lr)[0];
+  assert.deepEqual([lc.name, lc.types.anima.lora, lc.types.xl.lora, lc.outfits[0].text, lp.prompt, lp.checkpoint], ['Mika Test', 'Mika $& New', 'Mika Test 2', '<lora:Mika $& New:0.4>, dress', 'x, <lora:Mika $& New:0.8>', 'sub/ILLU.safetensors']);
+  assert.equal(JSON.stringify([presets, cards]), frozen); // copies: the input is never changed
+  // Forge's settings that name it
+  assert.deepEqual(forgeFix({ sd_model_checkpoint: 'sub\\illu.safetensors [abc123ef]', forge_checkpoint_xl: 'sub/ILLU.safetensors', forge_checkpoint_anima: 'anima.safetensors', other: 'sub\\illu.safetensors' },
+    { kind: 'ckpt', was: 'sub\\illu.safetensors', now: 'sub\\illu v2.safetensors' }), { sd_model_checkpoint: 'sub\\illu v2.safetensors', forge_checkpoint_xl: 'sub\\illu v2.safetensors' });
+  const from = 'C:\\F\\models\\VAE\\ae.safetensors', to = 'C:\\F\\models\\VAE\\flux ae.safetensors';
+  assert.deepEqual(forgeFix({ forge_additional_modules: ['c:/f/models/vae/AE.safetensors', 'C:\\F\\models\\text_encoder\\q.safetensors'], forge_additional_modules_flux: ['C:\\F\\models\\VAE\\ae.safetensors'], forge_additional_modules_xl: [], forge_preset: 'ae.safetensors' },
+    { kind: 'vae', was: 'ae.safetensors', now: 'flux ae.safetensors', from, to }), { forge_additional_modules: ['c:/f/models/vae/flux ae.safetensors', 'C:\\F\\models\\text_encoder\\q.safetensors'], forge_additional_modules_flux: ['C:\\F\\models\\VAE\\flux ae.safetensors'] });
+  assert.deepEqual(forgeFix({ sd_model_checkpoint: 'x', forge_additional_modules: [from] }, { kind: 'lora', was: 'x', now: 'y', from, to }), {});
+}
+// Gallery filters: model, LoRA tags in the prompt, mode, shape, date; all must hold
+{
+  const now = new Date(2026, 5, 15, 14), at = (d, h = 9) => new Date(2026, 5, d, h).toISOString(), sizeOf = h => h.w ? [h.w, h.h] : null;
+  const hs = [
+    { model: 'a\\Illu.safetensors [abc123ef]', prompt: '1girl, <lora:Mika:0.8>, <LORA:mika:0.5>, <lora:Glow v2 :1>', mode: 'txt2img', w: 832, h: 1216, time: at(15) },
+    { model: 'a\\Illu.safetensors', prompt: 'cat', w: 1216, h: 832, time: at(9), mode: 'img2img' },
+    { model: 'Flux.safetensors', prompt: '<lora:Glow v2:.6> sky', mode: 'video', w: 1024, h: 1024, time: at(16, 23) },
+    { prompt: 'old entry', time: at(1) }, // no model, no mode, no size
+  ];
+  const ids = f => hs.map((h, i) => GF.match(h, { ...GF.BLANK, ...f }, sizeOf(h), now) ? i : -1).filter(i => i >= 0);
+  assert.deepEqual(ids({}), [0, 1, 2, 3]); assert.equal(GF.active(GF.BLANK), 0); assert.equal(GF.active({ ...GF.BLANK, lora: 'x', date: 'week' }), 2);
+  assert.equal(GF.modelOf(hs[0]), 'a\\Illu.safetensors'); // Forge's [hash] is not part of the name
+  assert.deepEqual(GF.loraNames(hs[0]), ['Mika', 'Glow v2']); // once per name, any case, spaces trimmed
+  assert.deepEqual(ids({ model: 'a\\Illu.safetensors' }), [0, 1]); assert.deepEqual(ids({ model: 'nope' }), []);
+  assert.deepEqual(ids({ lora: 'mika' }), [0]); assert.deepEqual(ids({ lora: 'glow v2' }), [0, 2]);
+  assert.deepEqual(ids({ mode: 'txt2img' }), [0, 3]); assert.deepEqual(ids({ mode: 'video' }), [2]); // an old entry is text to image
+  assert.deepEqual([GF.shapeOf([832, 1216]), GF.shapeOf([1216, 832]), GF.shapeOf([1024, 1000]), GF.shapeOf(null)], ['portrait', 'landscape', 'square', '']);
+  assert.deepEqual(ids({ shape: 'portrait' }), [0]); assert.deepEqual(ids({ shape: 'square' }), [2]); // no stored size: in no shape
+  assert.deepEqual(ids({ date: 'today' }), [0, 2]); assert.deepEqual(ids({ date: 'week' }), [0, 1, 2]); assert.deepEqual(ids({ date: 'month' }), [0, 1, 2, 3]);
+  assert.deepEqual(ids({ lora: 'glow v2', date: 'today', mode: 'video' }), [2]); assert.deepEqual(ids({ lora: 'mika', mode: 'video' }), []);
+  assert.equal(GF.since('week', now), new Date(2026, 5, 9).getTime()); assert.equal(GF.since('', now), 0);
+  assert.equal(GF.match({ time: 'not a date' }, { ...GF.BLANK, date: 'month' }, null, now), false);
+  const t = GF.tally(hs, sizeOf);
+  assert.deepEqual([...t.model], [['a\\Illu.safetensors', { label: 'a\\Illu.safetensors', n: 2 }], ['Flux.safetensors', { label: 'Flux.safetensors', n: 1 }]]);
+  assert.deepEqual([...t.lora].map(([k, x]) => [k, x.label, x.n]), [['mika', 'Mika', 1], ['glow v2', 'Glow v2', 2]]);
+  assert.deepEqual([...t.mode].map(([k, x]) => [k, x.n]), [['txt2img', 2], ['img2img', 1], ['video', 1]]);
+  assert.deepEqual([...t.shape].map(([k, x]) => [k, x.n]), [['portrait', 1], ['landscape', 1], ['square', 1]]);
 }
 // The page: ids are unique, every Settings id that code and links use is still there, each Settings tab has its panel
 {

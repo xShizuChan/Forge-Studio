@@ -11,7 +11,8 @@ import { once } from 'node:events';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { setup as civitaiSetup } from './civitai.mjs';
-import { scan as scanModels } from './models.mjs';
+import { scan as scanModels, planRename, renameFiles } from './models.mjs';
+import { renameIn } from './public/rename.mjs';
 import { loadTags, searchTags, tagQuery } from './tags.mjs';
 import { makeForge, extraProblem, pageOpen, closeDue } from './forge-proc.mjs';
 import { installState, installExtension } from './extinstall.mjs';
@@ -22,14 +23,14 @@ const PORT = Number(process.env.PORT || 7900); // away from 7860+, which Forge c
 const DATA = path.join(ROOT, 'studio-data.json');
 const DEFAULTS = path.join(ROOT, 'default-data.json');
 const PUBLIC = path.join(ROOT, 'public');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
-// Forge's folder (read only: models, tags, wildcards, CivitAI downloads go into its model folders). The FORGE_DIR environment
+// Forge's folder (read: models, tags, wildcards; written: CivitAI downloads into its model folders, and a model file renamed in Settings → Models). The FORGE_DIR environment
 // variable wins over the setting (Settings → Forge, or the welcome guide); without either, the one Forge found in the usual
 // places (findForgeDirs), else Forge Neo's standard folder.
 const STD_FORGE_DIR = 'C:\\sd-webui-forge-classic-neo\\sd-webui-forge-classic-neo';
@@ -282,6 +283,7 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
   if (video) await ensureGuard().catch(() => {}); // learn Forge's real video folder before the first clip changes it
   const tmp = video && path.join(dir, `forge-${Date.now()}`);
   payload.override_settings = { ...payload.override_settings, ...overridesFor(mode, tmp) };
+  if (renaming) throw Object.assign(new Error('A model file is being renamed: try again in a moment'), { code: 409 }); // checked after the request's body arrived
   generating++;
   try {
     const res = splitImages(await forge('POST', `/sdapi/v1/${route}`, payload, true));
@@ -332,6 +334,7 @@ async function upscale({ file, time, scale, upscaler, priv: asked }) {
   const img = fs.readFileSync(file), [w, h] = pngSize(img) || [src.w, src.h];
   if (w * h * scale * scale > 67e6) throw Object.assign(new Error(`That would be ${Math.round(w * scale)} × ${Math.round(h * scale)}: too big (67 megapixels at most)`), { code: 400 });
   const priv = !!incog || asked === true || !!src.incog, dir = priv ? INCOG : UNSAVED;
+  if (renaming) throw Object.assign(new Error('A model file is being renamed: try again in a moment'), { code: 409 }); // checked after the request's body arrived
   upscaling++;
   let res; try { res = await forge('POST', '/sdapi/v1/extra-single-image', { image: img.toString('base64'), resize_mode: 0, upscaling_resize: scale, upscaler_1: upscaler }); } finally { upscaling--; }
   const buf = Buffer.from(String(res?.image || '').replace(/^data:[^,]*,/, ''), 'base64'), size = pngSize(buf);
@@ -580,6 +583,91 @@ export function insideModelDirs(f, dirs = modelDirs(), real = fs.realpathSync) {
     const rp = real(p);
     return localPath(rp) && dirs.some(d => { try { return within(real(d), rp); } catch { return false; } });
   } catch { return false; }
+}
+
+// ---------- rename a model file (Settings → Models): the file and its sidecars, then what names it here and in Forge ----------
+// Past pictures, recent prompts, the model type defaults' extras and other tabs keep the old name. One rename at a time; no
+// generation meanwhile (generate() and upscale() refuse while renaming is set).
+let renaming = false;
+const MODEL_KEYS = ['presets', 'prompts', 'characters', 'poses'];
+// Forge's settings that name the file: { key: new value } to post. Checkpoints by name (with or without " [hash]"), VAEs and text
+// encoders by full path (that entry's own folder, new file name). LoRAs are in none.
+export function forgeFix(opts, { kind, was, now, from, to }) {
+  const out = {}, same = (a, b) => a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase();
+  const hit = p => typeof p === 'string' && same(path.win32.resolve(p), from), name = path.win32.basename(to || '');
+  for (const [k, v] of Object.entries(opts || {})) {
+    if (kind === 'ckpt' && (k === 'sd_model_checkpoint' || k.startsWith('forge_checkpoint_')) && typeof v === 'string' && same(v.replace(/ \[[0-9a-f]+\]$/i, ''), was)) out[k] = now;
+    if ((kind === 'vae' || kind === 'te') && /^forge_additional_modules(_\w+)?$/.test(k) && Array.isArray(v) && v.some(hit))
+      out[k] = v.map(p => hit(p) ? p.slice(0, p.length - path.win32.basename(p).length) + name : p);
+  }
+  return out;
+}
+async function renameModel({ rel, name }) {
+  const no = (msg, code = 409) => { throw Object.assign(new Error(msg), { code }); };
+  if (incog) no('Renaming files is off while incognito (the new names would be kept)');
+  if (making()) no('Wait until the picture is finished, then rename');
+  if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
+  if (renaming) no('Another file is being renamed: try again in a moment');
+  renaming = true; // before any await: one rename at a time, and no generation starts meanwhile
+  try {
+    const models = path.join(forgeDir(), 'models'), cache = path.join(ROOT, 'model-cache.json'), cats = scanModels(models, cache);
+    const p = planRename(cats, models, rel, name), old = Object.values(cats).find(c => c.rel === rel);
+    if ((p.kind === 'vae' || p.kind === 'te') && !forgeCtl.managed()) no('Studio did not start this Forge, so it can’t restart it to learn the new name. Close Forge, start it from Studio, then rename');
+    // Forge idle first: a refresh waits behind its queue, and a busy Forge may be reading the file
+    const idle = async () => {
+      const late = new Promise((_, bad) => setTimeout(bad, 5000, new Error('no answer'))); late.catch(() => {});
+      const st = await Promise.race([forge('GET', '/sdapi/v1/progress?skip_current_image=true'), late]).catch(() => no('Forge is not connected: start it, then rename'));
+      if (st?.state?.job_count) no('Forge is busy with a picture (maybe from its own page): wait until it is finished, then rename');
+    };
+    await idle();
+    let unloaded = false;
+    const move = () => { try { renameFiles(p.pairs); } catch (e) { // fs errors in plain words, with a status the page understands
+      if (e.code === 'ROLLBACK') throw Object.assign(new Error(e.message), { code: 500 }); // never tried again: the names are mixed now
+      if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw Object.assign(new Error('Not renamed: the file is in use (by Forge, or a program that has it open). Close that program, then try again'), { code: 409, locked: true });
+      throw Object.assign(new Error(e.code === 'EEXIST' ? `Not renamed: ${e.message}` : e.code === 'ENOENT' ? 'Not renamed: a file has gone missing. Press Read again' : `Not renamed: Windows refused (${e.code || e.message})`), { code: e.code === 'ENOENT' ? 404 : 409 });
+    } };
+    try { move(); } catch (e) {
+      if (!e.locked) throw e;
+      await idle(); // never unload a model under a picture someone just started
+      unloaded = true; // Forge may hold the file open (a loaded GGUF): it lets go of its model, then once more
+      await forge('POST', '/sdapi/v1/unload-checkpoint').catch(() => {});
+      await new Promise(r => setTimeout(r, 1500));
+      move();
+    }
+    // the files have moved: from here on nothing undoes that. Studio's own collections follow (no await until saved).
+    const r = { kind: p.kind, was: p.was, now: p.now }, changed = [];
+    for (const k of MODEL_KEYS) {
+      const v = data[k] === undefined ? undefined : renameIn(data[k], r);
+      if (JSON.stringify(v) !== JSON.stringify(data[k])) { data[k] = v; changed.push(k); }
+    }
+    // your own type for the file moves with it; none, and the new name reads as another type: the old one is kept as yours
+    const after = Object.values(scanModels(models, cache)).find(c => c.rel === p.rel), from = rel.toLowerCase(), to = p.rel.toLowerCase();
+    const tags = { ...data.modelTags }, tag = tags[from];
+    if (tag && from !== to) { delete tags[from]; tags[to] = tag; }
+    else if (!tag && old.arch && after && after.arch !== old.arch) tags[to] = old.arch;
+    if (JSON.stringify(tags) !== JSON.stringify(data.modelTags || {})) { data.modelTags = tags; changed.push('modelTags'); }
+    for (const k of changed) data.rev[k] = (data.rev[k] || 0) + 1;
+    const warns = []; let restarted = false;
+    if (changed.length) try { saveData(); } catch (e) { // the files have moved: Forge still has to hear of it
+      console.error('After the rename:', e.message);
+      warns.push(`Studio could not save its data file (${e.code || e.message}): presets, prompts and cards show the new name only until Studio closes`);
+    }
+    // Forge: read its lists again, and its settings that name the file. A VAE / text encoder list is read only when Forge starts.
+    try {
+      if (p.kind === 'lora') await forge('POST', '/sdapi/v1/refresh-loras');
+      else {
+        if (p.kind === 'ckpt') await forge('POST', '/sdapi/v1/refresh-checkpoints');
+        const fix = forgeFix(await forge('GET', '/sdapi/v1/options'), p);
+        if (Object.keys(fix).length) await forge('POST', '/sdapi/v1/options', fix);
+        if (p.kind !== 'ckpt') { await forgeCtl.restart(); restarted = true; }
+      }
+    } catch (e) {
+      console.error('After the rename:', e.message);
+      warns.push(`Forge did not take the new name: ${p.kind === 'vae' || p.kind === 'te' ? 'restart Forge' : 'press Read again'}, and check the model type defaults`);
+    }
+    const warn = warns.length ? `Renamed, but ${warns.join('. Also, ')}` : '';
+    return { ok: true, kind: p.kind, was: p.was, now: p.now, rel: p.rel, file: p.to, moved: p.pairs.length, changed, unloaded, restarted, ...(warn && { warn }), data: forPage() };
+  } finally { renaming = false; }
 }
 
 // ---------- custom background (Settings → Appearance): options in settings.background, the picture in .\backgrounds ----------
@@ -885,6 +973,9 @@ const readBody = req => new Promise((ok, bad) => {
 const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters'];
 const SERVER_ONLY = ['civitaiKey', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
 // guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
+// Explorer on a folder or file (an argument made here, never text from the page).
+const explorer = arg => spawn('explorer.exe', [arg], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
+const FORGE_FOLDERS = { forge: '.', ckpt: 'models/Stable-diffusion', lora: 'models/Lora', vae: 'models/VAE', te: 'models/text_encoder', controlnet: 'models/ControlNet', esrgan: 'models/ESRGAN' };
 const SAMPLE = { date: new Date(), seed: '1', preset: 'p', model: 'm' }; // to check a save folder with its [tokens] filled in
 
 export const server = http.createServer(async (req, res) => {
@@ -926,7 +1017,7 @@ export const server = http.createServer(async (req, res) => {
         keep('forgeArgs', value.trim() || undefined); saveData();
       } else if (op === 'reveal-log') { // Explorer on Studio's own log file (a fixed path)
         const f = forgeCtl.logFile;
-        if (fs.existsSync(path.dirname(f))) spawn('explorer.exe', [fs.existsSync(f) ? `/select,"${f}"` : `"${path.dirname(f)}"`], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
+        if (fs.existsSync(path.dirname(f))) explorer(fs.existsSync(f) ? `/select,"${f}"` : `"${path.dirname(f)}"`);
       } else return send(res, 400, { error: 'Unknown action' });
       return send(res, 200, { up: await forgeUp(), ...forgeCtl.info(), extra: data.settings.forgeArgs || '' });
     }
@@ -1048,7 +1139,15 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/open' && req.method === 'POST') {
       const { file } = JSON.parse(await readBody(req));
       const target = known(file) ? `/select,"${file}"` : `"${fillTokens(data.settings.saveFolder, { date: new Date(), seed: '' })}"`;
-      spawn('explorer.exe', [target], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
+      explorer(target);
+      return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/studio/open-folder' && req.method === 'POST') { // { key }: Forge's folder or one of its model folders, by a fixed name
+      const { key } = JSON.parse(await readBody(req)), sub = Object.hasOwn(FORGE_FOLDERS, key) ? FORGE_FOLDERS[key] : null;
+      if (sub === null) return send(res, 400, { error: 'Unknown folder' });
+      const dir = path.win32.resolve(forgeDir(), sub);
+      if (!localPath(dir) || !fs.existsSync(dir)) return send(res, 404, { error: `There is no folder ${dir} (yet)` }); // local only: a network path is never touched
+      explorer(`"${dir}"`);
       return send(res, 200, { ok: true });
     }
     if (url.pathname === '/studio/file') { // gallery images: only files Studio itself saved
@@ -1082,6 +1181,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());
     // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path
     if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json')));
+    if (url.pathname === '/studio/rename-model' && req.method === 'POST') return send(res, 200, await renameModel(JSON.parse(await readBody(req)))); // { rel, name }: rel is looked up in a fresh scan
     if (url.pathname === '/studio/thumb') { // model preview images, only from Forge's model folders
       const f = url.searchParams.get('path');
       if (!insideModelDirs(f)) return send(res, 404, { error: 'not found' });

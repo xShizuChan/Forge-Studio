@@ -400,6 +400,8 @@ span.row { margin-top: 0; }
 .tagpop .tname { min-width: 0; overflow-wrap: anywhere; }
 .tagpop .tname b { font-weight: inherit; }
 .tagpop button .hint { flex: none; }
+.tagpop .tdup { flex: none; font-size: 12px; font-weight: 600; color: var(--warn-text); background: var(--warn-bg); padding: 1px 6px; border-radius: 99px; }
+.tagpop button:has(.tdup) .tname { opacity: .6; text-decoration: line-through; }
 /* the queue (app.js drawQueue): a popover above the dock */
 .qpop { position: fixed; inset: auto; margin: 0; padding: 10px; width: min(460px, calc(100vw - 16px)); max-height: 70vh; overflow: auto;
   display: none; flex-direction: column; gap: 8px; color: var(--text); box-shadow: var(--pop); scrollbar-width: thin; }

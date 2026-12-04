@@ -14,7 +14,7 @@ import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize, 
 import { allowedUrl, safeName, inside, sdVersion, isMature, newerOf, checkUpdates } from './civitai.mjs';
 import { explainError } from './public/errors.js';
 import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
-import { findLoras, setLoraWeight, removeLora, tagWord, tagInsert, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
+import { findLoras, setLoraWeight, removeLora, tagWord, tagInsert, tagKey, promptTags, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
 import * as GF from './public/galfilter.js';
 import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells, whoIn } from './public/cards.js';
 import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
@@ -367,6 +367,9 @@ assert.equal(styleClash(prose, 'xl', 'Illustrious'), 'sentences'); assert.equal(
 for (const p of JSON.parse(fs.readFileSync(new URL('./default-data.json', import.meta.url), 'utf8')).presets) assert.equal(styleClash(p.prompt, p.arch, ''), '', p.name); // the starter presets fit their type
 // Tag suggestions: the word at the caret, where no list belongs, and what goes in
 assert.deepEqual(tagWord('1girl, long h', 13), { start: 7, word: 'long h' });
+assert.deepEqual([...promptTags('1girl, (long hair:1.2), ganyu \\(genshin impact\\)\n[smile] | <lora:x:1>BLUE_eyes')].sort(), ['1girl', 'blue eyes', 'ganyu genshin impact', 'long hair', 'smile']);
+assert.equal(tagKey('ganyu_(genshin_impact)'), 'ganyu genshin impact');
+assert.equal(tagKey(tagInsert('ganyu_(genshin_impact)').replace(/, $/, '')), 'ganyu genshin impact');
 assert.deepEqual(tagWord('{red h|blue}', 6), { start: 1, word: 'red h' });
 assert.equal(tagWord('1girl, l', 8), null); // shorter than 2
 assert.equal(tagWord('a woman stands in the rain', 26), null); // a sentence

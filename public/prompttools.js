@@ -52,6 +52,11 @@ export function tagWord(text, caret) {
 // What goes in for a tag: spaces for underscores, \( \) for brackets, and ", " unless the next character closes or separates
 // (also : ) > ] , so (long hair:1.2) keeps its weight).
 export const tagInsert = (tag, next = '') => tag.replace(/_/g, ' ').replace(/[()]/g, '\\$&') + (/^[,|}:)>\]]/.test(next) ? '' : ', ');
+// A tag as written in a prompt or as listed ("long_hair", "(long hair:1.2)", "ganyu \\(genshin impact\\)") → one comparable key.
+// Brackets and backslashes all go: a tag's own brackets are written escaped or not, and both mean the same tag.
+export const tagKey = t => t.toLowerCase().replace(/:\s*-?[\d.]+\s*(?=[)\]]|$)/g, '').replace(/[()[\]{}\\]/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+// The tags already in a prompt (split at commas, | and new lines; LoRAs left out), as tagKey keys.
+export const promptTags = text => new Set(text.replace(/<[^>]*>/g, ',').split(/[,|\n]/).map(tagKey).filter(Boolean));
 export const tagCount = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n);
 
 if (globalThis.document) setup();
@@ -129,12 +134,14 @@ function setup() {
   }
   function draw() {
     pop.innerHTML = items.map((it, i) => `<button type="button" tabindex="-1" role="option" id="tagOpt${i}" data-i="${i}" aria-selected="${i === sel}"${i === sel ? ' class="on"' : ''}>` +
-      `<span class="tname">${it.alias ? `${esc(it.alias)} → ` : ''}<b>${esc(it.t)}</b></span><span class="hint">${tagCount(it.n)}</span></button>`).join('');
+      `<span class="tname">${it.alias ? `${esc(it.alias)} → ` : ''}<b>${esc(it.t)}</b></span>${it.dup ? '<span class="tdup">✓ already in prompt</span>' : `<span class="hint">${tagCount(it.n)}</span>`}</button>`).join('');
     at.box.setAttribute('aria-activedescendant', `tagOpt${sel}`);
   }
   function showList(list) {
     items = list.slice(0, 8); sel = 0; nav = false;
     if (!items.length) return close();
+    const ta = at.box, w = tagWord(ta.value, ta.selectionStart), has = promptTags(w ? ta.value.slice(0, w.start) + ta.value.slice(ta.selectionStart) : ta.value); // the word being typed left out
+    items = items.map(it => ({ ...it, dup: has.has(tagKey(it.t)) }));
     draw();
     if (!isOpen()) pop.showPopover();
     at.box.setAttribute('aria-expanded', 'true'); place();

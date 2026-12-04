@@ -1606,6 +1606,17 @@ function dayOf(time) {
   return ago === 0 ? 'Today' : ago === 1 ? 'Yesterday'
     : d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
 }
+// A gallery picture that won't load may have been deleted in Explorer: ask Studio to forget missing files, then redraw.
+let missTimer = 0;
+$('#grid').addEventListener('error', e => {
+  if (e.target.tagName !== 'IMG' || missTimer) return;
+  missTimer = setTimeout(async () => {
+    try { const { gone } = await api('/studio/forget-missing', { method: 'POST', body: {} });
+      if (gone.length) { const g = new Set(gone); D.history = D.history.filter(h => !g.has(h.file)); gSel.forEach(h => g.has(h.file) && gSel.delete(h)); renderGallery(); drawImages();
+        toast(`${gone.length} picture${gone.length > 1 ? 's were' : ' was'} deleted outside Studio, so ${gone.length > 1 ? 'they are' : 'it is'} gone from the gallery`); } }
+    catch {} finally { setTimeout(() => { missTimer = 0; }, 2000); }
+  }, 300);
+}, true);
 function renderGallery() {
   const n = unsaved().length;
   if (!n && gFilter === 'unsaved') { setGFilter('all'); if (selNote) { gSel.clear(); selNote = ''; } } // "Delete unsaved…" picks that got saved meanwhile: not picked any more

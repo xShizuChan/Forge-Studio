@@ -29,7 +29,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
-export const VERSION = '1.4.0';
+export const VERSION = '1.4.1';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
 // Forge's folder (read: models, tags, wildcards; written: CivitAI downloads into its model folders, and a model file renamed in Settings → Models). The FORGE_DIR environment
@@ -1013,6 +1013,17 @@ async function civitaiModels() {
 }
 const civitai = civitaiSetup({ forgeDir, forge, getKey: () => data.settings.civitaiKey || '', listModels: civitaiModels, canAuto: () => !incog && data.settings.civitaiUpdates === true,
   incognito: () => !!incog, cacheFile: path.join(ROOT, 'civitai-cache.json') });
+// Pictures deleted outside Studio (in Explorer): their gallery entries go too. Only while their drive is there, so an unplugged
+// drive keeps them; never while a picture is being made, saved or renamed. Answers the files forgotten.
+function forgetMissing() {
+  if (renaming || making()) return [];
+  const drives = new Map(), drive = f => { const r = path.parse(f).root; if (!drives.has(r)) drives.set(r, !!r && fs.existsSync(r)); return drives.get(r); };
+  const gone = data.history.filter(h => typeof h.file === 'string' && !fs.existsSync(h.file) && drive(h.file));
+  if (!gone.length) return [];
+  const g = new Set(gone); data.history = data.history.filter(h => !g.has(h)); gone.forEach(dropFiles); saveData();
+  console.log(`${gone.length} picture${gone.length > 1 ? 's were' : ' was'} deleted outside Studio: removed from the gallery`);
+  return gone.map(h => h.file);
+}
 const forPage = () => { const { civitaiKey, ...settings } = data.settings; return { ...data, settings: { ...settings, civitaiKeySet: !!civitaiKey }, ffmpeg: ffmpegOk(), incognito: !!incog, boot: BOOT, saveSuggestion: saveSuggestion(), ...(loadNote && { notice: loadNote }) }; };
 
 // ---------- Forge's folder (Settings → Forge, the welcome guide): settings.forgeDir, set only through POST /studio/forge-dir ----------
@@ -1345,9 +1356,11 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/studio/shortcut' && req.method === 'POST') return send(res, 200, { path: makeShortcut() });
     if (url.pathname === '/studio/data' && req.method === 'GET') { // ?head=1: without the gallery (a tab coming back to the front)
+      if (url.searchParams.get('head') !== '1') forgetMissing();
       const d = forPage(); if (url.searchParams.get('head') === '1') delete d.history;
       return send(res, 200, d);
     }
+    if (url.pathname === '/studio/forget-missing' && req.method === 'POST') return send(res, 200, { gone: forgetMissing() });
     if (url.pathname === '/studio/import' && req.method === 'POST') return send(res, 200, await importFolder(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/data' && req.method === 'PUT') { // settings / presets / prompts (history stays server-owned)
       // { presets: [...], rev: { presets: 3 } }: only the collections sent, and only if this tab saw their latest revision.

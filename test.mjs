@@ -1048,3 +1048,17 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(lessons('C:\\no\\such\\folder'), []);
 }
 console.log('ok');
+
+// ---------- zoom.js: where a picture sits in its box, tags added to a prompt ----------
+{
+  const { fitRect, appendTags } = await import('./public/zoom.js');
+  assert.deepEqual(fitRect(100, 50, 200, 200), [0, 50, 200, 100]);   // wide picture: full width, centered
+  assert.deepEqual(fitRect(50, 100, 200, 200), [50, 0, 100, 200]);   // tall picture
+  assert.deepEqual(fitRect(200, 200, 100, 50), [25, 0, 50, 50]);     // shrunk
+  assert.equal(fitRect(0, 10, 100, 100), null);
+  assert.deepEqual(appendTags('', ['1girl', 'smile']), { text: '1girl, smile', added: 2 });
+  assert.deepEqual(appendTags('1girl, red hair, ', ['smile', '1girl']), { text: '1girl, red hair, smile', added: 1 }); // no repeats, trailing comma tidied
+  assert.deepEqual(appendTags('1girl', ['1Girl']), { text: '1girl', added: 0 });
+  assert.deepEqual(appendTags('a cat', []), { text: 'a cat', added: 0 });
+  console.log('zoom ok');
+}

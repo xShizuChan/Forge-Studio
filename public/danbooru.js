@@ -4,6 +4,8 @@
 // A module loaded after app.js; uses its helpers ($, $$, api, esc, icon, store, toast, show, setMode, writeForm, persist).
 
 // Danbooru tags as a prompt: spaces for underscores (short tags like ^_^ stay), brackets escaped.
+import { appendTags } from './zoom.js';
+
 export const tagsToText = tags => tags.map(t => (t.length <= 3 || !/[a-z]/i.test(t) ? t : t.replace(/_/g, ' ')).replace(/[()]/g, '\\$&')).join(', ');
 export const niceTags = tags => tags.map(t => t.replace(/_/g, ' ')).join(', '); // for titles: no prompt escaping
 export const RATING = { g: 'General', s: 'Sensitive', q: 'Questionable', e: 'Explicit' };
@@ -16,6 +18,9 @@ function setup() {
   let f = { query: '', sort: '', nsfw: false };
   try { f = { ...f, ...JSON.parse(store.get('danbooru') || '{}') }; } catch {}
   let items = [], page = 1, more = false, loading = false, seq = 0, started = false, open = null;
+  // The loaded pictures, the page and the open one are kept for this browser tab (sessionStorage), so a reload comes back to the same place.
+  const SNAP = 'dbSnap', key = () => JSON.stringify([f.query, f.sort, f.nsfw]);
+  const snap = () => { try { sessionStorage.setItem(SNAP, JSON.stringify({ key: key(), items, page, more, open: open?.id ?? null })); } catch {} };
   const revealed = new Set();
   const blurOn = () => D.settings.civitaiBlur !== false; // Settings: the same switch as CivitAI's mature previews
   const hidden = p => isMature(p) && blurOn() && !revealed.has(p.id);
@@ -66,7 +71,7 @@ function setup() {
       const r = await api('/studio/danbooru/posts?' + new URLSearchParams({ tags: f.query, sort: f.sort, nsfw: f.nsfw ? '1' : '0', page }));
       if (my !== seq) return;
       const seen = new Set(items.map(p => p.id)); items.push(...r.items.filter(p => !seen.has(p.id))); more = r.more;
-      draw();
+      draw(); snap();
       $('#dbStatus').textContent = r.dropped ? 'Without an account Danbooru searches two tags at once: only the first two were used.' : r.filtered && !r.items.length && r.more ? 'This page had only mature pictures. Load more for the next.' : '';
     } catch (e) {
       if (my !== seq) return;
@@ -98,23 +103,26 @@ function setup() {
   // ---------- one post: the picture big, its tags as chips you can deselect before sending ----------
   let picked = new Set();
   function openPost(p) {
-    open = p; picked = new Set(GROUPS.filter(([g]) => DEFAULT_ON.has(g)).flatMap(([g]) => p.tags[g]));
+    open = p; picked = new Set(); // all off: you pick what goes to the prompt
     $('#dbdName').textContent = niceTags(p.tags.character.slice(0, 3)) || `Post ${p.id}`;
     $('#dbdBy').textContent = [p.tags.copyright.length && niceTags(p.tags.copyright.slice(0, 2)), p.tags.artist.length && 'by ' + niceTags(p.tags.artist), `${p.w} × ${p.h}`, RATING[p.rating]].filter(Boolean).join(' · ');
     $('#dbdLink').href = `https://danbooru.donmai.us/posts/${p.id}`;
-    drawPost(); $('#dbDlg').showModal(); $('#dbdBody').scrollTop = 0;
+    drawPost(); $('#dbDlg').showModal(); $('#dbdBody').scrollTop = 0; snap();
   }
+  $('#dbDlg').addEventListener('close', () => { open = null; snap(); });
   function drawPost() {
     const p = open, body = $('#dbdBody');
-    body.innerHTML = `<div class="cvstage dbstage">${p.video ? `<video class="${hidden(p) ? 'blur' : ''}" controls loop muted playsinline src="${esc(proxied(p.sample))}"></video>` : `<img class="${hidden(p) ? 'blur' : ''}" src="${esc(proxied(p.sample))}" alt="">`}${hidden(p) ? '<span class="cvmature">Mature · click to show</span>' : ''}</div>` +
-      `<div class="row dbactions">${sendBtn(items.indexOf(p), 'primary sm')}<button class="ghost sm" id="dbdSendTags" title="Puts the selected tags into the prompt as it is, Text → Image">${icon('right')}Send selected tags to prompt</button><span class="hint">${picked.size} tags selected</span></div>` +
+    body.innerHTML = `<div class="cvstage dbstage">${p.video ? `<video class="${hidden(p) ? 'blur' : ''}" controls loop muted playsinline src="${esc(proxied(p.sample))}"></video>` : `<img class="${hidden(p) ? 'blur' : ''}" src="${esc(proxied(p.sample))}" alt="">`}${hidden(p) ? '<span class="cvmature">Mature · click to show</span>' : ''}<button class="lbnav prev" data-step="-1" aria-label="Previous picture" title="Previous picture (←)">${icon('left')}</button><button class="lbnav next" data-step="1" aria-label="Next picture" title="Next picture (→)">${icon('right')}</button></div>` +
+      `<div class="row dbactions">${sendBtn(items.indexOf(p), 'primary sm')}<button class="ghost sm" id="dbdSendTags" title="Adds the selected tags to the end of your prompt (Text → Image)">${icon('right')}Send selected tags to prompt</button><span class="hint">${picked.size} tags selected</span></div>` +
       GROUPS.filter(([g]) => p.tags[g].length).map(([g, name]) => `<div class="fieldhead"><span>${name}</span><button class="mini" data-all="${g}">All</button><button class="mini" data-none="${g}">None</button></div>` +
         `<div class="chips dbtags">${p.tags[g].map(t => `<button class="chip${picked.has(t) ? ' on' : ''}" data-tag="${esc(t)}" aria-pressed="${picked.has(t)}">${esc(t.replace(/_/g, ' '))}</button>`).join('')}</div>`).join('') +
       (p.source ? `<p class="hint dbsource">Source: ${/^https?:/.test(p.source) ? `<a href="${esc(p.source)}" target="_blank" rel="noopener noreferrer nofollow">${esc(p.source.replace(/^https?:\/\//, '').slice(0, 60))}</a>` : esc(p.source.slice(0, 60))}</p>` : '');
+    window.Zoom?.attach(body.querySelector('.dbstage'));
   }
   $('#dbdBody').addEventListener('click', e => {
     const t = e.target, p = open;
-    if (t.closest('.dbstage') && hidden(p)) { revealed.add(p.id); return drawPost(); }
+    if (t.closest('.dbstage') && hidden(p) && !t.closest('button')) { revealed.add(p.id); return drawPost(); }
+    const step = t.closest('[data-step]'); if (step) { const i = items.indexOf(p) + +step.dataset.step; if (items[i]) openPost(items[i]); return; }
     const tag = t.closest('[data-tag]'); if (tag) { picked.has(tag.dataset.tag) ? picked.delete(tag.dataset.tag) : picked.add(tag.dataset.tag); return drawPost(); }
     const all = t.closest('[data-all]'), none = t.closest('[data-none]');
     if (all || none) { for (const x of p.tags[(all || none).dataset[all ? 'all' : 'none']]) all ? picked.add(x) : picked.delete(x); return drawPost(); }
@@ -127,7 +135,7 @@ function setup() {
 
   // ---------- Send to…: one menu for the cards and the open post ----------
   function sendMenu(p, btn) {
-    const m = $('#dbSendPop'); m.pic = p;
+    const m = $('#dbSendPop'); m.pic = p; ($('#dbDlg').open ? $('#dbDlg') : document.body).append(m); // inside the open drawer, else it can't be clicked
     m.innerHTML = `<h3>Send to Create</h3>` +
       `<button data-go="tags"><b>Tags → prompt</b><span class="hint">Text → Image: the tags become the prompt</span></button>` +
       ['img2img', 'inpaint', 'video'].map(mode => `<button data-go="${mode}" data-with="1"><b>${MODES[mode]}: picture + tags</b><span class="hint">The picture as the start image, the tags as the prompt</span></button>` +
@@ -140,18 +148,27 @@ function setup() {
   };
   async function sendTo(p, mode, withTags) { // mode 'tags' (prompt only, Text → Image), or img2img / inpaint / video with the picture
     const tags = tagsOf(p);
+    if (withTags && !tags.length) return toast('Select some tags first', 'bad');
     if ($('#dbDlg').open) $('#dbDlg').close();
-    if (withTags) { window.Undo?.mark('Prompt from a Danbooru post'); writeForm({ prompt: tagsToText(tags) }); }
+    let added = 0;
+    if (withTags) { const r = appendTags(readForm().prompt, tagsToText(tags).split(', ')); added = r.added; window.Undo?.mark('Tags from a Danbooru post'); writeForm({ prompt: r.text }); } // added to your prompt, not instead of it
     show('create');
-    if (mode === 'tags') { setMode('txt2img'); return toast(`${tags.length} tags in the prompt`); }
+    if (mode === 'tags') { setMode('txt2img'); return toast(added ? `${added} tags added to the prompt` : 'Those tags are already in the prompt'); }
     if (p.video) return toast('That post is a video: only its tags can be sent', 'bad');
     setMode(mode); if (mode === 'video') window.Video.wantImage();
     await window.Inpaint.setImage(proxied(p.file || p.sample));
     $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    toast(`Start image set: ${MODES[mode]}${withTags ? `, ${tags.length} tags in the prompt` : ''}`);
+    toast(`Start image set: ${MODES[mode]}${withTags ? `, ${added} tags added to the prompt` : ''}`);
   }
   addEventListener('keydown', e => { if ($('#dbDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest?.('input, select, textarea')) { const i = items.indexOf(open) + (e.key === 'ArrowLeft' ? -1 : 1); if (items[i]) openPost(items[i]); } });
 
   fill();
-  window.Danbooru = { shown() { fill(); if (started) return; started = true; load(true); } };
+  window.Danbooru = { shown() {
+    fill(); if (started) return; started = true;
+    let s = null; try { s = JSON.parse(sessionStorage.getItem(SNAP)); } catch {}
+    if (s?.key === key() && Array.isArray(s.items) && s.items.length) { // back where you were
+      items = s.items; page = s.page; more = !!s.more; draw(); $('#dbMore').hidden = !more;
+      const p = s.open && items.find(x => x.id === s.open); if (p) openPost(p);
+    } else load(true);
+  } };
 }

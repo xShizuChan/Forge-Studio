@@ -1,5 +1,6 @@
 // Cutout tab: any picture (dropped, pasted, chosen, or sent from the gallery). Remove background asks Forge's Rembg (POST
-// /studio/rembg-any, nothing kept on the server); Erase and Restore paint on the result by hand (Restore paints the original back).
+// /studio/rembg-any, nothing kept on the server); Erase and Restore paint on the result by hand (Restore paints the original back:
+// for a cutout from the gallery that is the picture it was cut from, so even a removed background can come back).
 // Save to gallery sends the edit as a new picture (/studio/sheet with cut), Download saves it as a PNG file.
 const view = $('#cutout'), cv = $('#coCanvas'), g = cv.getContext('2d'), ring = $('#coRing');
 let orig = null, name = 'cutout', mode = 'erase', undo = [], last = null, busy = false;
@@ -8,14 +9,17 @@ const UNDO_MAX = 15;
 const fileToUrl = f => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(f); });
 const loadImg = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('Could not read that picture')); i.src = src; });
 
-async function load(src, fname) {
+async function load(src, fname, from) { // from: the URL of the picture src was cut from (Restore paints that one back)
+  let pic, full = null;
   try {
     const url = typeof src === 'string' && !src.startsWith('data:') ? await fileToUrl(await (await fetch(src)).blob()) : typeof src === 'string' ? src : await fileToUrl(src);
-    orig = await loadImg(url);
+    pic = await loadImg(url);
   } catch { return toast('Could not read that picture', 'bad'); }
+  if (from) try { full = await loadImg(await fileToUrl(await (await fetch(from)).blob())); } catch { toast('The picture it was cut from is gone, so Restore can only paint the cutout back'); }
+  orig = document.createElement('canvas'); orig.width = pic.naturalWidth; orig.height = pic.naturalHeight; orig.getContext('2d').drawImage(full || pic, 0, 0, orig.width, orig.height); // the source at the cutout's size
   name = (fname || src?.name || 'picture').replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') || 'picture';
-  cv.width = orig.naturalWidth; cv.height = orig.naturalHeight; g.globalCompositeOperation = 'source-over'; g.drawImage(orig, 0, 0);
-  undo = []; $('#coImg').src = orig.src; $('#coImg').hidden = false; $('#coDrop').classList.add('has');
+  cv.width = orig.width; cv.height = orig.height; g.globalCompositeOperation = 'source-over'; g.drawImage(pic, 0, 0);
+  undo = []; $('#coImg').src = pic.src; $('#coImg').hidden = false; $('#coDrop').classList.add('has');
   cv.hidden = false; $('#coEmpty').hidden = true; $('#coSide').hidden = false;
   fill($('#coModel'), CUT_MODELS, cutModel());
   const x = await api('/studio/extensions').then(s => s.list?.rembg).catch(() => null);
@@ -74,6 +78,7 @@ document.addEventListener('keydown', e => {
   if (!view.classList.contains('on') || $('dialog[open]') || !orig || e.target.closest('input, textarea, select')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopPropagation(); doUndo(); }
   else if (e.key === '[' || e.key === ']') { const s = $('#coSize'); s.value = +s.value + (e.key === ']' ? 8 : -8); }
+  else if (/^[er]$/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) setMode(e.key.toLowerCase() === 'e' ? 'erase' : 'restore'); // also in fullscreen, where the buttons are out of sight
 }, true);
 
 $('#coDownload').onclick = () => { if (!orig) return; const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = `${name} cutout.png`; a.click(); };
@@ -106,6 +111,6 @@ document.addEventListener('paste', e => {
 // From a gallery picture's Remove background ▾ menu
 $('#cutHand').onclick = () => {
   const h = $('#cutMenu').pic; $('#cutMenu').hidePopover(); if ($('#lightbox').open) $('#lightbox').close();
-  show('cutout'); load(stillUrl(h), fileName(h.file));
+  show('cutout'); load(stillUrl(h), fileName(h.file), h.cutout && h.source ? imgUrl(h.source) : null); // a cutout: its source picture, for Restore
 };
 window.Cutout = { load };

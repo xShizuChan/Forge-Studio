@@ -499,7 +499,7 @@ function derived(src, res, priv, tag, extra) {
   fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(out, src.infotext ? pngText(buf, src.infotext) : buf); // the source's settings in the file too (rembg's PNG has none); not a PNG: as it is
   const entry = {
     file: out, time: date.toISOString(), ...(src.mode && { mode: src.mode }), preset: src.preset, seed: src.seed, model: src.model, saved: false, fav: false,
-    prompt: src.prompt, ...(src.chars && { chars: src.chars }), negative: src.negative, infotext: src.infotext, ...(size && { w: size[0], h: size[1] }), ...extra, ...(src.grid && { grid: true }), ...(src.sheet && { sheet: true }),
+    prompt: src.prompt, ...(src.chars && { chars: src.chars }), negative: src.negative, infotext: src.infotext, ...(size && { w: size[0], h: size[1] }), source: src.file, ...extra, ...(src.grid && { grid: true }), ...(src.sheet && { sheet: true }),
   };
   addEntry(entry, priv);
   const autoSave = !priv && (incog?.settings || data.settings).autoSave !== false; // as in generate()

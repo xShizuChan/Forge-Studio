@@ -1385,3 +1385,18 @@ header .arrangebar > span { flex: 1 1 320px; }
 .learnfoot { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); align-items: center; }
 .learndone { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 @media (max-width: 899px) { #learn.on { grid-template-columns: 1fr; } .learnside { position: static; max-height: none; } }
+
+/* Zoom (zoom.js): the magnifying glass and fullscreen on picture stages */
+.loupe { position: absolute; z-index: 4; width: 240px; height: 240px; border-radius: 50%; border: 2px solid #fff; outline: 1px solid rgba(0, 0, 0, .5); box-shadow: 0 4px 18px rgba(0, 0, 0, .5); pointer-events: none; translate: -50% -50%; background: #000; }
+.zoombtn { top: 54px; right: 12px; translate: none; width: 34px; height: 34px; opacity: 0; transition: opacity .15s; }
+.frame .zoombtn, .cowrap .zoombtn, .cowrap .lbfull { position: absolute; background: rgba(0, 0, 0, .35); }
+:is(.lbstage, .frame, .cvstage, .dbstage, .cowrap):hover :is(.zoombtn, .lbfull), .zoombtn:focus-visible, .zoombtn.on { opacity: 1; }
+.zoombtn.on { background: var(--accent); color: var(--accent-ink, #fff); }
+.frame .zoombtn { top: 54px; }
+.cowrap .lbfull { top: 12px; right: 12px; }
+.cowrap .lbnav { z-index: 5; }
+.dbstage .lbnav.prev, .dbstage .lbnav.next { z-index: 3; }
+:is(:fullscreen, .zoomfull):is(.cvstage, .dbstage, .cowrap) { width: 100vw; height: 100vh; max-height: none; margin: 0; border-radius: 0; background: #000; display: grid; place-items: center; }
+.zoomfull { position: fixed !important; inset: 0; z-index: 60; }
+:is(:fullscreen, .zoomfull):is(.cvstage, .dbstage) > :is(img, video) { max-width: 100vw; max-height: 100vh; }
+:is(:fullscreen, .zoomfull) #coCanvas { max-width: 100vw; max-height: 100vh; border-radius: 0; }

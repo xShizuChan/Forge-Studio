@@ -690,7 +690,7 @@
           <div id="coInstall" hidden><p class="note">This Forge has no background remover. The Rembg extension adds it (you can still erase by hand).</p><button class="primary sm extInstall" type="button" data-ext="rembg">Install Rembg</button></div>
           <div class="row"><button class="primary" id="coGo">Remove background</button></div>
           <div class="fieldhead"><span>Touch up by hand</span></div>
-          <div class="row tight"><button class="ghost sm on" data-brush="erase" aria-pressed="true">Erase</button><button class="ghost sm" data-brush="restore" aria-pressed="false" title="Paints the original picture back">Restore</button>
+          <div class="row tight"><button class="ghost sm on" data-brush="erase" aria-pressed="true" title="Rubs the picture out where you paint (E)">Erase</button><button class="ghost sm" data-brush="restore" aria-pressed="false" title="Paints the original picture back, background included (R)">Restore</button>
             <label class="hint" for="coSize">Brush</label><input type="range" id="coSize" min="4" max="200" value="40"></div>
           <div class="row tight"><button class="ghost sm" id="coUndo" title="Ctrl+Z">Undo</button><button class="ghost sm" id="coReset" title="Back to the original picture">Start over</button><button class="ghost sm danger" id="coClear">Clear</button></div>
           <div class="row"><button class="primary" id="coSave">Save to gallery</button><button class="ghost" id="coDownload">Download PNG</button></div>
@@ -1387,5 +1387,6 @@
 <script type="module" src="recipe.js"></script>
 <script type="module" src="modelnotes.js"></script>
 <script type="module" src="learn.js"></script>
+<script type="module" src="zoom.js"></script>
 </body>
 </html>

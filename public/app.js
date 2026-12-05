@@ -2551,14 +2551,19 @@ function revealSec(id) {
 }
 
 // ---------- views, themes, dialogs, keyboard ----------
+// Each tab keeps its scroll place while Studio is open (also over a reload: sessionStorage), so coming back lands where you left.
+let viewScroll = {}; try { viewScroll = JSON.parse(sessionStorage.getItem('viewScroll') || '{}'); } catch {}
 function show(v) {
   if (!['create', 'gallery', 'settings', 'pnginfo', 'cutout', 'civitai', 'danbooru', 'extbrowse', 'learn'].includes(v)) v = 'create';
+  const was = $('.view.on')?.id; if (was && was !== v) { viewScroll[was] = scrollY; try { sessionStorage.setItem('viewScroll', JSON.stringify(viewScroll)); } catch {} }
   setDrawer('');
   $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
   if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown(); if (v === 'danbooru') window.Danbooru?.shown(); if (v === 'extbrowse') window.ExtBrowse?.shown(); if (v === 'learn') window.Learn?.shown();
   store.set('view', v);
+  requestAnimationFrame(() => scrollTo(0, viewScroll[v] || 0));
 }
+addEventListener('pagehide', () => { const v = $('.view.on')?.id; if (v) { viewScroll[v] = scrollY; try { sessionStorage.setItem('viewScroll', JSON.stringify(viewScroll)); } catch {} } });
 $$('nav button').forEach(b => b.onclick = () => show(b.dataset.view));
 // Settings tabs: one .stab on show, the last one remembered per browser (store 'stab'; in incognito only in memory).
 function setTab(t) {

@@ -34,6 +34,9 @@ function setup() {
   try { f = { ...f, ...JSON.parse(store.get('civitai') || '{}') }; } catch {}
   if (!Array.isArray(f.bases)) f.bases = []; if (f.base) { f.bases = [f.base]; delete f.base; } // one base model, from before several could be selected
   let items = [], next = null, loading = false, seq = 0, started = false, open = null, ver = 0, pic = 0, allBases = [];
+  // The loaded models and the open one (its version and picture) are kept for this browser tab (sessionStorage), so a reload comes back to the same place.
+  const SNAP = 'cvSnap', key = () => JSON.stringify([f.query, f.type, f.sort, f.period, f.mature, f.bases]);
+  const snap = () => { try { sessionStorage.setItem(SNAP, JSON.stringify({ key: key(), items, next, open: open?.id ?? null, ver, pic })); } catch {} }; // too big for the browser: no snapshot, no harm
   const revealed = new Set(); // mature pictures clicked open (by url)
   const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
   const fmtSize = kb => kb >= 1048576 ? (kb / 1048576).toFixed(2) + ' GB' : kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : Math.round(kb) + ' KB';
@@ -101,7 +104,7 @@ function setup() {
       if (my !== seq) return; // a newer search started meanwhile
       const seen = new Set(items.map(m => m.id));
       items.push(...r.items.filter(m => !seen.has(m.id))); next = r.next;
-      draw(); $('#cvStatus').textContent = '';
+      draw(); $('#cvStatus').textContent = ''; snap();
     } catch (e) {
       if (my !== seq) return;
       if (reset) $('#cvGrid').innerHTML = `<div class="empty">${icon('search')}<b>CivitAI didn't answer</b><span>${esc(e.message)}</span></div>`;
@@ -152,6 +155,7 @@ function setup() {
     $('#cvdLink').href = `https://civitai.com/models/${m.id}`;
     drawModel(); $('#cvDlg').showModal(); $('#cvdBody').scrollTop = 0;
   }
+  $('#cvDlg').addEventListener('close', () => { open = null; snap(); });
   function drawModel() {
     const m = open, v = m.versions[ver], imgs = v.images, img = imgs[pic], body = $('#cvdBody');
     const words = v.trainedWords.flatMap(w => w.split(',')).map(w => w.trim()).filter(Boolean);
@@ -170,7 +174,8 @@ function setup() {
       (m.description ? `<div class="fieldhead"><span>Description</span></div><div class="cvdesc" id="cvdDesc"></div>` : '');
     if (v.description) $('#cvdVerDesc').append(safeHtml(v.description));
     if (m.description) $('#cvdDesc').append(safeHtml(m.description));
-    example(v);
+    window.Zoom?.attach(body.querySelector('.cvstage'));
+    example(v); if (open) snap();
   }
   function fileRow(m, v, fl) {
     const what = [fl.format, fl.fp, fl.size, fl.type !== 'Model' && fl.type].filter(Boolean).join(' · ');
@@ -198,7 +203,7 @@ function setup() {
     const t = e.target, v = open.versions[ver];
     const step = t.closest('[data-pic]'), go = t.closest('[data-goto]');
     if (step || go) { pic = go ? +go.dataset.goto : (pic + +step.dataset.pic + v.images.length) % v.images.length; return drawModel(); }
-    if (t.closest('.cvstage') && v.images[pic] && hidden(v.images[pic])) { revealed.add(v.images[pic].url); return drawModel(); }
+    if (t.closest('.cvstage') && !t.closest('button') && v.images[pic] && hidden(v.images[pic])) { revealed.add(v.images[pic].url); return drawModel(); }
     const w = t.closest('[data-word]'); if (w) return copy(w.dataset.word, 'Trigger word');
     const words = v.trainedWords.flatMap(x => x.split(',')).map(x => x.trim()).filter(Boolean).join(', ');
     if (t.closest('#cvdCopyWords')) return copy(words, 'Trigger words');
@@ -291,7 +296,12 @@ function setup() {
     shown() { // first visit: filters and the first page; afterward just keep what's there
       syncBlur(); keyState(); fill(); // the blur switch follows Settings (another tab may have changed it)
       if (started) return; started = true;
-      bases(); load(true); poll();
+      bases(); poll();
+      let s = null; try { s = JSON.parse(sessionStorage.getItem(SNAP)); } catch {}
+      if (s?.key === key() && Array.isArray(s.items) && s.items.length) { // back where you were
+        items = s.items; next = s.next || null; draw(); $('#cvMore').hidden = !next;
+        const m = s.open && items.find(x => x.id === s.open); if (m) { openModel(m); if (m.versions[s.ver]) { ver = s.ver; pic = Math.min(s.pic || 0, Math.max(0, m.versions[ver].images.length - 1)); drawModel(); } }
+      } else load(true);
     },
   };
 }

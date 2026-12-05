@@ -1,0 +1,18 @@
+# Finding models, pictures and extensions
+~ 4 min
+audio: 12-finding-things.mp3
+Three tabs bring things in from outside. Nothing is sent out except the searches you type (and, for CivitAI, your key if you add one for downloads that need it).
+
+## CivitAI
+Search checkpoints, LoRAs and more. Cards say what model type each is for; **Installed** marks the ones you already have. Open one and **Download** puts the file in the right Forge folder, with its preview and trigger words. **SFW / NSFW** decides whether mature previews show; they stay blurred until clicked. Settings → CivitAI can check your models for new versions.
+
+## Danbooru
+Browse pictures by tag, the way the tag models were trained. Open one to see all its tags grouped; untick what you don't want, then **Send** the tags to the prompt, or the picture (with or without its tags) to Image → Image, Inpaint or Video. Write tags Danbooru's way, with underscores: the list under the search box helps. Without an account, two tags at once.
+
+## Extensions
+The same list as Forge's own Extensions tab. **Install** downloads one into Forge's extensions folder; the switch on an installed one turns it on or off. Both take effect when Forge restarts (the Restart Forge button up top). The ones marked **Forge Neo** are known to work with this Forge.
+
+## Model notes
+In the Model section, **CivitAI notes** looks the picked checkpoint up by its file hash and shows the base model, trigger words and the settings the creator's own sample pictures used, with **Apply these**. Only when you press it.
+[go: Open CivitAI | civitai]
+[go: Open Danbooru | danbooru]

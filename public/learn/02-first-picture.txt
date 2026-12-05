@@ -1,0 +1,18 @@
+# Your first picture
+~ 4 min
+audio: 02-first-picture.mp3
+Three things make a picture: a model, a prompt and a press on Generate. Everything else is polish.
+
+## 1. Pick a model
+In the **Model** section, pick the **Model type** first: it loads sensible settings for that kind of model, and the checkpoint list below shows only files of that type. Then pick a **Checkpoint**. Anima and Illustrious models like tag lists; Flux and Krea like sentences. The Starter presets on the left do all of this for you.
+
+## 2. Write what you want
+Type in the **Prompt** box. For a tag model: `1girl, silver hair, blue eyes, smile, school uniform, cherry blossoms, masterpiece, best quality`. For a sentence model: `A girl with silver hair and blue eyes smiles under cherry blossoms, wearing a school uniform.` The **Negative prompt** is what to keep out: `lowres, bad anatomy, extra fingers`.
+
+## 3. Generate
+Press **Generate** (or Ctrl+Enter). The bar fills, the picture appears, and a strip of your recent pictures grows under it. The **×1** box next to Generate makes more than one at once. **Stop** stops.
+[try: A good first size and step count | {"width":832,"height":1216,"steps":25,"cfg":5}]
+
+## Saving
+The **save switch** under Generate decides whether pictures go to your folder straight away or stay in Studio until you press Save on one. Unsaved pictures say so in the Gallery and vanish when Studio closes.
+[go: Try it now | create]

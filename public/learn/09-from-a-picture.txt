@@ -1,0 +1,22 @@
+# Starting from a picture
+~ 5 min
+audio: 09-from-a-picture.mp3
+Text → Image starts from noise. The other modes start from a picture you give them.
+
+## Image → Image
+Drop a picture in, write a prompt, and set **Denoising strength**: how much may change. 0.3 keeps the picture and changes the style a little; 0.5 is a fair rework; 0.75 and up keeps only the rough layout. Under any finished picture, **Use in → Image → Image** sends it straight here.
+[try: Image → Image at a gentle strength | {"mode":"img2img","i2iDenoise":0.45}]
+
+## Inpaint
+Paint a mask over the part to change, and only that part is redrawn. Say in the prompt what should be there, not what was wrong. **Only masked** draws the small area at full size, which is why inpainted faces and hands come out sharper than the original.
+[try: Open Inpaint | {"mode":"inpaint"}]
+
+## Expand
+**Use in → Expand** adds canvas on the sides you choose and fills it in, matching the picture. Good for turning a portrait into a wide picture.
+
+## Remove background
+**Remove background** cuts the subject out and gives you a picture with a see-through background. Needs the Rembg extension; the button offers to install it. The **Cutout** tab does the same for any picture from your disk and lets you touch the edges up by hand.
+
+## PNG info
+Any picture made with Studio or Forge carries its settings inside. Drop it on **PNG info** and load them back.
+[go: Open PNG info | pnginfo]

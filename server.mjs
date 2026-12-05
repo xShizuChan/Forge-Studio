@@ -11,13 +11,14 @@ import { once } from 'node:events';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { setup as civitaiSetup } from './civitai.mjs';
+import { route as danbooru } from './danbooru.mjs';
 import { scan as scanModels, planRename, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
 import { whoIn } from './public/cards.js';
 import { pngChunks } from './public/pnginfo.js';
 import { loadTags, searchTags, tagQuery } from './tags.mjs';
 import { makeForge, extraProblem, pageOpen, closeDue } from './forge-proc.mjs';
-import { installState, installExtension } from './extinstall.mjs';
+import { installState, installExtension, installFromIndex, extensionIndex } from './extinstall.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const FORGE = new URL(process.env.FORGE_URL || 'http://127.0.0.1:7860');
@@ -25,7 +26,16 @@ const PORT = Number(process.env.PORT || 7900); // away from 7860+, which Forge c
 const DATA = path.join(ROOT, 'studio-data.json');
 const DEFAULTS = path.join(ROOT, 'default-data.json');
 const PUBLIC = path.join(ROOT, 'public');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.mp4': 'video/mp4' }; // .txt, .mp3…: the Learn tab's lessons
+// The Learn tab's lessons: every .txt in public\learn, by file name; the title is the "# " line, the time the "~ " line.
+export function lessons(dir = path.join(PUBLIC, 'learn')) {
+  let names = []; try { names = fs.readdirSync(dir).filter(n => n.endsWith('.txt')).sort(); } catch { return []; }
+  return names.map(file => {
+    const head = fs.readFileSync(path.join(dir, file), 'utf8').split(/\r?\n/, 12);
+    return { file, title: (head.find(l => l.startsWith('# ')) || '').slice(2).trim() || file.replace(/^\d+[-_ ]*/, '').replace(/\.txt$/, ''), minutes: (head.find(l => l.startsWith('~')) || '').slice(1).trim() };
+  });
+}
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
@@ -132,7 +142,7 @@ export function restoreData(cur, b, folderOk = saveFolderOk) {
   const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
   if (!plain(b) || !plain(b.settings) || !Array.isArray(b.presets) || !Array.isArray(b.prompts)) throw Object.assign(new Error('That backup can’t be read'), { code: 400 });
   const out = { ...cur }, { civitaiKeySet, ...s } = b.settings;
-  for (const k of ['presets', 'prompts', 'characters', 'poses', 'folders', 'modelTags', 'typeExtras']) if (b[k] !== undefined) out[k] = b[k];
+  for (const k of ['presets', 'prompts', 'characters', 'poses', 'folders', 'modelTags', 'typeExtras', 'loraPrefs']) if (b[k] !== undefined) out[k] = b[k];
   for (const x of [...SERVER_ONLY, 'background']) { delete s[x]; if (cur.settings[x] !== undefined) s[x] = cur.settings[x]; }
   if (!folderOk(s.saveFolder)) s.saveFolder = cur.settings.saveFolder;
   out.settings = s;
@@ -1272,7 +1282,7 @@ const readBody = req => new Promise((ok, bad) => {
 });
 // What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
 // folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
-const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters'];
+const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs'];
 const SERVER_ONLY = ['civitaiKey', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
 // guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
 // Explorer on a folder or file (an argument made here, never text from the page).
@@ -1410,6 +1420,13 @@ export const server = http.createServer(async (req, res) => {
       if (why) return send(res, 409, { error: `Set Forge’s folder first (Settings → Forge): ${why}` });
       return send(res, 200, await installExtension(id, path.win32.resolve(forgeDir())));
     }
+    if (url.pathname === '/studio/learn' && req.method === 'GET') return send(res, 200, lessons()); // the Learn tab: public\learn\*.txt in name order
+    if (url.pathname === '/studio/extindex' && req.method === 'GET') return send(res, 200, await extensionIndex(forgeDir())); // the Extensions tab
+    if (url.pathname === '/studio/extindex' && req.method === 'POST') { // { url }: must be an address in the index
+      const { url: u } = JSON.parse(await readBody(req)), why = forgeDirProblem(forgeDir());
+      if (why) return send(res, 409, { error: `Set Forge’s folder first (Settings → Forge): ${why}` });
+      return send(res, 200, await installFromIndex(u, path.win32.resolve(forgeDir())));
+    }
     if (url.pathname === '/studio/backups' && req.method === 'GET') return send(res, 200, { keep: 14, items: backupList() });
     if (url.pathname === '/studio/backups' && req.method === 'POST') return send(res, 200, backupOp(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/update' && req.method === 'GET') return send(res, 200, await updateState());
@@ -1505,6 +1522,10 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/studio/civitai/')) {
       const out = await civitai(url, req, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '');
       return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
+    }
+    if (url.pathname.startsWith('/studio/danbooru/') && req.method === 'GET') { // danbooru.mjs: posts, tag autocomplete, pictures streamed through
+      const out = await danbooru(url, req, res);
+      return out === true ? undefined : out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
     }
     if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());
     // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path

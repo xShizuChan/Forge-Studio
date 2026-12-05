@@ -1,0 +1,22 @@
+# Writing prompts
+~ 5 min
+audio: 03-prompts.mp3
+The prompt is most of the result. Models read it in different ways, so write for the model you picked.
+
+## Tags or sentences
+- **Tag models** (Anima, Illustrious, NoobAI, Pony, SD 1.5): comma-separated tags the way Danbooru writes them, most important first. `1girl, long hair, ...`
+- **Sentence models** (Flux, Krea, Z-Image): plain English, like describing a photo to a friend. Tags still work, sentences work better.
+Studio warns you under the prompt when the style doesn't match the model. The **Danbooru** tab shows real tag lists you can send straight to the prompt.
+
+## Making a word count more or less
+Wrap it: `(red dress:1.3)` is stronger, `(red dress:0.7)` weaker. Stay between 0.6 and 1.4; higher burns the picture. The **Syntax** button next to the prompt inserts these for you.
+
+## Random choices
+`{red|blue|green} dress` picks one each time you generate. Any number of choices, separated by |. Good for making many different pictures from one prompt. `__hair__` picks a line from a wildcard file. This needs the Dynamic Prompts extension, which the Dynamic Prompts section can install.
+
+## Suggested tags
+Settings → Prompt has a switch, **Suggest tags from my prompt**: as you type, chips appear under the prompt with tags that usually go with the last ones you wrote. Click one to add it. It asks Danbooru, so it is off until you turn it on.
+
+## Quality tags
+Tag models want a few at the end: `masterpiece, best quality, very aesthetic, absurdres`. The Styles list keeps sets like these so you don't retype them.
+[try: Put a tag prompt in | {"prompt":"1girl, silver hair, blue eyes, smile, school uniform, cherry blossoms, outdoors, masterpiece, best quality","negative":"lowres, bad anatomy, bad hands, extra fingers, watermark"}]

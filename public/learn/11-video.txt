@@ -1,0 +1,19 @@
+# Making video
+~ 4 min
+audio: 11-video.mp3
+The **Video** mode uses Wan 2.2 to make short clips. It needs the Wan models installed; the section says which are missing.
+
+## Three ways
+- **Image to video**: drop a picture and describe the motion. The picture comes to life. Under any finished picture, **Animate** sends it here.
+- **Text to video**: a clip from the prompt alone.
+- **First + last frame**: two pictures; the clip moves from one to the other. **Last frame** under a picture sets the second one.
+
+## What to write
+Describe motion, not the scene: `she turns her head and smiles, hair moving in the wind, camera slowly pushes in`. The picture already holds the scene.
+
+## Length and speed
+Frames and frames per second set the length; the section shows the seconds. Start short (2 to 3 seconds) while you test. The speed LoRA makes clips in far fewer steps; keep it on unless you know why not.
+
+## Going on
+**Continue** under a finished clip uses its last frame as the start of the next clip, so a longer story is several clips in a row. The Gallery keeps clips with the pictures and plays them.
+[try: Open Video | {"mode":"video"}]

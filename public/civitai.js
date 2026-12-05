@@ -49,7 +49,7 @@ function setup() {
     $('#cvQuery').value = f.query; $('#cvType').value = f.type; $('#cvSort').value = f.sort; $('#cvPeriod').value = f.period;
     $$('#cvNsfw button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'all') === f.mature));
     $('#cvBlurRow').hidden = !f.mature; $('#cvBlur').checked = blurOn();
-    $('#cvNsfw').title = f.mature && !blurOn() ? 'Mature pictures are shown as they are' : 'Mature pictures stay blurred until you click them';
+    $('#cvNsfw').title = f.mature && !blurOn() ? 'NSFW: mature pictures are shown as they are' : 'SFW: no mature pictures. NSFW: everything, blurred until you click';
     baseSummary();
   };
   // Base models: tick several (CivitAI takes baseModels more than once); the ticked ones show as chips. None ticked = any.

@@ -92,10 +92,12 @@ tabs($('#cnUnits'), [...Array(CN)].map((_, i) => `Unit ${i + 1}`), n => `
   ${sw(`cn${n}Pixel`, 'Pixel perfect', 'Lets the preprocessor work at the picture\'s own size.')}
   <p class="hint">Images aren't stored in presets. In Image → Image and Inpaint, a unit without an image uses the start image.</p>`);
 const cnUnit = el => el.closest('[data-n]').dataset.n;
+let refSync = () => {}; // the Reference image section follows the last unit (below)
 function cnSetImage(n, url) {
   cnImg[n] = url; const box = $(`.cnimgs[data-n="${n}"]`), img = box.querySelector('.cnsrc');
   img.hidden = !url; if (url) img.src = url; else img.removeAttribute('src');
   box.querySelector('.cnmap').hidden = true; box.querySelector('.drop').classList.toggle('has', !!url); syncUI();
+  if (+n === CN) refSync();
 }
 function cnRead(n, file) {
   if (!file?.type.startsWith('image/')) return toast('That is not an image', 'bad');
@@ -129,6 +131,35 @@ function cnFilter(n, pickDefaults) {
   const t = cnTypes?.[$(`[data-k="cn${n}Type"]`).value], m = $(`[data-k="cn${n}Module"]`), mo = $(`[data-k="cn${n}Model"]`);
   fill(m, (t?.module_list || cnAll.module).map(x => [x]), pickDefaults ? t?.default_option : undefined);
   fill(mo, (t?.model_list || cnAll.model).map(x => [x]), pickDefaults ? t?.default_model : undefined);
+}
+// ---------- Reference image (data-sec="reference"): IP-Adapter on the last unit, in plain words ----------
+{
+  const REF = CN, k = s => `cn${REF}${s}`, drop = $('#refDrop');
+  const what = () => store.get('refWhat', 'style');
+  refSync = () => {
+    const on = !!cnImg[REF], f = readForm(); $('#refImg').hidden = !on; if (on) $('#refImg').src = cnImg[REF]; else $('#refImg').removeAttribute('src');
+    drop.classList.toggle('has', on); $('#refClear').hidden = !on;
+    $$('#refWhat button').forEach(b => b.classList.toggle('on', b.dataset.v === what()));
+    $('#refNote').textContent = !on ? '' : !f[k('Model')] || f[k('Model')] === 'None' ? 'No IP-Adapter model was found in this Forge. Put one in models\\ControlNet, press Refresh in the Model section, then choose the picture again.'
+      : `On, through ControlNet unit ${REF}: ${f[k('Module')]} · ${f[k('Model')]}. That unit's own fields can fine-tune it.`;
+  };
+  function refApply() { // the unit's fields follow the plain choices; its image is already set
+    const t = $(`[data-k="${k('Type')}"]`), type = [...t.options].map(o => o.value).find(v => /ip.?adapter/i.test(v));
+    if (type) { t.value = type; cnFilter(REF, true); }
+    const pickIn = (s, re) => { const el = $(`[data-k="${k(s)}"]`), o = [...el.options].find(o => re.test(o.value) && o.value !== 'None'); if (o) el.value = o.value; return !!o; };
+    if (what() === 'face') { if (pickIn('Model', /face/i)) pickIn('Module', /face/i); else toast('No face IP-Adapter model in this Forge: using the style one'); }
+    else if (!pickIn('Model', /ip.?adapter(?!.*face)/i)) pickIn('Model', /ip.?adapter/i);
+    writeForm({ cn: true, [k('On')]: true, [k('Weight')]: +$('#refWeight').value || 0.8, [k('Mode')]: 'Balanced', [k('Start')]: 0, [k('End')]: what() === 'style' ? 0.8 : 1 });
+    refSync();
+  }
+  const readRef = file => { if (!file?.type.startsWith('image/')) return toast('That is not an image', 'bad'); const r = new FileReader(); r.onload = () => { cnSetImage(REF, r.result); refApply(); }; r.readAsDataURL(file); };
+  $('#refFile').onchange = e => readRef(e.target.files[0]);
+  drop.addEventListener('dragover', e => e.preventDefault());
+  drop.addEventListener('drop', e => { e.preventDefault(); readRef(e.dataTransfer.files[0]); });
+  $('#refClear').onclick = () => { cnSetImage(REF, null); writeForm({ [k('On')]: false }); refSync(); };
+  $('#refWhat').onclick = e => { const b = e.target.closest('button'); if (!b) return; store.set('refWhat', b.dataset.v); if (cnImg[REF]) refApply(); else refSync(); };
+  $('#refWeight').oninput = e => { $('#refWeightOut').textContent = e.target.value; if (cnImg[REF]) writeForm({ [k('Weight')]: +e.target.value }); };
+  refSync();
 }
 function cnUnitArgs(f, n) {
   const g = k => f[`cn${n}${k}`], own = cnImg[n] || null; // no image of its own: Image → Image / Inpaint use the start image (and mask)

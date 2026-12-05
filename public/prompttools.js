@@ -116,7 +116,9 @@ function setup() {
   // ---------- tag suggestions on #prompt and #negative ([data-tags]) ----------
   const pop = $('#tagPop'), cache = new Map();
   let at = null, items = [], sel = 0, nav = false, seq = 0, timer = 0, gone = false, quiet = false; // quiet: our own input event after taking a tag; gone: no tag list (missing): stop asking
-  const on = () => store.get('tags', '1') === '1';
+  const on = () => store.get('tags', '1') === '1', enterFirst = () => store.get('tagEnter', 'arrow') === 'first'; // Settings → Prompt box
+  const drawEnter = () => $$('#sTagEnter button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'first') === enterFirst()));
+  drawEnter(); $('#sTagEnter').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { store.set('tagEnter', b.dataset.v); drawEnter(); } };
   const isOpen = () => pop.matches(':popover-open');
   function close() {
     clearTimeout(timer); seq++;
@@ -181,7 +183,7 @@ function setup() {
       const k = e.key;
       if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); nav = true; sel = (sel + (k === 'ArrowDown' ? 1 : items.length - 1)) % items.length; draw(); }
       else if (k === 'Tab' && !e.shiftKey) { e.preventDefault(); accept(sel); }
-      else if (k === 'Enter' && nav) { e.preventDefault(); accept(sel); } // Enter makes a new line unless the list was moved through
+      else if (k === 'Enter' && !e.shiftKey && (nav || enterFirst())) { e.preventDefault(); accept(sel); } // else Enter makes a new line (always with Shift)
       else if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } // not also a drawer's Esc (app.js)
       else if (/^(Arrow(Left|Right)|Home|End|Page(Up|Down)|Enter|Tab)$/.test(k)) close();
     });

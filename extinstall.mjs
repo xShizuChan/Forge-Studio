@@ -17,6 +17,13 @@ export const EXTENSIONS = {
   tagger: { name: 'WD14 Tagger', repo: 'hirorohi03/stable-diffusion-webui-wd14-tagger', about: 'looks at a picture and lists what is in it as tags',
     warn: 'Heads-up: this extension asks for an older version of a helper package (OpenCV) than this Forge uses. Forge puts its own version back every time it starts, so starting Forge can take longer while the tagger is installed. To undo, delete the folder named above and restart Forge.' },
 };
+// A GitHub repository address as the index has it → where it goes and how it is fetched; null for anything else.
+export function repoFrom(url) {
+  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(String(url || '').trim());
+  if (!m || m[1] === '.' || m[1] === '..' || m[2] === '.' || m[2] === '..') return null;
+  const repo = `${m[1]}/${m[2]}`;
+  return { repo, folder: m[2], url: `https://github.com/${repo}.git`, zipPath: `/${repo}/zip/HEAD` };
+}
 export function extInfo(id) {
   if (typeof id !== 'string' || !Object.hasOwn(EXTENSIONS, id)) return null;
   const x = EXTENSIONS[id], folder = x.repo.split('/')[1];
@@ -76,6 +83,15 @@ export function installState(forgeDir) {
 // first and are renamed into place at the end, so a failure leaves nothing behind.
 export async function installExtension(id, forgeDir) {
   const x = extInfo(id); if (!x) no('Unknown extension', 400);
+  return installRepo(x, forgeDir, id);
+}
+// One from the Extensions tab: its address must be in Forge Neo's index (checked by the route), and a GitHub one.
+export async function installFromIndex(url, forgeDir) {
+  const r = repoFrom(url), e = (index.data?.extensions || []).find(e => e.url === String(url || '').trim());
+  if (!r || !e) no('That extension is not in the list', 400);
+  return installRepo({ ...r, name: e.name }, forgeDir, e.url);
+}
+async function installRepo(x, forgeDir, id) {
   if (busy) no('Another extension is being installed: wait until it is finished');
   const ext = path.join(forgeDir, 'extensions'), dest = path.join(ext, x.folder);
   if (!fs.statSync(ext, { throwIfNoEntry: false })?.isDirectory()) no(`Forge’s folder has no extensions folder (${ext})`);
@@ -102,11 +118,38 @@ export async function installExtension(id, forgeDir) {
     }
     if (fs.existsSync(dest)) no(`${dest} appeared while installing: nothing was changed`);
     fs.renameSync(src, dest);
-    done.add(id);
+    done.add(id); if (id !== x.repo) done.add(x.url.replace(/\.git$/, ''));
     console.log(`Installed ${x.name} into ${dest} (${how})`);
     return { id, folder: dest, how };
   } finally {
     if (tmp) try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { console.error('Could not remove', tmp, e.message); }
     busy = null;
   }
+}
+
+// ---------- the Extensions tab: Forge Neo's own index (the list Forge's Extensions → Available tab loads) ----------
+const INDEX_URL = process.env.WEBUI_EXTENSIONS_INDEX || 'https://raw.githubusercontent.com/eduardoabreu81/forge-neo-extensions/main/index.json';
+const index = { data: null, at: 0 }; // kept an hour; the old copy is used when GitHub doesn't answer
+function fetchIndex() {
+  return new Promise((ok, bad) => {
+    const req = https.get(INDEX_URL, { headers: { 'user-agent': 'forge-studio', accept: 'application/json' } }, res => {
+      if (res.statusCode !== 200) { res.resume(); return bad(new Error(`GitHub answered ${res.statusCode}`)); }
+      const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => { try { ok(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { bad(new Error('The list could not be read')); } });
+    });
+    req.on('error', bad); req.setTimeout(30e3, () => req.destroy(new Error('GitHub did not answer in time')));
+  });
+}
+// { tags, dir, busy, items: [{ name, url, description, tags, stars, added, updated, folder, present, done }] }
+export async function extensionIndex(forgeDir) {
+  if (!index.data || Date.now() - index.at > 36e5) {
+    try { index.data = await fetchIndex(); index.at = Date.now(); } catch (e) { if (!index.data) no('Could not load the extension list: ' + e.message, 502); }
+  }
+  const ext = path.join(forgeDir, 'extensions'); let names = []; try { names = dirs(ext); } catch {}
+  const items = (index.data.extensions || []).map(e => {
+    const r = repoFrom(e.url); if (!r) return null; // only GitHub ones can be installed from here
+    return { name: e.name, url: e.url, description: e.description || e.github_description || '', tags: e.tags || [], stars: e.stars || 0, added: e.added || '', updated: (e.commit_time || '').slice(0, 10), folder: r.folder, present: presentAs(names, r.folder), done: done.has(e.url) };
+  }).filter(Boolean);
+  const known = new Set(items.map(i => i.present.toLowerCase()).filter(Boolean));
+  const others = names.filter(n => !known.has(n.toLowerCase()) && !n.startsWith('.')); // folders in extensions\ that are not in the list
+  return { tags: index.data.tags || {}, dir: ext, busy, items, others };
 }

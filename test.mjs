@@ -3,15 +3,24 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk } from './server.mjs';
+import { lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk } from './server.mjs';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
 import { dilate, buildMask, sketchGrow, expandPlan } from './public/inpaint.js';
-import { BUILTIN_POSES, POSE_CATS, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
+import { BUILTIN_POSES, POSE_CATS, ADULT_CAT, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
 import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize, tagsToPrompt } from './public/pnginfo.js';
 import { allowedUrl, safeName, inside, sdVersion, isMature, newerOf, checkUpdates } from './civitai.mjs';
+import { allowedUrl as dbUrl, searchFor, slimPost } from './danbooru.mjs';
+import { tagsToText, isMature as dbMature } from './public/danbooru.js';
+import { repoFrom } from './extinstall.mjs';
+import { filterExts, toggled } from './public/extbrowse.js';
+import { lastTags, rankRelated } from './public/suggest.js';
+import { recipeSteps, recipeLabel } from './public/recipe.js';
+import { splitSampler, applyPatch } from './public/modelnotes.js';
+import { notesFrom } from './civitai.mjs';
+import { parseLesson, rich } from './public/learn.js';
 import { explainError } from './public/errors.js';
 import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
 import { findLoras, setLoraWeight, removeLora, tagWord, tagInsert, tagKey, promptTags, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
@@ -126,7 +135,9 @@ assert.equal(poseForm('', 'Krea2-photo.safetensors'), 'text');
 assert.equal(poseSlot(['a, b', 'c|d', 'a, b', ' ']), '{a, b|c d}');                       // no duplicates, no stray | or {}
 assert.equal(poseSlot(['only one']), 'only one');
 assert.equal(new Set(BUILTIN_POSES.map(p => p.name)).size, BUILTIN_POSES.length);          // names are unique (ticks use them)
-assert.ok(BUILTIN_POSES.length >= 40 && BUILTIN_POSES.every(p => POSE_CATS.includes(p.cat) && p.tags && p.text && !/[{}|]/.test(p.tags + p.text)));
+assert.ok(BUILTIN_POSES.length >= 100 && BUILTIN_POSES.every(p => POSE_CATS.includes(p.cat) && p.tags && p.text && !/[{}|]/.test(p.tags + p.text)));
+assert.equal(new Set(BUILTIN_POSES.map(p => p.name)).size, BUILTIN_POSES.length, 'pose names are unique');
+assert.ok(BUILTIN_POSES.filter(p => p.cat === ADULT_CAT).length >= 10 && POSE_CATS.at(-1) === ADULT_CAT);
 const pr = 'maple, silver hair, {peace sign, v|hand on own hip, smile|arms behind back}, park';
 assert.deepEqual(findPoseSlot(pr), { start: pr.indexOf('{'), end: pr.indexOf('}') + 1, count: 3 });
 assert.equal(findPoseSlot('a {red|blue|green} dress, {cat|dog}'), null);                   // colors are not poses
@@ -920,5 +931,120 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   const cats = Object.values(scan(mdl, path.join(root, 'c.json'), [[far, 'ckpt'], [path.join(mdl, 'Lora'), 'lora']]));
   assert.deepEqual(cats.map(c => [c.kind, c.rel]).sort(), [['ckpt', path.join(far, 'a.safetensors').replace(/\\/g, '/')], ['lora', 'Lora/b.safetensors']]);
   fs.rmSync(root, { recursive: true });
+}
+// lorapick.js: a LoRA in and out of the prompt, with the tags the user chose for it
+{
+  const { hasLora, loraText, removeLoraText, loraWords, prefKey } = await import('./public/lorapick.js');
+  assert.equal(prefKey(' My LoRA '), 'my lora');
+  assert.deepEqual(loraWords({ trig: 'ganyu, blue hair\nhorns', tags: ['horns', 'bell'] }), ['ganyu', 'blue hair', 'horns', 'bell']);
+  assert.ok(hasLora('1girl, <lora:Ganyu_v2:0.8>, smile', 'ganyu_v2')); assert.ok(hasLora('<lora:ganyu_v2>', 'ganyu_v2')); assert.ok(!hasLora('<lora:ganyu_v2b:1>', 'ganyu_v2'));
+  assert.equal(loraText('ganyu_v2', 0.8), '<lora:ganyu_v2:0.8>, ');
+  assert.equal(loraText('ganyu_v2', 1, { tags: ['ganyu', 'blue hair'], extra: 'horns, bell' }), '<lora:ganyu_v2:1>, ganyu, blue hair, horns, bell, ');
+  assert.equal(removeLoraText('1girl, <lora:ganyu_v2:0.8>, ganyu, blue hair, smile', 'ganyu_v2', ['ganyu', 'blue hair']), '1girl, smile');
+  assert.equal(removeLoraText('<lora:ganyu_v2:0.8>, ganyu, smile\nmasterpiece', 'ganyu_v2', ['ganyu']), 'smile\nmasterpiece');
+  assert.equal(removeLoraText('smile, <lora:Ganyu_v2:1>', 'ganyu_v2'), 'smile'); // case apart, trailing comma gone
+  assert.equal(removeLoraText('a, (ganyu:1.2), b', 'x', ['ganyu']), 'a, (ganyu:1.2), b'); // only whole parts
+}
+// poses.js: a second click on a pose takes it out
+{
+  const { hasPiece, removePiece } = await import('./public/poses.js');
+  assert.ok(hasPiece('1girl, sitting, hands on own knees, smile', 'sitting, hands on own knees')); // every tag of the pose is there
+  assert.ok(!hasPiece('1girl, sitting, smile', 'sitting, hands on own knees'));
+  assert.ok(hasPiece('1girl, Sitting, smile', 'sitting'));
+  assert.ok(hasPiece('1girl, {sitting|standing}, smile', 'standing'));
+  assert.equal(removePiece('1girl, sitting, hands on own knees, smile', 'sitting, hands on own knees'), '1girl, smile');
+  assert.equal(removePiece('1girl, smile, standing, hand on own hip, smile', 'standing, hand on own hip, smile'), '1girl, smile'); // the user's own smile stays
+  assert.equal(removePiece('sitting, smile', 'sitting'), 'smile');
+  assert.equal(removePiece('she sits on a bench', 'she sits on a bench'), '');
+}
+// explain.js: the settings check names what spoils a picture, worst first, two at most
+{
+  const { checkSettings, WHY } = await import('./public/explain.js');
+  const ok = { arch: 'xl', checkpoint: 'wai.safetensors', cfg: 5, steps: 28, width: 832, height: 1216, hr: false, hrDenoise: 0.4, clipSkip: 2 };
+  assert.deepEqual(checkSettings(ok), []);
+  assert.deepEqual(checkSettings({ ...ok, cfg: 15 }).map(x => x.id), ['cfg']);
+  assert.deepEqual(checkSettings({ ...ok, cfg: 15 })[0].fix, { cfg: 5 });
+  assert.deepEqual(checkSettings({ ...ok, arch: 'sd', cfg: 15, width: 512, height: 768 })[0].fix, { cfg: 7 });
+  assert.deepEqual(checkSettings({ ...ok, arch: 'flux', cfg: 5 }).map(x => x.id), ['dcfg']);
+  assert.deepEqual(checkSettings({ ...ok, checkpoint: 'juggernaut-lightning.safetensors' }).map(x => x.id), ['fast']);
+  assert.deepEqual(checkSettings({ ...ok, checkpoint: 'sdxl-turbo.safetensors', steps: 6, cfg: 1.5 }), []);
+  assert.deepEqual(checkSettings({ ...ok, steps: 5 }).map(x => x.id), ['steps']);
+  assert.deepEqual(checkSettings({ ...ok, steps: 80 }).map(x => x.id), ['many']);
+  assert.deepEqual(checkSettings({ ...ok, width: 512, height: 768 })[0], { id: 'small', msg: checkSettings({ ...ok, width: 512, height: 768 })[0].msg, fix: { width: 1024, height: 1536 }, label: 'Use 1024×1536' });
+  assert.deepEqual(checkSettings({ ...ok, width: 512, height: 768 }, 'img2img'), []); // the start image sets the size
+  assert.deepEqual(checkSettings({ ...ok, arch: 'sd', width: 1024, height: 1536 })[0].fix, { width: 640, height: 960, hr: true });
+  assert.deepEqual(checkSettings({ ...ok, arch: 'sd', width: 1024, height: 1536, hr: true }), []);
+  assert.deepEqual(checkSettings({ ...ok, hr: true, hrDenoise: 0.8 }).map(x => x.id), ['hrdn']);
+  assert.deepEqual(checkSettings({ ...ok, hr: true, hrDenoise: 0.8 }, 'img2img'), []);
+  assert.deepEqual(checkSettings({ ...ok, clipSkip: 4 }).map(x => x.id), ['clip']);
+  assert.deepEqual(checkSettings({ ...ok, arch: '', cfg: 15, steps: 3, clipSkip: 5 }).map(x => x.id), ['cfg', 'steps']); // worst first, two at most
+  assert.deepEqual(checkSettings({ ...ok, cfg: 30, steps: 2 }, 'video'), []);
+  for (const [k, w] of Object.entries(WHY)) assert.ok(w.name && w.what && w.range, k);
+}
+// ---- danbooru.mjs / danbooru.js ----
+{
+  assert.equal(dbUrl('https://danbooru.donmai.us/posts.json'), true);
+  assert.equal(dbUrl('https://cdn.donmai.us/original/ab/cd/abcd.jpg'), true);
+  assert.equal(dbUrl('http://danbooru.donmai.us/x'), false, 'https only');
+  assert.equal(dbUrl('https://donmai.us.evil.com/x'), false);
+  assert.equal(dbUrl('https://evil.com/?u=danbooru.donmai.us'), false);
+  assert.equal(dbUrl('https://user@danbooru.donmai.us/x'), false);
+  assert.equal(dbUrl('nope'), false);
+  assert.deepEqual(searchFor('1girl', '', true), { tags: '1girl rating:g,s', filter: null, dropped: false });
+  assert.deepEqual(searchFor('1girl solo', 'order:score', true), { tags: '1girl solo order:score', filter: ['g', 's'], dropped: false }, 'two tags: rating filtered here');
+  assert.deepEqual(searchFor('a b c', '', false), { tags: 'a b', filter: null, dropped: true });
+  assert.equal(searchFor('', 'order:rank', false).tags, 'order:rank');
+  assert.equal(searchFor('rating:e cat', '', true).tags, 'cat rating:g,s', 'a typed rating is dropped');
+  assert.equal(searchFor('cat order:favcount', 'order:score', false).tags, 'cat order:favcount', 'the typed order wins');
+  const post = slimPost({ id: 5, preview_file_url: 'p', large_file_url: 'l', file_url: 'f', file_ext: 'png', rating: 's', image_width: 1, image_height: 2, tag_string_general: '1girl smile', tag_string_character: 'ganyu_(genshin_impact)', tag_string_copyright: '', tag_string_artist: 'a', tag_string_meta: '' });
+  assert.equal(post.video, false); assert.deepEqual(post.tags.general, ['1girl', 'smile']); assert.deepEqual(post.tags.copyright, []); assert.equal(post.sample, 'l');
+  assert.equal(slimPost({ id: 6 }), null, 'no preview: hidden post');
+  assert.equal(slimPost({ id: 7, preview_file_url: 'p', file_ext: 'mp4' }).video, true);
+  assert.equal(tagsToText(['1girl', 'long_hair', 'ganyu_(genshin_impact)', '^_^', ':d']), '1girl, long hair, ganyu \\(genshin impact\\), ^_^, :d');
+  assert.equal(dbMature({ rating: 'q' }), true); assert.equal(dbMature({ rating: 's' }), false);
+}
+// ---- extinstall.mjs repoFrom / extbrowse.js ----
+{
+  assert.deepEqual(repoFrom('https://github.com/Owner/some-ext'), { repo: 'Owner/some-ext', folder: 'some-ext', url: 'https://github.com/Owner/some-ext.git', zipPath: '/Owner/some-ext/zip/HEAD' });
+  assert.equal(repoFrom('https://github.com/Owner/some-ext.git/').folder, 'some-ext');
+  assert.equal(repoFrom('http://github.com/a/b'), null); assert.equal(repoFrom('https://git.mmaker.moe/a/b'), null);
+  assert.equal(repoFrom('https://github.com/a/b/tree/main'), null); assert.equal(repoFrom('https://github.com/../x'), null); assert.equal(repoFrom(''), null);
+  const items = [{ name: 'Beta', description: 'tags helper', folder: 'beta', tags: ['prompting'], stars: 5, updated: '2025-01-01', present: '' }, { name: 'Alpha', description: '', folder: 'alpha', tags: ['forge-neo', 'tab'], stars: 1, updated: '2024-01-01', present: 'alpha' }, { name: 'Gamma', description: 'video maker', folder: 'gamma', tags: ['animation'], stars: 9, updated: '2026-01-01', present: '' }];
+  assert.deepEqual(filterExts(items).map(x => x.name), ['Alpha', 'Gamma', 'Beta'], 'Neo first, then stars');
+  assert.deepEqual(filterExts(items, { sort: 'stars' }).map(x => x.name), ['Gamma', 'Beta', 'Alpha']);
+  assert.deepEqual(filterExts(items, { sort: 'updated' }).map(x => x.name), ['Gamma', 'Beta', 'Alpha']);
+  assert.deepEqual(filterExts(items, { show: 'in' }).map(x => x.name), ['Alpha']); assert.deepEqual(filterExts(items, { show: 'out', sort: 'name' }).map(x => x.name), ['Beta', 'Gamma']);
+  assert.deepEqual(filterExts(items, { query: 'VIDEO' }).map(x => x.name), ['Gamma']); assert.deepEqual(filterExts(items, { tag: 'tab' }).map(x => x.name), ['Alpha']);
+  assert.deepEqual(toggled(['a', 'B'], 'b', true), ['a']); assert.deepEqual(toggled(['a'], 'b', false), ['a', 'b']); assert.deepEqual(toggled(['a', 'b'], 'B', false), ['a', 'b'], 'not twice');
+}
+// ---- suggest.js ----
+{
+  assert.deepEqual(lastTags('1girl, (long hair:1.2), <lora:x:1>, ganyu \\(genshin impact\\)\nsmile'), ['long_hair', 'ganyu_(genshin_impact)', 'smile']);
+  assert.deepEqual(lastTags(''), []); assert.deepEqual(lastTags('a, b, a, c', 2), ['b', 'c'], 'repeats count once, in order');
+  const L1 = [{ t: 'blue_eyes', cat: 0, f: .5 }, { t: 'smile', cat: 0, f: .4 }, { t: 'highres', cat: 5, f: .9 }, { t: 'some_artist', cat: 1, f: .3 }];
+  const L2 = [{ t: 'blue_eyes', cat: 0, f: .2 }, { t: 'hat', cat: 0, f: .3 }];
+  assert.deepEqual(rankRelated([L1, L2], new Set(['smile'])).map(x => x.t), ['blue_eyes', 'hat'], 'summed, prompt tags and artist/meta left out');
+  assert.deepEqual(rankRelated([L1], new Set(), 1).map(x => x.t), ['blue_eyes']);
+}
+// ---- recipe.js / modelnotes.js / civitai.mjs notesFrom ----
+{
+  assert.deepEqual(recipeSteps({ recFace: true, recUp: true }), ['face', 'up']); assert.deepEqual(recipeSteps({}), []); assert.deepEqual(recipeSteps(null), []);
+  assert.equal(recipeLabel({ recHands: true, recCut: true }), 'Fix hands → Remove background');
+  assert.deepEqual(splitSampler('DPM++ 2M Karras'), { sampler: 'DPM++ 2M', scheduler: 'Karras' }); assert.deepEqual(splitSampler('Euler a'), { sampler: 'Euler a' }); assert.deepEqual(splitSampler(null), { sampler: '' });
+  assert.deepEqual(applyPatch({ sampler: 'DPM++ 2M Karras', steps: 28, cfg: 5, clip: 2 }, ['Euler a', 'DPM++ 2M'], ['Automatic', 'Karras']), { sampler: 'DPM++ 2M', scheduler: 'Karras', steps: 28, cfg: 5, clipSkip: 2 });
+  assert.deepEqual(applyPatch({ sampler: 'Weird', steps: 0, cfg: null }, ['Euler a'], []), {}, 'nothing this Forge has');
+  const v = { id: 9, modelId: 4, name: 'v2', baseModel: 'Illustrious', trainedWords: ['x'], model: { name: 'Thing' }, images: [{ meta: { sampler: 'Euler a', steps: 28, cfgScale: 5 } }, { meta: { sampler: 'Euler a', steps: 30, cfgScale: 5, 'Clip skip': 2 } }, { meta: { sampler: 'DDIM', steps: 28 } }, {}] };
+  assert.deepEqual(notesFrom(v), { name: 'Thing', version: 'v2', base: 'Illustrious', words: ['x'], url: 'https://civitai.com/models/4?modelVersionId=9', sampler: 'Euler a', steps: 28, cfg: 5, clip: 2, n: 3 });
+  assert.equal(notesFrom(null), null); assert.equal(notesFrom({}), null);
+}
+// ---- learn.js / server lessons ----
+{
+  const L = parseLesson('# Title here\n~ 3 min\naudio: a.mp3\nIntro line one\nline two\n\n## Step\n- a\n- **b**\n[try: Set it | {"steps":25,"mode":"img2img"}]\n[go: Gallery | gallery]\nimage: pic.png A caption\n[try: broken | {nope}]');
+  assert.equal(L.title, 'Title here'); assert.equal(L.minutes, '3 min'); assert.equal(L.audio, 'a.mp3');
+  assert.deepEqual(L.blocks, [{ t: 'p', text: 'Intro line one line two' }, { t: 'h', text: 'Step' }, { t: 'ul', items: ['a', '**b**'] }, { t: 'try', label: 'Set it', patch: { steps: 25, mode: 'img2img' } }, { t: 'go', label: 'Gallery', view: 'gallery' }, { t: 'img', src: 'pic.png', alt: 'A caption' }, { t: 'p', text: '[try: broken | {nope}]' }]);
+  assert.equal(rich('a **b** c', x => x.replace(/</g, '&lt;')), 'a <b>b</b> c');
+  const ls = lessons(); assert.ok(ls.length >= 10 && ls.every(l => l.file.endsWith('.txt') && l.title && l.minutes), JSON.stringify(ls.slice(0, 2)));
+  for (const l of ls) { const P = parseLesson(fs.readFileSync(path.join('public', 'learn', l.file), 'utf8')); assert.ok(P.blocks.length > 3 && P.audio, l.file); for (const b of P.blocks) if (b.t === 'try') assert.ok(Object.keys(b.patch).length, l.file); }
+  assert.deepEqual(lessons('C:\\no\\such\\folder'), []);
 }
 console.log('ok');

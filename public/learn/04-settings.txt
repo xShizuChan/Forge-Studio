@@ -1,0 +1,21 @@
+# The settings that matter
+~ 5 min
+audio: 04-settings.mp3
+Four numbers do most of the work. Each has a **?** next to it in Create with the same advice.
+
+## Steps
+How many passes the model takes. 20 to 30 is normal. Fewer is blurry; more than 40 rarely helps and takes longer. Fast models (names with Lightning, Turbo, Hyper, LCM, Schnell) want 4 to 8.
+
+## CFG
+How strictly the model follows the prompt. 4 to 7 for most models. Too high and colors burn and shapes break. Flux and Krea use **1** here and have a separate Distilled CFG instead (3 to 4). Studio checks this when you press Generate and offers a fix.
+
+## Sampler and scheduler
+The sampler is the method, the scheduler its schedule. **Euler a** with **Automatic** is a safe start everywhere. **DPM++ 2M** with **Karras** is sharper for SDXL-type models. Changing these changes the look slightly, not the content.
+
+## Size
+Models have a native size. SD 1.5: 512 × 768. SDXL / Illustrious / Anima: 832 × 1216 or 1024 × 1024. Flux: 1024 × 1024 and up. Going far above the native size gives doubled heads and extra limbs; use Hires fix or Upscale to get big instead.
+[try: Settings for an SDXL / Illustrious / Anima model | {"steps":28,"cfg":5,"sampler":"Euler a","width":832,"height":1216}]
+[try: Settings for Flux or Krea | {"steps":20,"cfg":1,"shift":3.5,"width":1024,"height":1024}]
+
+## When Studio stops you
+If a setting usually spoils the picture, a note appears when you press Generate with a **fix** button and a **Keep mine** button. Keep mine remembers that you meant it. Switch the check off in Settings → Prompt if you never want it.

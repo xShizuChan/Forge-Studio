@@ -145,6 +145,14 @@ export async function checkUpdates({ files, cache, ask, hash, wait = async () =>
 
 // ---------- what is already on disk (for "Installed ✓") ----------
 // forgeDir: a function (Forge's folder is a setting that can change while Studio runs), read on every use.
+// What a checkpoint's CivitAI page says, in short (the Model section's "CivitAI notes" button): the settings the creator's sample
+// pictures used most, the base model and the trigger words. Pure: test.mjs.
+export function notesFrom(v) {
+  if (!v?.id) return null;
+  const top = k => { const m = new Map(); for (const im of v.images || []) { const x = im.meta?.[k]; if (x == null || x === '') continue; m.set(String(x), (m.get(String(x)) || 0) + 1); } return [...m].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null; };
+  return { name: v.model?.name || '', version: v.name || '', base: v.baseModel || '', words: v.trainedWords || [], url: `https://civitai.com/models/${v.modelId}?modelVersionId=${v.id}`,
+    sampler: top('sampler'), steps: +top('steps') || null, cfg: +top('cfgScale') || null, clip: +top('Clip skip') || null, n: (v.images || []).filter(i => i.meta).length };
+}
 export function setup({ forgeDir, forge, getKey, listModels = async () => [], canAuto = () => false, incognito = () => false, cacheFile }) {
   const dirOf = sub => sub === 'wildcards' ? path.join(forgeDir(), 'extensions', 'sd-dynamic-prompts', 'wildcards') : path.join(forgeDir(), 'models', sub);
   let disk = null;
@@ -341,6 +349,10 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       return { images: (v.images || []).filter(i => mature || !isMature(i)).map(i => ({ ...slimImg(i), meta: i.meta || null })) };
     }
     if (p === 'enums') return cached(`${API}enums`, 864e5);
+    if (p === 'notes') { // a checkpoint by its hash (modelnotes.js); null when CivitAI has no such file
+      const h = String(url.searchParams.get('hash') || '').replace(/[^0-9a-f]/gi, ''); if (h.length < 8) return { none: true };
+      try { return notesFrom(await cached(`${API}model-versions/by-hash/${h}`, 864e5)) || { none: true }; } catch (e) { if (/\b404\b|not found/i.test(e.message)) return { none: true }; throw e; }
+    }
     if (p === 'downloads' && req.method === 'GET') return [...jobs.values()].map(view);
     if (p === 'download' && req.method === 'POST') return start(JSON.parse(body));
     if (p === 'cancel' && req.method === 'POST') { cancel(JSON.parse(body).id); return { ok: true }; }

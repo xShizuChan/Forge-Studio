@@ -1,0 +1,17 @@
+# Seeds and variations
+~ 3 min
+audio: 05-seeds.mp3
+The seed is the random starting point. Same prompt, same settings, same seed: the same picture. Change one word and you see exactly what that word did.
+
+## Using a seed
+The **Seed** box is empty by default, which means a new random seed each time. Under a picture you like, **Use seed** puts its seed in the box. The dice button empties it again. The Gallery's right-click menu has **Use its prompt and seed** for any older picture.
+
+## Variations
+- **4 variations** under a picture makes four close siblings: same seed, a little noise mixed in.
+- **Vary → Subtle** redraws the picture lightly; **Strong** keeps the idea and redraws freely; **Remix** opens Image → Image with everything loaded so you can change the prompt.
+- **Variation strength** in the Seed section does the same by hand: 0.1 is a nudge, 0.5 is a different picture.
+[try: A fixed seed to experiment with | {"seed":12345}]
+
+## Reading a picture's settings
+Drop any picture made by Studio or Forge into **PNG info** and you get its prompt, seed and settings, with a button that loads them into Create.
+[go: Open PNG info | pnginfo]

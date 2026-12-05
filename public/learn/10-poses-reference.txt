@@ -1,0 +1,17 @@
+# Poses and reference pictures
+~ 5 min
+audio: 10-poses-reference.mp3
+Words place a character roughly. For an exact pose or an exact look, give the model a picture to follow.
+
+## The pose library
+**Poses…** under the prompt opens a library of poses written as tags or as sentences (it picks the form your model wants). Click one and it goes into the prompt; click again to take it out. Tick several and **make a random slot**: each picture gets one of them. The **SFW / NSFW** switch at the top shows or hides the spicy ones. Your own poses can be added and edited.
+
+## Copy a pose from a picture
+**Use in → Pose** under any picture (or the **Copy from a picture** tab in Poses) reads the skeleton out of it with ControlNet's OpenPose and makes the next picture stand the same way. You can also draw a skeleton by hand.
+
+## ControlNet
+The **ControlNet** section (Advanced) is the general tool: a picture guides the result by its pose, its edges or its depth. Pick a type, drop a picture, generate. Needs a ControlNet model made for your model's type.
+
+## Reference image
+The **Reference image** section is ControlNet's IP-Adapter in plain words: drop a picture, choose **Style** or **Face**, set how strongly. The new picture borrows that picture's look, or that face. Needs an IP-Adapter model in Forge's ControlNet folder; the CivitAI tab finds them.
+[go: Open Create | create]

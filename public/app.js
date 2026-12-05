@@ -14,7 +14,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const dur = ms => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 const fileName = f => f.split(/[\\/]/).pop();
 
-let D = { settings: {}, presets: [], prompts: [], history: [], modelTags: {}, folders: { presets: [], prompts: [] }, characters: [] }; // studio-data.json
+let D = { settings: {}, presets: [], prompts: [], history: [], modelTags: {}, folders: { presets: [], prompts: [] }, characters: [], loraPrefs: {} }; // studio-data.json
 // from Forge (net: sidecar .json + preview per model file; cats: what each model file is for; both from server.mjs)
 let lists = { modules: [], models: [], loras: [], ups: [], net: {}, cats: {} }; // ups: Forge's upscaler names (Upscale)
 let forgeOpts = {};               // Forge's settings: holds its per-model-type presets (anima_t2i_step, forge_checkpoint_anima, …)
@@ -60,7 +60,7 @@ async function persistNow(...keys) {
 }
 // The page's copy of the shared collections, from the server (history stays as it is in this tab).
 function takeData(d) {
-  for (const k of ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'albums', 'rev', 'boot']) D[k] = d[k];
+  for (const k of ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'albums', 'rev', 'boot']) D[k] = d[k];
   setIncog(d.incognito); applyBackground();
   if (selPreset >= D.presets.length) selPreset = null; if (selPrompt >= D.prompts.length) selPrompt = null;
   renderPresets(); renderPrompts(); window.Cards?.render(); syncAutoSave(); window.Poses?.refresh?.(); drawModelLists();
@@ -952,16 +952,22 @@ function renderNet() {
   const shown = netCat === 'all' ? found : found.filter(it => netCat === 'new' ? it.upd : it.cat.arch === netCat), all = netTab === 'lora' ? lists.loras.length : lists.models.length, cur = $('#checkpoint').value;
   const groups = netCat === 'all' && catsKnown() ? catGroups(shown.map(it => ({ ...it, label: it.name }))) : [['', shown]];
   netShown = groups.flatMap(g => g[1]); let i = 0;
-  const card = it => `<div class="netitem"><button class="netcard${it.value && it.value === cur ? ' on' : ''}" data-i="${i++}">` +
-    `<span class="netthumb" style="--h:${hue(it.name)}"><b>${esc(initials(it.name))}</b>${it.preview ? `<img loading="lazy" src="/studio/thumb?path=${encodeURIComponent(it.preview)}&v=${it.pv || 0}" alt="">` : ''}</span>` +
-    `<span class="netbody"><b>${esc(it.name)}</b>` +
-    `<span class="hint">${esc([it.cat.sub, it.weight && `suggested weight ${it.weight}`].filter(Boolean).join(' · '))}</span>` +
-    (it.trig ? `<span class="trig">${esc(it.trig)}</span>` : it.tags.length ? `<span class="hint" title="Most common tags in its training pictures">trained on: ${esc(it.tags.join(', '))}</span>` : '') +
+  const LP = window.LoraPick, inPrompt = it => netTab === 'lora' && LP?.hasLora($('#prompt').value, it.name), pref = it => netTab === 'lora' && LP ? LP.pref(it) : {};
+  const adds = it => { const p = pref(it), t = [...(p.tags || []), ...(p.extra ? [p.extra] : [])]; return t.length ? `<span class="hint adds">adds: ${esc(t.join(', '))}</span>` : ''; };
+  const card = it => `<div class="netitem"><button class="netcard${(it.value && it.value === cur) || inPrompt(it) ? ' on' : ''}" data-i="${i++}" title="${inPrompt(it) ? 'In the prompt: click to take it out' : ''}">` +
+    `<span class="netthumb" style="--h:${hue(it.name)}"><b>${esc(initials(it.name))}</b>${it.preview ? `<img loading="lazy" src="/studio/thumb?path=${encodeURIComponent(it.preview)}&v=${it.pv || 0}" alt="">` : ''}${inPrompt(it) ? `<span class="netin">${icon('check')} In prompt</span>` : ''}</span>` +
+    `<span class="netbody"><b>${esc(pref(it).name || it.name)}</b>` +
+    `<span class="hint">${esc([it.cat.sub, (pref(it).weight || it.weight) && `weight ${pref(it).weight || it.weight}`].filter(Boolean).join(' · '))}</span>` +
+    (it.trig ? `<span class="trig">${esc(it.trig)}</span>` : it.tags.length ? `<span class="hint" title="Most common tags in its training pictures">trained on: ${esc(it.tags.join(', '))}</span>` : '') + adds(it) +
     (it.desc ? `<span class="hint desc">${esc(it.desc)}</span>` : '') + '</span></button>' + (it.cat.rel ? catSelect(it.cat, 'netcat') : '') +
+    (netTab === 'lora' ? `<button class="mini netedit" data-edit="${i - 1}" title="Name, weight and which tags go in with it">${icon('edit')}</button>` : '') +
     (it.upd ? `<button class="netnew" data-civ="${+it.upd.modelId}" title="${esc(`${it.upd.name} has a newer version on CivitAI: ${it.upd.latest.name}. Click to see it.`)}">New version</button>` : '') + '</div>';
   $('#netGrid').innerHTML = groups.map(([h, list]) => (h ? `<h3 class="nethead">${esc(h)} <span class="hint">${list.length}</span></h3>` : '') + list.map(card).join('')).join('')
-    || `<div class="empty"><b>${all ? 'Nothing matches that' : 'Waiting for Forge…'}</b><span>${all ? 'Try another word.' : 'The list loads once Forge is connected.'}</span></div>`;
-  $('#netFoot').textContent = netTab === 'lora' ? 'Click to add it at the cursor in the prompt, with its trigger words. The type in the corner was read from the file: change it if it is wrong. Previews: a picture named like the LoRA (name.png or name.preview.png) next to it in Forge\'s Lora folder.'
+    || (all ? '<div class="empty"><b>Nothing matches that</b><span>Try another word.</span></div>'
+      : !forgeUp ? '<div class="empty"><b>Waiting for Forge…</b><span>The list loads once Forge is connected.</span></div>'
+      : netTab === 'lora' ? `<div class="empty"><b>No LoRAs yet</b><span>A LoRA teaches a model one character, style or outfit. They go in Forge's models\\Lora folder; the CivitAI tab downloads them straight there.</span><button class="primary sm" data-go="civitai">Find LoRAs on CivitAI</button></div>`
+      : `<div class="empty"><b>No checkpoints yet</b><span>A checkpoint is the main model. They go in Forge's models\\Stable-diffusion folder; the CivitAI tab downloads them straight there.</span><button class="primary sm" data-go="civitai">Find models on CivitAI</button></div>`);
+  $('#netFoot').textContent = netTab === 'lora' ? 'Click to add it at the cursor in the prompt; click it again to take it out. Its trigger words are shown but not added until you pick them with the pencil, where its name and weight are too. The type in the corner was read from the file: change it if it is wrong. Previews: a picture named like the LoRA (name.png or name.preview.png) next to it in Forge\'s Lora folder.'
     : 'Click to use that checkpoint. The type in the corner was read from the file: change it if it is wrong. Previews: name.png or name.preview.png next to it in Forge\'s Stable-diffusion folder.';
 }
 function openNet(tab) {
@@ -982,19 +988,17 @@ $('#netAuto').onclick = () => netW('');
 $('#netGrid').addEventListener('error', e => e.target.tagName === 'IMG' && e.target.remove(), true); // no preview after all: keep the initials
 $('#netGrid').onchange = e => { const s = e.target.closest('.netcat'); if (s) setTags([[s.dataset.rel, s.value]]).then(ok => ok && toast(`${fileName(s.dataset.rel)}: ${s.value === 'skip' ? 'left unsorted' : s.value ? archLabel(s.value) : 'type found automatically'}`)); };
 $('#netGrid').onclick = e => {
+  if (e.target.closest('[data-go="civitai"]')) { $('#netDlg').close(); return show('civitai'); }
   const c = e.target.closest('[data-civ]'); if (c) { $('#netDlg').close(); return window.Civitai.openId(+c.dataset.civ); }
+  const ed = e.target.closest('[data-edit]'); if (ed) return window.LoraPick.edit(netShown[+ed.dataset.edit]);
   const b = e.target.closest('.netcard'); if (!b) return;
   const it = netShown[+b.dataset.i];
+  if (netTab === 'lora') return window.LoraPick.pick(it); // lorapick.js: add, or take out again
   if (netTab === 'ckpt') {
     window.Undo?.mark(`Picked checkpoint ${it.name}`);
     writeForm({ checkpoint: it.value, ...(Array.isArray(it.vaeTe) && it.vaeTe.length && { modules: it.vaeTe.map(fileName) }) });
     $('#netDlg').close(); return toast(`Checkpoint: ${it.name.replace(/\.[^.]+$/, '')}`);
   }
-  const w = $('#netWeight').value === '' ? it.weight || 1 : +$('#netWeight').value;
-  window.Undo?.mark(`Added LoRA ${it.name}`);
-  insertAt($('#prompt'), `<lora:${it.name}:${w}>, ${it.trig ? it.trig.replace(/[,\s]*$/, ', ') : ''}`);
-  if (it.neg && !$('#negative').value.includes(it.neg)) { const n = $('#negative'); n.value = n.value.replace(/[,\s]*$/, n.value.trim() ? ', ' : '') + it.neg; remember(); }
-  toast(`Added ${it.name} (weight ${w})`);
 };
 
 // ---------- generate ----------
@@ -1115,7 +1119,7 @@ async function run(job) {
         if (isVid(en) && !stopReq) window.Video.done(en.secs);
       }
       if (fix) break; // job.done stays: this picture is made again once Forge is back
-      if (!stopReq) job.onDone?.(entries, job); // stopped or skipped: what Forge sent back is a cut-off picture
+      if (!stopReq) { job.onDone?.(entries, job); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
     }
     if (fix) { // the job waits at the front; the queue goes on when Forge is back (setForge → pump)
       msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);
@@ -1136,6 +1140,19 @@ async function run(job) {
     document.title = 'Forge Studio'; status(msg); if (!queue.length) announce(msg); // chime once, when the queue runs empty
     pump();
   }
+}
+// Recipes (recipe.js, the "Then" boxes under Generate): after a new picture, the ticked steps run on it in turn, each on the
+// picture the step before it made (or the same one, when a fix found nothing). Follow-up jobs (fixes, upscales) never start more.
+function recipeAfter(job, entries) {
+  if (job.kind !== 'gen' || job.body?.from || !job.form) return; // upscales, cutouts and fixes never start more
+  const steps = window.Recipe?.steps(job.form) || []; if (!steps.length) return;
+  for (const en of entries) if (!isVid(en) && !en.error) recipeOn(en, steps);
+}
+function recipeOn(en, steps) {
+  const [s, ...rest] = steps, then = rest.length ? ens => recipeOn(ens?.[0] || en, rest) : undefined;
+  if (s === 'up') return upscaleJob(en, undefined, then);
+  if (s === 'cut') return cutJob(en, undefined, then);
+  return fix(en, s, then);
 }
 // The one place that sets Generate, + Queue, Stop and the queue button.
 function syncDock() {
@@ -1203,12 +1220,12 @@ function upChoice() {
   return { name: want && ups.includes(want) ? want : ok(hr) ? hr : ups.find(v => !/^(None|Lanczos|Nearest)$/i.test(v)) || ups.find(v => v !== 'None'), scale: UP_SCALES.includes(s) ? s : 2 };
 }
 const upSize = (h, s) => { const [w, hh] = dims(h); return [w, hh, Math.round(w * s), Math.round(hh * s)]; };
-function upscaleJob(h, c = upChoice()) {
+function upscaleJob(h, c = upChoice(), then) {
   if (!canUpscale(h)) return;
   if (!c.name) return toast('Wait until Forge is connected: its list of upscalers is not loaded yet');
   const [, , W, H] = upSize(h, c.scale); if (W * H > UP_MAX) return toast(UP_BIG, 'bad');
   const job = { id: ++qid, kind: 'upscale', url: '/studio/upscale', body: { file: h.file, time: h.time, scale: c.scale, upscaler: c.name, priv: incog || !!h.incog },
-    count: 1, per: 0, seed: -1, what: 'Upscale', done: 0, thumb: stillUrl(h), label: `Upscale ×${c.scale} · ${W} × ${H} · ${c.name}` };
+    count: 1, per: 0, seed: -1, what: 'Upscale', done: 0, thumb: stillUrl(h), label: `Upscale ×${c.scale} · ${W} × ${H} · ${c.name}`, onDone: then };
   start(job); if (running === job) toast(`Upscaling with ${c.name}…`);
 }
 // The Upscale buttons say the scale one click uses; ▾ (pvUpMore / lbUpMore) opens #upMenu to pick the upscaler and scale.
@@ -1240,10 +1257,10 @@ $('#pvUpMore').onclick = e => openUp(e.currentTarget, shown);
 // Remove background (server.mjs cutout → Forge's Rembg extension): a new see-through PNG; ▾ (cutMenu) picks the model, per browser.
 const CUT_MODELS = [['isnet-anime', 'Anime pictures'], ['u2net_human_seg', 'Photos of people'], ['isnet-general-use', 'Anything else'], ['u2net', 'Anything else (older model)']];
 const cutModel = () => { const m = store.get('cutModel'); return CUT_MODELS.some(x => x[0] === m) ? m : 'isnet-anime'; };
-function cutJob(h, model = cutModel()) {
+function cutJob(h, model = cutModel(), then) {
   if (!canUpscale(h)) return;
   const job = { id: ++qid, kind: 'upscale', busy: 'Removing background…', url: '/studio/rembg', body: { file: h.file, time: h.time, model, priv: incog || !!h.incog },
-    count: 1, per: 0, seed: -1, what: 'Cutout', done: 0, thumb: stillUrl(h), label: `Remove background · ${CUT_MODELS.find(x => x[0] === model)[1].toLowerCase()}` };
+    count: 1, per: 0, seed: -1, what: 'Cutout', done: 0, thumb: stillUrl(h), label: `Remove background · ${CUT_MODELS.find(x => x[0] === model)[1].toLowerCase()}`, onDone: then };
   start(job); if (running === job) toast('Removing the background…');
 }
 async function openCut(btn, h) {
@@ -1290,7 +1307,7 @@ async function vary(h, kind) {
 }
 // Fix face / hands: ADetailer on the picture as it is (its "Skip img2img": nothing else is redrawn), with the ADetailer tab's settings
 // from the form and the picture's own settings and prompt, a new seed each press. A new picture (server.mjs generate: from); the source stays.
-async function fix(h, what) {
+async function fix(h, what, then) {
   if (!canRedo(h)) return;
   if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
   let src; try { src = await window.Inpaint.read(stillUrl(h)); } catch { return toast('Could not read that picture', 'bad'); }
@@ -1306,7 +1323,7 @@ async function fix(h, what) {
   job.body.from = { file: h.file, time: h.time, what: face ? 'face' : 'hands' };
   job.body.priv = incog || !!h.incog; // as variations()
   Object.assign(job, { per: 0, thumb: stillUrl(h), label: `Fix ${face ? 'face' : 'hands'} · ${prompt.slice(0, 60)}`,
-    onDone: en => { if (!en.length) toast(face ? 'No face was found in this picture, so nothing was changed' : 'No hands were found in this picture, so nothing was changed'); } });
+    onDone: (en, job) => { if (!en.length) toast(face ? 'No face was found in this picture, so nothing was changed' : 'No hands were found in this picture, so nothing was changed'); then?.(en, job); } });
   start(job);
 }
 // Finish: a draft made again in full: the form it was made with (h.draft over the page's defaults), its seed and its prompt as
@@ -1449,7 +1466,7 @@ function drawPreview() {
   if (isVid(en) && vid.dataset.file !== en.file) { vid.dataset.file = en.file; vid.poster = stillUrl(en); vid.src = imgUrl(en.file, en.time); }
   img.classList.toggle('cut', !!en?.cutout); img.hidden = isVid(en); vid.hidden = !isVid(en); if (!isVid(en) && vid.dataset.file) { vid.dataset.file = ''; vid.removeAttribute('src'); vid.load(); }
   $('#previewBadge').hidden = !uns && !en?.incog; $('#previewBadge').textContent = en?.incog ? 'Incognito' : 'Unsaved'; $('#previewBadge').classList.toggle('incog', !!en?.incog);
-  $('#pvSave').hidden = !uns; $('#pvSend').hidden = !en; $('#pvVaryRow').hidden = $('#pvFixRow').hidden = !canRedo(en); $('#pvVary').hidden = !canVary(en); $('#pvFinish').hidden = !canFinish(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en); $('#pvSend [data-send="expand"]').hidden = isVid(en); upLabel();
+  $('#pvSave').hidden = !uns; $('#pvFull').hidden = !en; $('#pvSend').hidden = !en; $('#pvVaryRow').hidden = $('#pvFixRow').hidden = !canRedo(en); $('#pvVary').hidden = !canVary(en); $('#pvFinish').hidden = !canFinish(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en); $('#pvSend [data-send="expand"]').hidden = isVid(en); upLabel();
   $('#pvSaveAll').hidden = n < (uns ? 2 : 1); $('#pvSaveAll').textContent = `Save all unsaved (${n})`;
   const ng = unsaved().filter(h => !isVid(h)).length; $('#pvGrid').hidden = ng < 2; $('#pvGrid').textContent = `Save as grid (${ng})`;
   $('#pvClearUnsaved').hidden = !n; $('#pvClearUnsaved').textContent = `Delete unsaved (${n})…`;
@@ -1639,7 +1656,8 @@ function renderGallery() {
   const nf = window.GalFilter.active(gF); $('#gEmptyClear').hidden = !nf;
   $('#gEmptyTitle').textContent = q ? 'Nothing matches that' : nf ? 'No pictures match those filters' : gFilter === 'fav' ? 'No favorites yet' : gFilter === 'video' ? 'No videos yet' : gAlbum ? 'This album is empty' : 'Nothing here yet';
   $('#gEmptyText').textContent = q ? 'Try a different word, or clear the search.' : nf ? 'Change the filters, or clear them to see everything again.' : gFilter === 'fav' ? 'Press the heart on an image to keep it here.'
-    : gFilter === 'video' ? 'Make one in Create → Video, or press “Animate” under a picture.' : gAlbum ? `Press Select, pick pictures, then Album… → Add to “${gAlbum}”.` : 'Images you generate will land here.';
+    : gFilter === 'video' ? 'Make one in Create → Video, or press “Animate” under a picture.' : gAlbum ? `Press Select, pick pictures, then Album… → Add to “${gAlbum}”.` : 'Every picture you make lands here, newest first. Right-click one for everything you can do with it.';
+  $('#gEmptyGo').hidden = !!(q || nf || gAlbum || ['fav', 'video'].includes(gFilter));
   drawAlbums(); drawSel();
   if (document.activeElement !== $('#gSize')) $('#gSize').value = parseInt(getComputedStyle($('#grid')).getPropertyValue('--gh')) || 250; // the stored size, or the default for this width
 }
@@ -1871,10 +1889,40 @@ $('#grid').onclick = e => {
   if (!h) return renderGallery(); // a stale tile (e.g. "Today" past midnight): draw again
   if (gSelMode) pick(items, +fg.dataset.i, e.shiftKey); else if (heart) toggleFav(h, heart); else openLb(h);
 };
+// Right-click a picture: one menu with everything the open image offers, without opening it.
+$('#grid').addEventListener('contextmenu', e => {
+  const fg = e.target.closest('figure'); if (!fg || gSelMode) return;
+  const h = galleryItems()[+fg.dataset.i]; if (!h) return;
+  e.preventDefault(); galMenu(h, e.clientX, e.clientY);
+});
+function galMenu(h, x, y) {
+  const m = $('#galMenu'), vid = isVid(h), row = (act, label, hint = '') => `<button data-act="${act}">${label}${hint ? `<span class="hint">${hint}</span>` : ''}</button>`;
+  m.pic = h;
+  m.innerHTML = `<h3>${esc(modeName(h) || MODES[h.mode] || 'Picture')} · seed ${esc(h.seed)}</h3>` + row('open', 'Open') + row('fav', h.fav ? 'Unfavorite' : 'Favorite') +
+    (h.saved === false && !h.incog ? row('save', 'Save', 'to your folder') : '') + row('use', 'Use its prompt') + row('seed', 'Use its prompt and seed') + row('copy', 'Copy the prompt') +
+    (vid ? '' : row('img2img', 'Image → Image', 'as the start image') + row('inpaint', 'Inpaint') + row('video', 'Animate')) +
+    (h.saved === false ? '' : row('folder', 'Show in its folder')) + row('delete', 'Delete', h.saved === false ? 'gone for good' : 'to the Recycle Bin');
+  m.showPopover();
+  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px';
+}
+$('#galMenu').onclick = async e => {
+  const b = e.target.closest('[data-act]'), h = $('#galMenu').pic; if (!b || !h) return;
+  $('#galMenu').hidePopover(); const act = b.dataset.act;
+  if (act === 'open') return openLb(h);
+  if (act === 'fav') return toggleFav(h);
+  if (act === 'save') return saveImage(h);
+  if (act === 'copy') return copy(h.prompt, 'Prompt');
+  if (act === 'folder') return api('/studio/open', { method: 'POST', body: { file: h.file } });
+  if (act === 'delete') return deletePicture(h);
+  if (act === 'use' || act === 'seed') { window.Undo?.mark('Used a gallery picture’s prompt'); writeForm({ prompt: h.prompt, negative: h.negative, ...(act === 'seed' && { seed: h.seed }) }); show('create'); return toast(act === 'seed' ? 'Prompt and seed loaded' : 'Prompt loaded'); }
+  show('create'); setMode(act); if (act === 'video') window.Video.wantImage();
+  await window.Inpaint.setImage(stillUrl(h)); $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); toast(`Start image set: ${MODES[act]}`);
+};
 $$('[data-filter]').forEach(b => b.onclick = () => { setGFilter(b.dataset.filter); renderGallery(); });
 $('#gSearch').oninput = renderGallery;
 $('#gSaveAll').onclick = saveAll;
 $('#gOpen').onclick = $('#sOpen').onclick = () => api('/studio/open', { method: 'POST', body: {} });
+$('#gEmptyGo').onclick = () => { show('create'); $('#prompt').focus(); };
 // Import (server.mjs importFolder): counted first (dry), then added where they are. The new entries join the history by their time.
 $('#gImport').onclick = async () => {
   if (incog) return toast('Importing is off while incognito: the pictures would be kept', 'bad');
@@ -1980,15 +2028,44 @@ $('#lbPrev').onclick = () => lbStep(-1);
 $('#lbNext').onclick = () => lbStep(1);
 $('#lbUse').onclick = () => { const h = lbItems[lbIndex]; window.Undo?.mark('Used a gallery picture’s prompt'); writeForm({ prompt: h.prompt, negative: h.negative }); $('#lightbox').close(); show('create'); toast('Prompt loaded'); };
 $('#lbSeed').onclick = () => { const h = lbItems[lbIndex]; window.Undo?.mark('Used a gallery picture’s prompt and seed'); writeForm({ prompt: h.prompt, negative: h.negative, seed: h.seed }); $('#lightbox').close(); show('create'); toast('Prompt and seed loaded'); };
+// The open picture is gone from the gallery: show the next one, or close when it was the last
+function lbGone(h) {
+  lbItems = lbItems.filter(x => x !== h);
+  if (!lbItems.length) $('#lightbox').close(); else { lbIndex = Math.min(lbIndex, lbItems.length - 1); drawLb(); }
+  drawImages();
+}
+// Delete: the file too (Recycle Bin for a saved one, like the gallery's Delete), so nothing has to be deleted twice
+// Delete one picture (the open image's Delete, the gallery's right-click menu): asks, then the file goes to the Recycle Bin. → true when gone.
+async function deletePicture(h) {
+  const temp = h.saved === false;
+  if (!await ask(temp ? 'Delete this unsaved picture? It was never saved to your folder, so it will be gone for good.'
+    : 'Delete this picture? Its file moves to the Windows Recycle Bin, where you can put it back. Files on a USB stick or network drive have no Recycle Bin, so those are left alone.', { danger: true })) return false;
+  const r = await bulk('recycle', [h]); if (!r) return false;
+  if (r.failed.length) { toast(`Not deleted: ${someNames(r.failed)}${r.why ? ` (${r.why})` : ''}`, 'bad'); return false; }
+  dropGone(r.gone); toast(temp ? 'Deleted' : 'Deleted: it is in the Recycle Bin'); return true;
+}
 $('#lbForget').onclick = async () => {
   const h = lbItems[lbIndex];
-  if (!await (h.saved === false
-    ? ask('Delete this unsaved image? It was never saved to your folder, so it will be gone for good.', { danger: true })
-    : ask('Remove this image from the gallery? The file stays in your folder.', { ok: 'Remove' }))) return;
+  if (await deletePicture(h)) lbGone(h);
+};
+$('#lbUnlist').onclick = async () => {
+  const h = lbItems[lbIndex];
+  if (!await ask('Remove this picture from the gallery only? The file stays in your folder.', { ok: 'Remove' })) return;
   D.history = D.history.filter(x => x !== h); stripItems = stripItems.filter(x => x !== h); if (shown === h) shown = stripItems[0] || null;
   await api('/studio/forget', { method: 'POST', body: { file: h.file, time: h.time } });
-  $('#lightbox').close(); drawImages();
+  lbGone(h);
 };
+// Fullscreen: only the picture, the arrows and the count; Enter or a double-click toggles it, Esc leaves it (and a second Esc closes)
+function lbFull(on = $('#lightbox').dataset.full === undefined) {
+  const d = $('#lightbox'); d.toggleAttribute('data-full', on); $('#lbFull').title = on ? 'Back to the normal view  ( Enter )' : 'Fullscreen  ( Enter )';
+  try { if (on && !document.fullscreenElement) d.requestFullscreen?.().catch(() => {}); else if (!on && document.fullscreenElement === d) document.exitFullscreen(); } catch {}
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && $('#lightbox').dataset.full !== undefined) lbFull(false); });
+$('#lightbox').addEventListener('close', () => { if ($('#lightbox').dataset.full !== undefined) lbFull(false); });
+$('#lbFull').onclick = () => lbFull();
+$('#lbImg').ondblclick = $('#lbVid').ondblclick = () => lbFull();
+$('#pvFull').onclick = () => { if (shown) { openLb(shown, D.history); lbFull(true); } };
+$('#previewImg').ondblclick = $('#previewVid').ondblclick = () => $('#pvFull').click();
 
 // ---------- incognito: the server keeps settings and new pictures in memory (server.mjs), store keeps its writes in mem ----------
 // Switching never touches the form: what is on screen stays, in both directions.
@@ -2475,11 +2552,11 @@ function revealSec(id) {
 
 // ---------- views, themes, dialogs, keyboard ----------
 function show(v) {
-  if (!['create', 'gallery', 'settings', 'pnginfo', 'cutout', 'civitai'].includes(v)) v = 'create';
+  if (!['create', 'gallery', 'settings', 'pnginfo', 'cutout', 'civitai', 'danbooru', 'extbrowse', 'learn'].includes(v)) v = 'create';
   setDrawer('');
   $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
-  if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown();
+  if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown(); if (v === 'danbooru') window.Danbooru?.shown(); if (v === 'extbrowse') window.ExtBrowse?.shown(); if (v === 'learn') window.Learn?.shown();
   store.set('view', v);
 }
 $$('nav button').forEach(b => b.onclick = () => show(b.dataset.view));
@@ -2545,16 +2622,18 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && document.documentElement.dataset.drawer && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setDrawer('');
   if (e.key === 'Escape' && gSelMode && $('#gallery').classList.contains('on') && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setSelMode(false);
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select')) return;
-  const k = e.key.toLowerCase(), view = /^[1-5]$/.test(k) && $$('nav button')[k - 1]?.dataset.view; // 1-5 follow the tabs
+  const k = e.key.toLowerCase(), view = /^[1-9]$/.test(k) && $$('nav button')[k - 1]?.dataset.view; // 1-9 follow the tabs
   let hit = true;
   if (cull && $('#lightbox').open && !$('#cullDlg').open && !$('#askDlg').open) { const b = { k: '#cullKeep', arrowup: '#cullKeep', x: '#cullReject', arrowdown: '#cullReject', delete: '#cullReject', z: '#cullUndo', backspace: '#cullUndo', arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav' }[k]; if (b) $(b).click(); else hit = false; }
-  else if ($('#lightbox').open) { const b = { arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav', c: '#lbCopy' }[k]; if (b) $(b).click(); else hit = false; }
+  else if ($('#lightbox').open) { const b = { arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav', c: '#lbCopy', enter: '#lbFull', delete: '#lbForget' }[k]; if (b && !(k === 'enter' && e.target.closest('button, a, summary'))) $(b).click(); else hit = false; } // Enter on a focused button presses that button
   else if ($('dialog[open]')) hit = false;
   else if (view) show(view);
   else if ((k === 'arrowleft' || k === 'arrowright') && $('#create').classList.contains('on')) stepPreview(k === 'arrowleft' ? -1 : 1);
   else if (k === '/') {
     const gal = $('#gallery').classList.contains('on');
     if ($('#civitai').classList.contains('on')) return e.preventDefault(), $('#cvQuery').focus();
+    if ($('#danbooru').classList.contains('on')) return e.preventDefault(), $('#dbQuery').focus();
+    if ($('#extbrowse').classList.contains('on')) return e.preventDefault(), $('#exQuery').focus();
     if (!gal) { show('create'); if (PINNED.matches ? document.documentElement.dataset.lib === 'off' : !drawerIs('lib')) $('#libToggle').click(); }
     $(gal ? '#gSearch' : '#promptSearch').focus();
   }

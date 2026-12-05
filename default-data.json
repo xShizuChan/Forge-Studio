@@ -69,5 +69,6 @@
     "presets": [],
     "prompts": []
   },
-  "characters": []
+  "characters": [],
+  "loraPrefs": {}
 }

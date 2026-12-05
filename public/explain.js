@@ -1,0 +1,150 @@
+// Explain: a small "?" next to a setting opens one shared popover with what it does, the usual range and a Try button
+// (#whyPop). The Syntax menu (#syntaxPop) inserts prompt syntax at the caret. The settings check (#checkNote) looks at the
+// form when Generate or + Queue is pressed and names the one or two things that usually spoil a picture, each with a fix.
+// A module loaded after app.js; uses its helpers ($, $$, esc, readForm, writeForm, placePop, toast, store, mode).
+// checkSettings() is pure (test.mjs).
+
+// Model types whose CFG is really off: the prompt's strength is Shift (distilled CFG). Fast checkpoints: few steps, CFG 1–2.
+const DISTILLED = ['flux', 'krea', 'klein', 'zit'];
+const FAST = /lightning|turbo|hyper|lcm|dmd|schnell|-?4step|-?8step/i;
+const XL_LIKE = ['xl', 'anima', 'flux', 'krea', 'klein', 'qwen', 'qwen21', 'lumina', 'zit', 'moss', 'pid'];
+
+// what: plain words. range: the usual values. try: a value worth a try, per model type ('' = any), or none.
+export const WHY = {
+  cfg: { name: 'CFG', what: 'How hard the model sticks to your words. Low: more freedom, softer colors. High: follows the prompt harder, but colors burn and details turn crunchy.',
+    range: '4–7 for SD 1.5, SDXL, Illustrious and Anima. 1 for Flux, Krea, Klein and Z-Image (they listen to Shift instead). 1–2 for Lightning / Turbo checkpoints.',
+    try: { sd: 7, xl: 5, anima: 5, flux: 1, krea: 1, klein: 1, zit: 1, '': 5 } },
+  steps: { name: 'Steps', what: 'How many passes the model takes to clear the noise away. Few: blurry or unfinished. Many: slower, and past about 30 nothing changes.',
+    range: '20–30 for most models. 4–8 for Lightning / Turbo / Hyper checkpoints. Draft mode also helps while you try prompts.',
+    try: { sd: 25, xl: 28, anima: 28, flux: 20, krea: 20, klein: 4, zit: 8, '': 25 } },
+  shift: { name: 'Shift', what: 'The prompt strength for Flux-type models (also called distilled CFG). Other models ignore it. For Wan video it moves the balance between motion and detail.',
+    range: '3.5 for Flux and Krea, 5 for Wan. Lower is freer, higher is stricter and flatter.', try: { flux: 3.5, krea: 3.5, klein: 3.5, wan: 5 } },
+  clipSkip: { name: 'Clip skip', what: 'How many of the text reader\'s last layers to skip. Anime models (Illustrious, NoobAI, Pony) were trained with 2, so 2 reads their tags as meant.',
+    range: '2 for SDXL anime models, 1 for most others. Flux-type models ignore it.', try: { xl: 2, sd: 1, '': 2 } },
+  sampler: { name: 'Sampler', what: 'The way the noise is cleared step by step. They differ in look and speed more than in quality. Euler and DPM++ 2M are safe everywhere; the "a" (ancestral) ones add a bit of randomness at every step, so the picture keeps changing with more steps.',
+    range: 'Euler a or DPM++ 2M for most models. Euler for Flux-type models. Keep what the model type loaded unless a model page says otherwise.' },
+  scheduler: { name: 'Scheduler', what: 'How the noise level is spread over the steps. Mostly a small change in contrast and detail.',
+    range: 'Karras or Automatic for SD and SDXL, Simple or Beta for Flux-type models. SGM Uniform for Lightning checkpoints.' },
+  width: { name: 'Size', what: 'The picture\'s size in pixels. Each model type has a size it was trained at; far from it you get doubled people and broken anatomy. Make it sharp afterwards with Hires fix or Upscale instead of asking for a huge picture.',
+    range: '512–768 px per side for SD 1.5. About 1024 px per side (832×1216, 1216×832, 1024×1024) for SDXL, Illustrious, Anima and Flux.' },
+  batch: { name: 'Batch size', what: 'How many pictures are made at the same time, in one pass. Faster per picture, but all of them share your video memory, so a batch that is too big runs out of memory.',
+    range: '1 unless you have plenty of video memory. The × box next to Generate makes several one after another instead, which never runs out.' },
+  seed: { name: 'Seed', what: 'The random start of the picture. The same seed with the same prompt and settings gives the same picture again. Change one word and keep the seed to see what that word does.',
+    range: '-1 picks a new one every time. Reuse a seed with the ↺ button, or turn on a small Variation seed strength for close copies.' },
+  subseedStrength: { name: 'Variation strength', what: 'Mixes a second seed in. Small values give pictures that look like the first one with details moved around.',
+    range: '0.05–0.2 for close variations, 0 is off.', try: { '': 0.1 } },
+  i2iDenoise: { name: 'Denoise', what: 'How much of the start image is redrawn. 0 keeps it as it is, 1 ignores it and only keeps the prompt.',
+    range: '0.3–0.5 to polish and keep the picture, 0.6–0.75 to change it while keeping the layout, 0.8 and up for a new picture in the same colors.', try: { '': 0.5 } },
+  ipDenoise: { name: 'Denoise', what: 'How much of the painted part is redrawn. Low keeps what was there and only cleans it, high starts the painted part over.',
+    range: '0.4–0.55 for fixing hands and faces, 0.7 and up to put something new in the painted part (with Masked content "Latent noise", near 1).', try: { '': 0.5 } },
+  hrScale: { name: 'Hires scale', what: 'How much bigger the Hires fix makes the picture, as a factor of the size above.',
+    range: '1.5 for most. 2 needs a lot of video memory and time; Upscale after the fact is cheaper.', try: { '': 1.5 } },
+  hrDenoise: { name: 'Hires denoise', what: 'How much the Hires pass is allowed to redraw while it adds detail. Too high and the big picture is a different picture.',
+    range: '0.3–0.5. Lower keeps the draft exactly, higher adds detail but changes small things.', try: { '': 0.4 } },
+  hrSteps: { name: 'Hires steps', what: 'Steps for the second, bigger pass. 0 means the same as Steps above.',
+    range: '0, or 10–15 to make the second pass faster.', try: { '': 12 } },
+  hrCfg: { name: 'Hires CFG', what: 'The CFG for the second pass. Usually the same as the main CFG.', range: 'Same as CFG, or a little lower.' },
+  refinerSwitch: { name: 'Switch at', what: 'When the second checkpoint takes over, as a part of the steps. 0.8 means the first model does 80% of the work.',
+    range: '0.8 for an SDXL refiner. 0.875 for Wan 2.2 video.', try: { xl: 0.8, wan: 0.875 } },
+  ddAmount: { name: 'Detail Daemon amount', what: 'How much extra detail is pushed into the picture during sampling. Positive adds, negative smooths.',
+    range: '0.05–0.15 is a clear change; 0.4 already breaks the picture. Krea (CFG 1) needs more, about 0.3.', try: { krea: 0.3, '': 0.1 } },
+  netWeight: { sel: '#netWeight', name: 'LoRA weight', what: 'How strongly the LoRA pulls the picture its way. 1 is the strength it was trained for. Lower blends it in, higher forces it and starts to break the picture.',
+    range: '0.6–1 for characters and styles. 0.3–0.6 to mix two or more LoRAs. Over 1.2 almost always burns. Each LoRA\'s own page on CivitAI often says.' },
+  vFrames: { name: 'Length', what: 'How many frames the clip has. Wan was trained on 81 frames (5 seconds at 16 a second); longer clips drift or loop.', range: '81. Shorter is faster to try.' },
+};
+
+// Looks at a form the way an experienced user would and names what usually spoils the picture. [{ id, msg, fix, label }],
+// worst first. arch: f.arch ('' = unknown type: only type-free rules). m: txt2img | img2img | inpaint | video.
+export function checkSettings(f, m = 'txt2img') {
+  const out = [], a = f.arch || '', fast = FAST.test(f.checkpoint || ''), cfg = +f.cfg, steps = +f.steps, w = +f.width, h = +f.height;
+  const add = (id, msg, fix, label) => out.push({ id, msg, fix, label });
+  if (m === 'video') return out;
+  if (fast && (steps > 12 || cfg > 2.5)) add('fast', `"${f.checkpoint}" looks like a Lightning / Turbo checkpoint: those want 4–8 steps at CFG 1–2. ${steps} steps at CFG ${cfg} gives a burnt, over-sharp picture.`, { steps: 8, cfg: 1.5 }, 'Use 8 steps, CFG 1.5');
+  else if (DISTILLED.includes(a) && cfg > 1.5) add('dcfg', `CFG ${cfg} on a ${a === 'zit' ? 'Z-Image' : 'Flux-type'} model: it listens to Shift, and a CFG above 1 only doubles the time and washes the colors out.`, { cfg: 1 }, 'Set CFG to 1');
+  else if (!fast && !DISTILLED.includes(a) && cfg > 10) add('cfg', `CFG ${cfg} is very high: most models want 4–7. Above 10 the colors burn and edges turn crunchy.`, { cfg: a === 'sd' ? 7 : 5 }, `Set CFG to ${a === 'sd' ? 7 : 5}`);
+  if (!fast && steps > 0 && steps < 10) add('steps', `${steps} steps is few: the picture comes out blurry or unfinished. 20–30 is usual.`, { steps: 25 }, 'Use 25 steps');
+  else if (steps > 60) add('many', `${steps} steps: past about 30 nothing changes, it only takes longer.`, { steps: 30 }, 'Use 30 steps');
+  if (m === 'txt2img' && w > 0 && h > 0) {
+    if (XL_LIKE.includes(a) && Math.min(w, h) < 768) add('small', `${w}×${h} is small for this model type: it was trained near 1024 px, and small pictures come out with broken faces and bodies.`, size(w, h, 1024), `Use ${sizeText(w, h, 1024)}`);
+    else if (a === 'sd' && Math.max(w, h) > 768 && !f.hr) add('big', `${w}×${h} without Hires fix on SD 1.5: it was trained at 512 px, and big pictures double people and limbs. Make it small and let Hires fix enlarge it.`, { ...size(w, h, 640), hr: true }, `Use ${sizeText(w, h, 640)} + Hires fix`);
+  }
+  if (f.hr && m === 'txt2img' && +f.hrDenoise > 0.7) add('hrdn', `Hires denoise ${f.hrDenoise} redraws the picture while enlarging it: the big version becomes a different picture. 0.3–0.5 keeps it.`, { hrDenoise: 0.45 }, 'Set it to 0.45');
+  if (+f.clipSkip > 2) add('clip', `Clip skip ${f.clipSkip}: 2 is what anime SDXL models want, 1 everything else. Higher throws away most of what the prompt says.`, { clipSkip: 2 }, 'Set Clip skip to 2');
+  return out.slice(0, 2);
+}
+// The same shape at a new shorter side, in multiples of 64.
+function size(w, h, short) { const k = short / Math.min(w, h), r = v => Math.round(v * k / 64) * 64; return { width: r(w), height: r(h) }; }
+const sizeText = (w, h, s) => { const z = size(w, h, s); return `${z.width}×${z.height}`; };
+
+if (globalThis.document) setup();
+
+function setup() {
+  const pop = $('#whyPop'), SEL = k => WHY[k].sel || `[data-k="${k}"]`;
+  // ---------- the "?" buttons ----------
+  for (const k of Object.keys(WHY)) {
+    const el = $(SEL(k)); if (!el) continue;
+    const lbl = (el.id && $(`label.lbl[for="${el.id}"]`)) || el.closest('label')?.querySelector('.lbl') || el.closest('label');
+    if (!lbl || lbl.querySelector('.why')) continue;
+    lbl.insertAdjacentHTML('beforeend', `<button type="button" class="why" data-why="${k}" aria-label="What is ${esc(WHY[k].name)}?" title="What is this?">?</button>`);
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('.why'); if (!b) return;
+    e.preventDefault(); e.stopPropagation(); // inside a <label>: don't focus or toggle the input
+    const k = b.dataset.why, w = WHY[k], f = readForm(), a = f.arch || '', t = w.try && (a in w.try ? w.try[a] : w.try['']);
+    pop.innerHTML = `<h3>${esc(w.name)}</h3><p>${esc(w.what)}</p><p><b>Usual:</b> ${esc(w.range)}</p>` +
+      (t !== undefined && String(f[k]) !== String(t) ? `<button data-try="${k}" data-v="${t}">Try ${t}${a ? ` <span class="hint">(${esc(archLabel(a))})</span>` : ''}</button>` : '');
+    pop.showPopover(); placePop(pop, b);
+  }, true);
+  pop.onclick = e => {
+    const b = e.target.closest('[data-try]'); if (!b) return;
+    const k = b.dataset.try, v = +b.dataset.v; pop.hidePopover();
+    if (WHY[k].sel) { const el = $(WHY[k].sel); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); return; }
+    window.Undo?.mark(`${WHY[k].name} → ${v}`); writeForm({ [k]: v }); toast(`${WHY[k].name} set to ${v}`);
+  };
+
+  // ---------- Syntax menu: wraps the selection, or inserts the example with its placeholder selected ----------
+  let target = $('#prompt');
+  document.addEventListener('focusin', e => { if (e.target.matches('#prompt, #negative')) target = e.target; });
+  const SYN = [
+    ['Stronger', '(word:1.2)', 'Weighs that part more. 1.1–1.3 is plenty; above 1.5 breaks the picture.', '(', ':1.2)'],
+    ['Weaker', '(word:0.8)', 'Weighs it less, without taking it out.', '(', ':0.8)'],
+    ['Random pick', '{a|b|c}', 'Each picture picks one. Any number of choices. Needs Dynamic Prompts on.', '{', '|other}'],
+    ['Wildcard', '__name__', 'A random line from the wildcard file name.txt (Dynamic Prompts).', '__', '__'],
+    ['Take turns', '[a|b]', 'Switches between them every step: a blend of both.', '[', '|other]'],
+    ['Switch midway', '[from:to:0.5]', 'Starts with the first, changes to the second at that part of the steps.', '[', ':other:0.5]'],
+    ['New chunk', 'BREAK', 'Starts a fresh chunk of 75 tokens: keeps the parts of a long prompt from bleeding into each other.', 'BREAK ', ''],
+  ];
+  $('#syntaxPop').innerHTML = '<h3>Prompt syntax</h3>' + SYN.map(([n, ex, d], i) => `<button data-s="${i}"><b>${esc(n)}</b> <code>${esc(ex)}</code><span class="hint">${esc(d)}</span></button>`).join('') +
+    `<button data-s="lora"><b>LoRA</b> <code>&lt;lora:name:1&gt;</code><span class="hint">Opens your LoRA list.</span></button>`;
+  $('#syntaxPop').addEventListener('toggle', e => { if (e.newState === 'open') placePop($('#syntaxPop'), $('#syntaxBtn')); });
+  $('#syntaxPop').onclick = e => {
+    const b = e.target.closest('[data-s]'); if (!b) return;
+    $('#syntaxPop').hidePopover();
+    if (b.dataset.s === 'lora') return $('#loraBtn').click();
+    const [, , , pre, post] = SYN[+b.dataset.s], ta = target, s = ta.selectionStart, en = ta.selectionEnd;
+    const sel = ta.value.slice(s, en) || (pre === 'BREAK ' ? '' : 'word');
+    ta.focus(); ta.setRangeText(pre + sel + post, s, en, 'end');
+    if (!ta.value.slice(s, en) && pre !== 'BREAK ') ta.setSelectionRange(s + pre.length, s + pre.length + sel.length); // the placeholder, ready to type over
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  // ---------- settings check ----------
+  const note = $('#checkNote'), muted = () => new Set(JSON.parse(store.get('checkMute') || '[]'));
+  const on = () => store.get('check', '1') === '1';
+  $('#sCheck').checked = on(); $('#sCheck').onchange = e => { store.set('check', e.target.checked ? '1' : '0'); if (!e.target.checked) note.hidden = true; };
+  $('#sCheckReset').onclick = e => { e.preventDefault(); store.set('checkMute', '[]'); toast('Every check is back'); }; // inside the switch's label: don't flip it
+  function check() {
+    if (!on()) return;
+    const m = muted(), found = checkSettings(readForm(), mode).filter(x => !m.has(x.id));
+    note.hidden = !found.length; if (!found.length) return;
+    note.innerHTML = found.map(x => `<div class="checkrow"><span>${esc(x.msg)}</span><span class="row tight"><button class="ghost sm" data-fix="${x.id}">${esc(x.label)}</button><button class="mini" data-mute="${x.id}" title="Keep my settings, and don't mention this again">Keep mine</button></span></div>`).join('');
+    note.found = found;
+  }
+  $('#generate').addEventListener('click', check); $('#queueAdd').addEventListener('click', check);
+  note.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.fix) { const x = note.found.find(x => x.id === b.dataset.fix); window.Undo?.mark('Settings check'); writeForm(x.fix); toast(`${x.label} ✓ for the next picture`); }
+    if (b.dataset.mute) { const m = muted(); m.add(b.dataset.mute); store.set('checkMute', JSON.stringify([...m])); }
+    b.closest('.checkrow').remove(); if (!note.querySelector('.checkrow')) note.hidden = true;
+  };
+}

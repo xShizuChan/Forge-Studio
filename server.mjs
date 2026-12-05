@@ -39,7 +39,7 @@ export function lessons(dir = path.join(PUBLIC, 'learn')) {
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.1';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
 // Forge's folder (read: models, tags, wildcards; written: CivitAI downloads into its model folders, and a model file renamed in Settings → Models). The FORGE_DIR environment
@@ -655,8 +655,14 @@ const sameDir = (a, b) => !path.win32.relative(a.toLowerCase(), b.toLowerCase())
 // Export (copy) folder: a local folder that is neither Studio's or Forge's own folder nor inside them. Strings only, no file call.
 export const exportOk = (f, roots = [ROOT, forgeDir()]) => localPath(f) && !roots.some(r => sameDir(r, f) || within(r, f));
 // Recycle Bin: the files of a saved entry that Studio knows (picture or clip, a clip's poster and exports): local, a picture or
-// video by name, never inside Studio's own folder.
-export const recycleFiles = (h, isKnown = known) => filesOf(h).filter(f => localPath(f) && isKnown(f) && MEDIA[path.extname(f).toLowerCase()] && !within(ROOT, f));
+// video by name, never Studio's own files (its code, its unsaved pictures, its backups). A save folder inside Studio's folder is fine.
+// recycleWhy says, in words for the user, why a file can't go ('' when it can).
+const OWN = () => [PUBLIC, path.join(ROOT, 'tools'), path.join(ROOT, 'node_modules'), UNSAVED, BACKUPS];
+export const recycleWhy = (f, isKnown = known, own = OWN()) =>
+  !localPath(f) ? (/^\\\\/.test(String(f)) ? 'a network path has no Recycle Bin' : 'not a file on this PC')
+  : !isKnown(f) ? 'not a gallery file' : !MEDIA[path.extname(f).toLowerCase()] ? 'not a picture or video'
+  : own.some(d => within(d, f)) ? "one of Studio's own files" : '';
+export const recycleFiles = (h, isKnown = known, own = OWN()) => filesOf(h).filter(f => !recycleWhy(f, isKnown, own));
 // JSON with everything outside ASCII as \u escapes: PowerShell reads its stdin in the console's code page, ConvertFrom-Json decodes these.
 export const psJson = v => JSON.stringify(v).replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 // The paths arrive on stdin, never in the command text (names come from the user's pattern and may hold ' $ ; and the like).
@@ -727,11 +733,13 @@ async function bulk({ op, files, album, to, folder }) {
     if (process.platform !== 'win32') no('The Recycle Bin is only there on Windows', 501);
     const temp = hits.filter(h => h.saved === false), keep = hits.filter(h => h.saved !== false); // never saved: Studio's own temp files, as forget
     forget(temp);
+    const blocked = keep.map(h => recycleWhy(h.file)).find(Boolean) || ''; // a file Studio won't touch: its reason, before PowerShell's
     const why = await toRecycleBin(keep.flatMap(h => recycleFiles(h)));
     const gone = keep.filter(h => !fs.existsSync(h.file)); // leaves the gallery only when its file is really gone
     forget(gone);
     for (const h of keep) if (!gone.includes(h)) out.failed.push(path.basename(h.file));
-    if (why) { console.error('Recycle Bin:', why); if (out.failed.length) out.why = why.split(/\r?\n/)[0]; }
+    if (why) console.error('Recycle Bin:', why);
+    if (out.failed.length) out.why = (why || blocked).split(/\r?\n/)[0] || 'Windows did not move it: is the file open somewhere, or on a drive without a Recycle Bin?';
     out.done = temp.length + gone.length;
   } else no('Unknown action');
   if (op.startsWith('album-')) data.rev.albums = (data.rev.albums || 0) + 1; // other tabs take the album list again

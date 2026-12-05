@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk } from './server.mjs';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
@@ -484,6 +484,13 @@ assert.deepEqual(sheetCells([0, 1], [0]), [{ o: 0, e: 0 }, { o: 1, e: 0 }]); ass
   assert.deepEqual(recycleFiles(h, all), ['D:\\Pics\\a.mp4', 'D:\\Pics\\a.poster.png', 'D:\\Pics\\a 12fps.gif']);
   assert.deepEqual(recycleFiles({ file: 'C:\\Windows\\win.ini' }, all), []); // not a picture or video
   assert.deepEqual(recycleFiles(h, f => f.endsWith('.mp4')), ['D:\\Pics\\a.mp4']); // only what Studio knows
+  { const own = ['C:\\Studio\\public', 'C:\\Studio\\unsaved', 'C:\\Studio\\backups'];
+    assert.equal(recycleWhy('C:\\Studio\\pictures\\a.png', all, own), '');            // a save folder inside Studio's folder is fine
+    assert.equal(recycleWhy('C:\\Studio\\unsaved\\a.png', all, own), "one of Studio's own files");
+    assert.equal(recycleWhy('C:\\Studio\\public\\logo.png', all, own), "one of Studio's own files");
+    assert.equal(recycleWhy('\\\\nas\\pics\\a.png', all, own), 'a network path has no Recycle Bin');
+    assert.equal(recycleWhy('D:\\Pics\\a.png', () => false, own), 'not a gallery file');
+    assert.equal(recycleWhy('D:\\Pics\\a.txt', all, own), 'not a picture or video'); }
   assert.equal(psJson(["it's $x; \u2013 \u00fc"]), '["it\'s $x; \\u2013 \\u00fc"]');
   const d = infoDiff(['a cat, red hat\nSteps: 20, Seed: 1, Size: 64x48', 'a cat, red hat\nSteps: 20, Seed: 2, Size: 64x48']);
   assert.deepEqual(d.rows.map(r => r.key), ['Seed']); assert.deepEqual(d.rows[0].values, ['1', '2']);

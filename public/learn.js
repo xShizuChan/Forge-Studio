@@ -1,6 +1,6 @@
 // Forge Studio: the Learn tab. Lessons are plain text files in public/learn/ (server.mjs lists them): a title line, short steps,
 // and "Try it" buttons that put a lesson's settings into Create so you can do it right away. Drop an MP3 with the name a lesson's
-// audio: line gives next to it and a player appears. Done lessons are ticked per browser (store 'learnDone').
+// audio: line gives next to it and a player appears. Done lessons are checked off per browser (store 'learnDone').
 // A module loaded after app.js; uses its helpers ($, esc, api, store, toast, show, setMode, writeForm).
 
 // The lesson format → blocks. Lines: "# Title", "~ 3 min", "## Step", "- bullet", "audio: file.mp3", "image: file.png",

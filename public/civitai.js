@@ -32,7 +32,7 @@ function setup() {
   const TYPE_LABEL = { Checkpoint: 'Checkpoint', LORA: 'LoRA', LoCon: 'LoCon', DoRA: 'DoRA', TextualInversion: 'Embedding', VAE: 'VAE', Controlnet: 'ControlNet', Upscaler: 'Upscaler', Wildcards: 'Wildcards' };
   let f = { query: '', type: '', bases: [], sort: 'Highest Rated', period: 'AllTime', mature: false };
   try { f = { ...f, ...JSON.parse(store.get('civitai') || '{}') }; } catch {}
-  if (!Array.isArray(f.bases)) f.bases = []; if (f.base) { f.bases = [f.base]; delete f.base; } // one base model, from before several could be ticked
+  if (!Array.isArray(f.bases)) f.bases = []; if (f.base) { f.bases = [f.base]; delete f.base; } // one base model, from before several could be selected
   let items = [], next = null, loading = false, seq = 0, started = false, open = null, ver = 0, pic = 0, allBases = [];
   const revealed = new Set(); // mature pictures clicked open (by url)
   const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
@@ -52,7 +52,7 @@ function setup() {
     $('#cvNsfw').title = f.mature && !blurOn() ? 'NSFW: mature pictures are shown as they are' : 'SFW: no mature pictures. NSFW: everything, blurred until you click';
     baseSummary();
   };
-  // Base models: tick several (CivitAI takes baseModels more than once); the ticked ones show as chips. None ticked = any.
+  // Base models: select several (CivitAI takes baseModels more than once); the selected ones show as chips. None selected = any.
   async function bases() {
     try { allBases = (await api('/studio/civitai/enums')).BaseModel || []; } catch {}
     drawBases();
@@ -63,7 +63,7 @@ function setup() {
     $('#cvBaseList').innerHTML = `<h3>Yours and popular</h3>${fav.map(box).join('')}` + (rest.length ? `<h3>All</h3>${rest.map(box).join('')}` : '');
     baseSummary();
   }
-  function baseSummary() { // the button and the chips (ticking a box doesn't redraw the list, so it keeps its scroll place)
+  function baseSummary() { // the button and the chips (checking a box doesn't redraw the list, so it keeps its scroll place)
     $$('#cvBaseList input').forEach(x => x.checked = f.bases.includes(x.value));
     $('#cvBaseBtn span').textContent = !f.bases.length ? 'Any base model' : f.bases.length === 1 ? f.bases[0] : `${f.bases.length} base models`;
     $('#cvBaseChips').innerHTML = f.bases.map(b => `<button class="chip" data-unbase="${esc(b)}" title="Remove this base model">${esc(b)} ${icon('x')}</button>`).join('');
@@ -73,7 +73,7 @@ function setup() {
   let typing; $('#cvQuery').oninput = e => { clearTimeout(typing); typing = setTimeout(() => { f.query = e.target.value.trim(); changed(); }, 450); };
   $('#cvQuery').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(typing); f.query = e.target.value.trim(); changed(); } };
   for (const [id, k] of [['#cvType', 'type'], ['#cvSort', 'sort'], ['#cvPeriod', 'period']]) $(id).onchange = e => { f[k] = e.target.value; changed(); };
-  let baseWait; // ticking several in a row: one search once you stop
+  let baseWait; // checking several in a row: one search once you stop
   $('#cvBaseList').onchange = e => {
     const b = e.target.value; f.bases = e.target.checked ? [...new Set([...f.bases, b])] : f.bases.filter(x => x !== b);
     baseSummary(); clearTimeout(baseWait); baseWait = setTimeout(() => { baseWait = 0; changed(); }, 600);
@@ -244,7 +244,7 @@ function setup() {
       `<div class="cvjob ${j.state}"><div class="row between"><b title="${esc(j.name)}">${esc(j.name)}</b><button class="icon ghost sm" data-cancel="${j.id}" title="${active ? 'Cancel and delete the part downloaded' : 'Clear from the list'}" aria-label="${active ? 'Cancel' : 'Clear'}">${icon('x')}</button></div>` +
       `<div class="cvbar"><i style="width:${j.state === 'done' ? 100 : pct.toFixed(1)}%"></i></div>` +
       `<span class="hint">${{ waiting: 'Waiting for a free slot…', downloading: `${fmtSize(j.got / 1024)}${j.total ? ` of ${fmtSize(j.total / 1024)}` : ''}${j.speed ? ` · ${fmtSize(j.speed / 1024)}/s` : ''}`,
-        done: `Installed in ${esc(j.folder)}${j.note ? ' · ' + esc(j.note) : ''}`, failed: esc(j.error || 'Failed'), cancelled: 'Cancelled' }[j.state]}</span></div>`); }).join('');
+        done: `Installed in ${esc(j.folder)}${j.note ? ' · ' + esc(j.note) : ''}`, failed: esc(j.error || 'Failed'), canceled: 'Canceled' }[j.state]}</span></div>`); }).join('');
     if ($('#cvDlg').open) for (const b of $$('#cvdBody [data-dl]')) b.disabled = jobs.some(j => j.name === open.versions[ver].files.find(x => x.id === +b.dataset.dl)?.name && ['waiting', 'downloading'].includes(j.state));
   }
   $('#cvJobs').onclick = async e => { const b = e.target.closest('[data-cancel]'); if (!b) return; await api('/studio/civitai/cancel', { method: 'POST', body: { id: +b.dataset.cancel } }).catch(err => toast(err.message, 'bad')); poll(); };
@@ -288,7 +288,7 @@ function setup() {
   fill();
   window.Civitai = {
     keyState, updates, openId,
-    shown() { // first visit: filters and the first page; afterwards just keep what's there
+    shown() { // first visit: filters and the first page; afterward just keep what's there
       syncBlur(); keyState(); fill(); // the blur switch follows Settings (another tab may have changed it)
       if (started) return; started = true;
       bases(); load(true); poll();

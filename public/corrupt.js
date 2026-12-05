@@ -23,14 +23,14 @@ export function pictureStats(px, w, h) {
     Y[i] = y; cb[i] = b - y; cr[i] = r - y; sum += y; sq += y * y;
   }
   const mean = sum / n, std = Math.sqrt(Math.max(0, sq / n - mean * mean));
-  // edges: how much brightness and how much colour change from one pixel to the next (right and down)
+  // edges: how much brightness and how much color change from one pixel to the next (right and down)
   let dY = 0, dC = 0, m = 0;
   for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++, m++) {
     const i = y * w + x, r = i + 1, d = i + w;
     dY += Math.abs(Y[r] - Y[i]) + Math.abs(Y[d] - Y[i]);
     dC += Math.hypot(cb[r] - cb[i], cr[r] - cr[i]) + Math.hypot(cb[d] - cb[i], cr[d] - cr[i]);
   }
-  // glitter: 8×8 squares of a mostly greyish area (median colourfulness < 25) that still hold 5+ of 12 hues
+  // glitter: 8×8 squares of a mostly grayish area (median colorfulness < 25) that still hold 5+ of 12 hues
   let blocks = 0, glit = 0;
   for (let by = 0; by + 8 <= h; by += 8) for (let bx = 0; bx + 8 <= w; bx += 8, blocks++) {
     const hues = new Array(12).fill(0), ch = [];

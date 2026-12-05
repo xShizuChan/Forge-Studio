@@ -296,7 +296,7 @@ function drawMissing() {
 document.addEventListener('click', async e => {
   const b = e.target.closest('.extInstall, .extRestart'), x = b && extState?.list[b.dataset.ext]; if (!x) return;
   if (b.classList.contains('extRestart')) return extRestart(x.name);
-  if (!await ask(`${x.name} ${x.about}.\n\nIt is downloaded from github.com/${x.repo} into\n${extState.dir}\\${x.folder}\n\nForge must restart afterwards to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.${x.warn ? `\n\n${x.warn}` : ''}`,
+  if (!await ask(`${x.name} ${x.about}.\n\nIt is downloaded from github.com/${x.repo} into\n${extState.dir}\\${x.folder}\n\nForge must restart afterward to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.${x.warn ? `\n\n${x.warn}` : ''}`,
     { title: `Install ${x.name}?`, ok: 'Install' })) return;
   extState.busy = b.dataset.ext; drawMissing();
   try { await api('/studio/extensions', { method: 'POST', body: { id: b.dataset.ext } }); }

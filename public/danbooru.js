@@ -20,7 +20,7 @@ function setup() {
   const blurOn = () => D.settings.civitaiBlur !== false; // Settings: the same switch as CivitAI's mature previews
   const hidden = p => isMature(p) && blurOn() && !revealed.has(p.id);
   const GROUPS = [['character', 'Character'], ['copyright', 'From'], ['general', 'Tags'], ['artist', 'Artist'], ['meta', 'Meta']];
-  const DEFAULT_ON = new Set(['character', 'copyright', 'general']); // what goes to the prompt unless unticked
+  const DEFAULT_ON = new Set(['character', 'copyright', 'general']); // what goes to the prompt unless deselected
 
   // ---------- filters ----------
   const fill = () => {
@@ -95,7 +95,7 @@ function setup() {
   $('#dbMore').onclick = () => load(false);
   new IntersectionObserver(es => { if (es[0].isIntersecting && more && !loading && items.length && $('#danbooru').classList.contains('on')) load(false); }, { rootMargin: '400px' }).observe($('#dbMore'));
 
-  // ---------- one post: the picture big, its tags as chips you can untick before sending ----------
+  // ---------- one post: the picture big, its tags as chips you can deselect before sending ----------
   let picked = new Set();
   function openPost(p) {
     open = p; picked = new Set(GROUPS.filter(([g]) => DEFAULT_ON.has(g)).flatMap(([g]) => p.tags[g]));
@@ -107,7 +107,7 @@ function setup() {
   function drawPost() {
     const p = open, body = $('#dbdBody');
     body.innerHTML = `<div class="cvstage dbstage">${p.video ? `<video class="${hidden(p) ? 'blur' : ''}" controls loop muted playsinline src="${esc(proxied(p.sample))}"></video>` : `<img class="${hidden(p) ? 'blur' : ''}" src="${esc(proxied(p.sample))}" alt="">`}${hidden(p) ? '<span class="cvmature">Mature · click to show</span>' : ''}</div>` +
-      `<div class="row dbactions">${sendBtn(items.indexOf(p), 'primary sm')}<button class="ghost sm" id="dbdCopy">${icon('copy')}Copy ticked tags</button><span class="hint">${picked.size} tags ticked</span></div>` +
+      `<div class="row dbactions">${sendBtn(items.indexOf(p), 'primary sm')}<button class="ghost sm" id="dbdSendTags" title="Puts the selected tags into the prompt as it is, Text → Image">${icon('right')}Send selected tags to prompt</button><span class="hint">${picked.size} tags selected</span></div>` +
       GROUPS.filter(([g]) => p.tags[g].length).map(([g, name]) => `<div class="fieldhead"><span>${name}</span><button class="mini" data-all="${g}">All</button><button class="mini" data-none="${g}">None</button></div>` +
         `<div class="chips dbtags">${p.tags[g].map(t => `<button class="chip${picked.has(t) ? ' on' : ''}" data-tag="${esc(t)}" aria-pressed="${picked.has(t)}">${esc(t.replace(/_/g, ' '))}</button>`).join('')}</div>`).join('') +
       (p.source ? `<p class="hint dbsource">Source: ${/^https?:/.test(p.source) ? `<a href="${esc(p.source)}" target="_blank" rel="noopener noreferrer nofollow">${esc(p.source.replace(/^https?:\/\//, '').slice(0, 60))}</a>` : esc(p.source.slice(0, 60))}</p>` : '');
@@ -118,11 +118,11 @@ function setup() {
     const tag = t.closest('[data-tag]'); if (tag) { picked.has(tag.dataset.tag) ? picked.delete(tag.dataset.tag) : picked.add(tag.dataset.tag); return drawPost(); }
     const all = t.closest('[data-all]'), none = t.closest('[data-none]');
     if (all || none) { for (const x of p.tags[(all || none).dataset[all ? 'all' : 'none']]) all ? picked.add(x) : picked.delete(x); return drawPost(); }
-    if (t.closest('#dbdCopy')) return copy(tagsToText(tagsPicked()), 'Tags');
+    if (t.closest('#dbdSendTags')) return sendTo(p, 'tags', true);
     const s = t.closest('[data-send-db]'); if (s) sendMenu(p, s);
   });
   const tagsPicked = () => open ? GROUPS.flatMap(([g]) => open.tags[g]).filter(t => picked.has(t)) : [];
-  // tags for a post: the ticked ones when it is the open post, else the default groups
+  // tags for a post: the selected ones when it is the open post, else the default groups
   const tagsOf = p => p === open ? tagsPicked() : GROUPS.filter(([g]) => DEFAULT_ON.has(g)).flatMap(([g]) => p.tags[g]);
 
   // ---------- Send to…: one menu for the cards and the open post ----------
@@ -134,10 +134,13 @@ function setup() {
         `<button data-go="${mode}"><b>${MODES[mode]}: picture only</b><span class="hint">Your prompt stays as it is</span></button>`).join('');
     m.showPopover(); placePop(m, btn);
   }
-  $('#dbSendPop').onclick = async e => {
+  $('#dbSendPop').onclick = e => {
     const b = e.target.closest('[data-go]'); if (!b) return;
-    const p = $('#dbSendPop').pic, mode = b.dataset.go, withTags = mode === 'tags' || !!b.dataset.with, tags = tagsOf(p);
-    $('#dbSendPop').hidePopover(); if ($('#dbDlg').open) $('#dbDlg').close();
+    $('#dbSendPop').hidePopover(); sendTo($('#dbSendPop').pic, b.dataset.go, b.dataset.go === 'tags' || !!b.dataset.with);
+  };
+  async function sendTo(p, mode, withTags) { // mode 'tags' (prompt only, Text → Image), or img2img / inpaint / video with the picture
+    const tags = tagsOf(p);
+    if ($('#dbDlg').open) $('#dbDlg').close();
     if (withTags) { window.Undo?.mark('Prompt from a Danbooru post'); writeForm({ prompt: tagsToText(tags) }); }
     show('create');
     if (mode === 'tags') { setMode('txt2img'); return toast(`${tags.length} tags in the prompt`); }
@@ -146,7 +149,7 @@ function setup() {
     await window.Inpaint.setImage(proxied(p.file || p.sample));
     $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     toast(`Start image set: ${MODES[mode]}${withTags ? `, ${tags.length} tags in the prompt` : ''}`);
-  };
+  }
   addEventListener('keydown', e => { if ($('#dbDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest?.('input, select, textarea')) { const i = items.indexOf(open) + (e.key === 'ArrowLeft' ? -1 : 1); if (items[i]) openPost(items[i]); } });
 
   fill();

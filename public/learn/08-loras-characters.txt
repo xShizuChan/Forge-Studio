@@ -7,7 +7,7 @@ A LoRA is a small add-on that teaches a model one thing: a character, an art sty
 Press **Add a LoRA…** under the prompt (or L). Click a card and `<lora:name:0.8>` goes into the prompt at the cursor; click it again to take it out. The weight is how strongly it acts: 0.6 to 1.0 usually. A LoRA chip appears under the prompt where you can change the weight or remove it.
 
 ## Trigger words
-Many LoRAs need a word in the prompt to wake up. The card shows them; they are not added for you. The **pencil** on a card opens the LoRA editor: give it a shorter name, a default weight, and tick which of its words go in with it, every time.
+Many LoRAs need a word in the prompt to wake up. The card shows them; they are not added for you. The **pencil** on a card opens the LoRA editor: give it a shorter name, a default weight, and select which of its words go in with it, every time.
 
 ## Characters
 A **Character card** (on the left, under Presets) keeps a character's LoRA, its trigger words, its hair and eyes and clothes, and the negative that goes with it. Apply it and all of that lands in the prompt in one go. Make one from a preset you already have, or from scratch.

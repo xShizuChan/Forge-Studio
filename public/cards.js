@@ -207,7 +207,7 @@ export function readLibrary(json, base, archs) {
   const list = (k, n) => Array.isArray(own(j, k)) ? own(j, k).slice(0, n).filter(x => x && typeof x === 'object' && !Array.isArray(x)) : [];
   return { presets: list('presets', 500).map(p => cleanPreset(p, base, archs)), characters: list('characters', 200).map(c => cleanCard(c, archs)) };
 }
-// Sheet layout: rows are outfits, columns expressions; [null] stands for "none of that kind ticked" (one row or one column).
+// Sheet layout: rows are outfits, columns expressions; [null] stands for "none of that kind selected" (one row or one column).
 export const sheetCells = (outfits, expressions) => (outfits.length ? outfits : [null]).flatMap(o => (expressions.length ? expressions : [null]).map(e => ({ o, e })));
 
 if (globalThis.document) setup();
@@ -389,7 +389,7 @@ function setup() {
   const ticked = el => [...el.querySelectorAll('input:checked')].map(x => +x.value);
   const countSheet = () => {
     const n = ticked($('#sheetOutfits')).length || ticked($('#sheetExpr')).length ? sheetCells(ticked($('#sheetOutfits')), ticked($('#sheetExpr'))).length : 0;
-    $('#sheetGo').textContent = n ? `Make the sheet: ${plural(n, 'picture')}` : 'Tick an outfit or expression'; $('#sheetGo').disabled = !n;
+    $('#sheetGo').textContent = n ? `Make the sheet: ${plural(n, 'picture')}` : 'Select an outfit or expression'; $('#sheetGo').disabled = !n;
   };
   $('#sheetDlg').addEventListener('change', countSheet);
   async function sheetDialog(c) {
@@ -495,7 +495,7 @@ function setup() {
     $('#exportChars').innerHTML = chars().map((c, i) => tick(i, c.name)).join('') || '<span class="hint">No characters</span>';
     if (await dlgResult($('#exportDlg')) !== 'ok') return;
     const ps = ticked($('#exportPresets')).map(i => D.presets[i]), cs = ticked($('#exportChars')).map(i => chars()[i]), archs = knownArchs();
-    if (!ps.length && !cs.length) return toast('Nothing ticked, so nothing was exported');
+    if (!ps.length && !cs.length) return toast('Nothing selected, so nothing was exported');
     const file = { app: 'forge-studio', kind: 'library', version: 1, exported: new Date().toISOString(),
       presets: ps.map(p => cleanPreset(p, base(), archs)), characters: cs.map(c => { const { id, ...card } = cleanCard(c, archs); return card; }) };
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' })), download: 'forge-studio-library.json' });

@@ -86,8 +86,8 @@ function toast(msg, kind = '', info) {
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, kind === 'bad' ? 7000 : 2800);
 }
 const status = msg => { $('#progText').textContent = msg; };
-// Themed stand-in for confirm()/prompt(), which the browser draws in its own grey style.
-// ask(msg) → true/false; ask(msg, { input: true, value }) → the typed text, or null when cancelled.
+// Themed stand-in for confirm()/prompt(), which the browser draws in its own gray style.
+// ask(msg) → true/false; ask(msg, { input: true, value }) → the typed text, or null when canceled.
 async function ask(message, { title, input = false, value = '', ok, danger = false, max = 120 } = {}) { // max: the box's length limit
   const d = $('#askDlg'), field = $('#askInput'), yes = $('#askOk');
   $('#askTitle').textContent = title || (input ? 'Name' : danger ? 'Are you sure?' : 'Please confirm');
@@ -153,7 +153,7 @@ function fail(e, what = '') {
 }
 
 // ---------- form <-> object (every input with data-k is a field) ----------
-// A <div data-k> holding checkboxes (VAE/TE, styles) is a list field: the ticked values. Until Forge's list has
+// A <div data-k> holding checkboxes (VAE/TE, styles) is a list field: the selected values. Until Forge's list has
 // loaded it keeps the wanted list (el.want), so a preset loaded early isn't lost. An empty number box reads as ''.
 const ticks = el => el.querySelector('input') ? [...el.querySelectorAll('input:checked')].map(x => x.value) : el.want || [];
 function readForm() {
@@ -1020,7 +1020,7 @@ function payload(f, seed, src) { // src: a one-off start image (Vary), instead o
     hr_prompt: f.hrPrompt, hr_negative_prompt: f.hrNegative,
     ...(f.refiner && f.refinerCheckpoint && { refiner_checkpoint: f.refinerCheckpoint, refiner_switch_at: f.refinerSwitch, refiner_cfg: f.refinerCfg >= 1 ? f.refinerCfg : null }),
     tiling: f.tiling, eta: opt(f.eta), s_churn: opt(f.sChurn), s_noise: opt(f.sNoise), s_tmin: opt(f.sTmin), s_tmax: opt(f.sTmax), s_min_uncond: opt(f.sMinUncond),
-    // per-request model choice; Forge puts its own settings back afterwards, so its normal UI is unaffected
+    // per-request model choice; Forge puts its own settings back afterward, so its normal UI is unaffected
     override_settings: { sd_model_checkpoint: f.checkpoint, forge_additional_modules: paths, ...(f.clipSkip >= 1 && { CLIP_stop_at_last_layers: f.clipSkip }) },
     override_settings_restore_afterwards: true,
     save_images: false, send_images: true,
@@ -1141,7 +1141,7 @@ async function run(job) {
     pump();
   }
 }
-// Recipes (recipe.js, the "Then" boxes under Generate): after a new picture, the ticked steps run on it in turn, each on the
+// Recipes (recipe.js, the "Then" boxes under Generate): after a new picture, the selected steps run on it in turn, each on the
 // picture the step before it made (or the same one, when a fix found nothing). Follow-up jobs (fixes, upscales) never start more.
 function recipeAfter(job, entries) {
   if (job.kind !== 'gen' || job.body?.from || !job.form) return; // upscales, cutouts and fixes never start more

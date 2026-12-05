@@ -263,7 +263,7 @@
         <button id="queueBtn" class="ghost sm" popovertarget="queuePop" data-tint="queue" hidden>Queue</button>
         <span class="row tight undobtns" data-tint="history"><button class="icon ghost" id="undo" disabled><svg class="i"><use href="#i-undo"/></svg></button><button class="icon ghost" id="redo" disabled><svg class="i"><use href="#i-redo"/></svg></button></span>
         <button class="ghost sm phoneonly" id="sheetLib" title="Presets and saved prompts">Library</button>
-        <!-- recipe.js: after each new picture, the ticked steps run on it in turn. data-k, so presets keep them -->
+        <!-- recipe.js: after each new picture, the selected steps run on it in turn. data-k, so presets keep them -->
         <div class="row tight recipe" id="recipeRow" title="After each picture these run on it, one after the other. Saved with presets."><span class="hint">Then</span><label><input type="checkbox" data-k="recFace">Fix face</label><label><input type="checkbox" data-k="recHands">Fix hands</label><label><input type="checkbox" data-k="recUp">Upscale</label><label><input type="checkbox" data-k="recCut">Remove background</label></div>
         <button class="ghost sm phoneonly" id="sheetSet" title="The picture settings panel">Picture settings</button>
         <span id="progText" class="hint" aria-live="polite"></span>
@@ -436,7 +436,7 @@
               <div><label class="lbl" for="hrScheduler">Scheduler</label><select data-k="hrScheduler" id="hrScheduler"><option value="Use same scheduler">Same as main</option></select></div>
             </div>
             <span class="lbl">VAE / Text encoder</span><div id="hrModules" data-k="hrModules" class="checks" data-empty="Waiting for Forge…"></div>
-            <p class="hint">None ticked = same as main.</p>
+            <p class="hint">None selected = same as main.</p>
             <label class="lbl" for="hrPrompt">Hires prompt</label><textarea id="hrPrompt" data-k="hrPrompt" rows="2" placeholder="Empty = main prompt"></textarea>
             <label class="lbl" for="hrNegative">Hires negative</label><textarea id="hrNegative" data-k="hrNegative" rows="2" placeholder="Empty = main negative"></textarea>
           </details>
@@ -727,8 +727,8 @@
         <option value="">All types</option><option value="Checkpoint">Checkpoint</option><option value="LORA,LoCon,DoRA">LoRA</option>
         <option value="TextualInversion">Embedding</option><option value="VAE">VAE</option><option value="Controlnet">ControlNet</option><option value="Upscaler">Upscaler</option><option value="Wildcards">Wildcards</option>
       </select>
-      <!-- base models: several can be ticked (civitai.js); the ticked ones show as chips below -->
-      <button class="cvpick" id="cvBaseBtn" popovertarget="cvBasePop" aria-haspopup="true" title="Tick one or more base models"><span>Any base model</span><svg class="i"><use href="#i-down"/></svg></button>
+      <!-- base models: several can be selected (civitai.js); the selected ones show as chips below -->
+      <button class="cvpick" id="cvBaseBtn" popovertarget="cvBasePop" aria-haspopup="true" title="Select one or more base models"><span>Any base model</span><svg class="i"><use href="#i-down"/></svg></button>
       <select id="cvSort" aria-label="Sort"><option value="Hot" title="What is popular on CivitAI right now">Hot</option><option>Highest Rated</option><option>Most Downloaded</option><option>Newest</option><option>Most Liked</option></select>
       <select id="cvPeriod" aria-label="Time period"><option value="AllTime">All time</option><option value="Year">This year</option><option value="Month">This month</option><option value="Week">This week</option><option value="Day">Today</option></select>
       <div class="seg" id="cvNsfw" title="SFW: no mature pictures. NSFW: everything, blurred until you click"><button data-v="sfw">SFW</button><button data-v="all">NSFW</button></div>
@@ -736,7 +736,7 @@
     </div>
     <div class="chips cvbasechips" id="cvBaseChips"></div>
     <div class="card cvbasepop" id="cvBasePop" popover data-tint="civitai">
-      <div class="row between"><b>Base models</b><button class="mini" id="cvBaseAny" title="Untick all: any base model">Any</button></div>
+      <div class="row between"><b>Base models</b><button class="mini" id="cvBaseAny" title="Clear all: any base model">Any</button></div>
       <div class="checks" id="cvBaseList"></div>
     </div>
     <div id="cvGrid" class="cvgrid"></div>
@@ -852,7 +852,7 @@
       </details>
       <details class="card narrow sset" data-tint="share" data-sec="s-share" open>
         <summary><h2>Share presets and characters</h2></summary>
-        <p class="hint">Export makes a file with the presets and character cards you tick: a backup, or something to give a friend. Import reads only presets and character cards from such a file, never settings, keys, folders on your PC or pictures.</p>
+        <p class="hint">Export makes a file with the presets and character cards you select: a backup, or something to give a friend. Import reads only presets and character cards from such a file, never settings, keys, folders on your PC or pictures.</p>
         <div class="row"><button class="ghost" id="shareExport">Export…</button><button class="ghost" id="shareImport">Import…</button><input type="file" id="shareFile" accept=".json,application/json" hidden></div>
       </details>
       <details class="card narrow sset" data-tint="share" data-sec="s-backups" open>
@@ -1036,7 +1036,7 @@
     <p class="hint" id="leWeightHint"></p>
     <div class="fieldhead lblrow"><span class="lbl">Tags added with it</span><button type="button" class="mini" id="leAll">All</button><button type="button" class="mini" id="leNone">None</button></div>
     <div class="checks" id="leTags"></div>
-    <p class="hint">None ticked: only the &lt;lora&gt; tag goes in and you write the rest yourself.</p>
+    <p class="hint">None selected: only the &lt;lora&gt; tag goes in and you write the rest yourself.</p>
     <label class="lbl" for="leExtra">Other tags to add</label><input id="leExtra" placeholder="comma separated, optional" autocomplete="off">
     <label class="switchrow" id="leNegRow"><span><b>Also add its negative words</b><span class="hint" id="leNegText"></span></span><input type="checkbox" class="switch" id="leNeg"></label>
     <div class="row"><button class="primary" value="save">Save</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
@@ -1053,7 +1053,7 @@
   </div>
 </dialog>
 
-<!-- Themed confirm / name box (app.js ask()), used instead of the browser's grey confirm() and prompt() -->
+<!-- Themed confirm / name box (app.js ask()), used instead of the browser's gray confirm() and prompt() -->
 <dialog id="askDlg" class="sheet small ask" aria-labelledby="askTitle">
   <form method="dialog" class="sheetbody">
     <h2 id="askTitle"></h2>
@@ -1104,11 +1104,11 @@
     <div class="row"><button class="primary" value="ok" id="sheetGo">Make the sheet</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
   </form>
 </dialog>
-<!-- Export (cards.js): tick what goes into the file -->
+<!-- Export (cards.js): select what goes into the file -->
 <dialog id="exportDlg" class="sheet small ask" aria-labelledby="exportTitle" data-tint="share">
   <form method="dialog" class="sheetbody">
     <h2 id="exportTitle">Export presets and characters</h2>
-    <p class="hint">The file holds the prompts and settings of what you tick, nothing else. Model files are named, not included.</p>
+    <p class="hint">The file holds the prompts and settings of what you select, nothing else. Model files are named, not included.</p>
     <span class="lbl">Presets</span><div class="checks sharechecks" id="exportPresets"></div>
     <span class="lbl">Characters</span><div class="checks sharechecks" id="exportChars"></div>
     <div class="row"><button class="primary" value="ok">Export</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
@@ -1240,9 +1240,9 @@
       <div class="seg" id="poseSlotSeg"><button data-v="replace">Replace it</button><button data-v="add">Add, keep it</button></div></div>
     <div class="row between">
       <span class="row tight"><button class="ghost sm" id="poseNew">+ New pose</button><button class="ghost sm" id="poseReset" title="Bring back the built-in list">Reset</button></span>
-      <span class="row tight"><button class="ghost sm" id="poseClear">Clear ticks</button><button class="primary sm" id="poseRandom" title="Makes a {a|b|c} slot: each image picks one of the ticked poses"></button></span>
+      <span class="row tight"><button class="ghost sm" id="poseClear">Clear selection</button><button class="primary sm" id="poseRandom" title="Makes a {a|b|c} slot: each image picks one of the ticked poses"></button></span>
     </div>
-    <p class="hint">Click a pose to add it to the prompt. Tick several, then “Random”: each image picks one of them.</p>
+    <p class="hint">Click a pose to add it to the prompt. Select several, then “Random”: each image picks one of them.</p>
   </div>
   <div class="sheetbody" data-pane="copy" hidden>
     <div class="poseref">

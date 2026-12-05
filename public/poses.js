@@ -25,7 +25,7 @@ export const BUILTIN_POSES = [
     ['Hugging knees', 'sitting, hugging own legs, knees up, head on knees', 'she sits on the floor hugging her knees to her chest, resting her chin on them'],
     ['Seiza', 'seiza, sitting, hands on own lap', 'she kneels in seiza, sitting back on her heels with her hands resting in her lap'],
     ['Wariza', 'wariza, sitting, hands between legs', 'she sits on the floor with her legs folded out to each side and her hands between her knees'],
-    ['Backwards on a chair', 'sitting backwards, chair, arms on backrest, head rest', 'she sits backwards on a chair with her arms folded on the backrest, resting her chin on them'],
+    ['Backward on a chair', 'sitting backwards, chair, arms on backrest, head rest', 'she sits backward on a chair with her arms folded on the backrest, resting her chin on them'],
     ['Chin in hand', 'sitting, table, head rest, hand on own cheek, looking at viewer', 'she sits at a table resting her cheek on one hand, looking at the camera'],
     ['Legs dangling', 'sitting, on ledge, legs dangling, hands on ledge', 'she sits on a ledge with her legs dangling and her hands resting on the edge'],
     ['Squatting', 'squatting, hands on own knees, looking at viewer', 'she squats down low with her hands resting on her knees, looking up at the camera'],
@@ -223,13 +223,13 @@ function setup() {
   function render() {
     const words = $('#poseSearch').value.toLowerCase().split(/\s+/).filter(Boolean), fm = curForm(), list = poses();
     $$('#poseNsfw button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'nsfw') === nsfw));
-    $('#poseCats').innerHTML = ['All', ...cats(), 'Ticked'].map(c => `<button data-c="${esc(c)}"${c === cat ? ' class="on"' : ''}>${esc(c)}${c === 'Ticked' && ticks.size ? ` (${ticks.size})` : ''}</button>`).join('');
+    $('#poseCats').innerHTML = ['All', ...cats(), 'Selected'].map(c => `<button data-c="${esc(c)}"${c === cat ? ' class="on"' : ''}>${esc(c)}${c === 'Selected' && ticks.size ? ` (${ticks.size})` : ''}</button>`).join('');
     const a = readForm().arch;
     $$('#poseForm button').forEach(b => { b.classList.toggle('on', b.dataset.f === form); if (b.dataset.f === 'auto') b.textContent = `Auto: ${poseForm(a, readForm().checkpoint) === 'tags' ? 'tags' : 'sentences'}${a ? ` for ${archLabel(a)}` : ''}`; });
-    const shown = list.map((p, i) => [p, i]).filter(([p]) => (nsfw || p.cat !== ADULT_CAT) && (cat === 'All' || (cat === 'Ticked' ? ticks.has(p.name) : p.cat === cat))
+    const shown = list.map((p, i) => [p, i]).filter(([p]) => (nsfw || p.cat !== ADULT_CAT) && (cat === 'All' || (cat === 'Selected' ? ticks.has(p.name) : p.cat === cat))
       && words.every(w => `${p.name} ${p.tags} ${p.text} ${p.cat}`.toLowerCase().includes(w)));
-    $('#poseList').innerHTML = (editing === -1 ? editor({ cat: cat in { All: 1, Ticked: 1 } ? POSE_CATS[0] : cat, name: '', tags: '', text: '' }, -1) : '') + shown.map(([p, i]) => editing === i ? editor(p, i) :
-      `<div class="poserow"><input type="checkbox" data-tick="${i}" aria-label="Tick ${esc(p.name)} for a random slot"${ticks.has(p.name) ? ' checked' : ''}>` +
+    $('#poseList').innerHTML = (editing === -1 ? editor({ cat: cat in { All: 1, Selected: 1 } ? POSE_CATS[0] : cat, name: '', tags: '', text: '' }, -1) : '') + shown.map(([p, i]) => editing === i ? editor(p, i) :
+      `<div class="poserow"><input type="checkbox" data-tick="${i}" aria-label="Select ${esc(p.name)} for a random slot"${ticks.has(p.name) ? ' checked' : ''}>` +
       `<button class="posepick${hasPiece($('#prompt').value, clean(fm === 'tags' ? p.tags : p.text)) ? ' on' : ''}" data-i="${i}" title="${hasPiece($('#prompt').value, clean(fm === 'tags' ? p.tags : p.text)) ? 'In the prompt: click to take it out' : 'Add this pose to the prompt'}"><b>${esc(p.name)}</b><span class="hint">${esc(fm === 'tags' ? p.tags : p.text)}</span></button>` +
       `<button class="mini" data-edit="${i}">Edit</button></div>`).join('')
       || '<div class="empty"><b>No pose matches that</b><span>Try another word, or press + New pose.</span></div>';
@@ -238,7 +238,7 @@ function setup() {
     if (slot) $('#poseSlotText').textContent = `Your prompt already has a random pose slot (${plural(slot.count, 'choice')}).`;
     $$('#poseSlotSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === slotChoice));
     $('#poseRandom').disabled = ticks.size < 2;
-    $('#poseRandom').textContent = ticks.size < 2 ? 'Random from ticked (tick 2 or more)' : `Random from ${ticks.size} ticked`;
+    $('#poseRandom').textContent = ticks.size < 2 ? 'Random from selected (select 2 or more)' : `Random from ${ticks.size} selected`;
   }
   const editor = (p, i) => `<div class="poseedit" data-i="${i}">
     <div class="two"><label><span class="lbl">Name</span><input class="pe-name" value="${esc(p.name)}"></label>

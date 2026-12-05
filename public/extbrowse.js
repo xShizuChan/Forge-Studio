@@ -62,7 +62,7 @@ function setup() {
   $('#exGrid').onclick = async e => {
     const b = e.target.closest('[data-install]'); if (!b) return;
     const x = S.items[+b.dataset.install];
-    if (!await ask(`${x.name}: ${x.description || 'no description'}.\n\nIt is downloaded from ${x.url} into\n${S.dir}\\${x.folder}\n\nForge must restart afterwards to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.`, { title: `Install ${x.name}?`, ok: 'Install' })) return;
+    if (!await ask(`${x.name}: ${x.description || 'no description'}.\n\nIt is downloaded from ${x.url} into\n${S.dir}\\${x.folder}\n\nForge must restart afterward to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.`, { title: `Install ${x.name}?`, ok: 'Install' })) return;
     S.busy = x.url; draw();
     try { await api('/studio/extindex', { method: 'POST', body: { url: x.url } }); toast(`${x.name} is installed. Restart Forge to load it.`); }
     catch (err) { toast(`Could not install ${x.name}: ${err.message}`, 'bad'); }

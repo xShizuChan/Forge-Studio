@@ -55,7 +55,7 @@ export function forgePython(u, dir, env = {}, exists = fs.existsSync) {
   for (const d of [D, ...String(env.PATH || '').split(';')]) if (d.trim() && found(path.win32.join(val(d), exe))) return { py: path.win32.join(val(d), exe), venv: '' };
   return { py: '', venv: '' };
 }
-// The tail of Forge's log for the page: colour codes out, a progress bar redrawn with \r keeps its last state, one line per
+// The tail of Forge's log for the page: color codes out, a progress bar redrawn with \r keeps its last state, one line per
 // API request (INFO: 127.0.0.1:… "GET …") left out, also where it lands at the end of a progress bar (a bar ends with \r, not a new line).
 const REQUEST = /INFO:\s+\d{1,3}(?:\.\d{1,3}){3}:\d+ - "[^"\r\n]*" \d{3}[^\r\n]*/g;
 export function cleanLog(text, lines = 200) {

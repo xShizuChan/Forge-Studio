@@ -107,7 +107,7 @@ export function newerOf(versions, haveId) {
 // One run over files ({ rel, file, size, mtime, side: the sidecar's civitai block, sha: Forge's hash }), filling cache in place:
 // files[path] = { size, mtime, sha, ver: { modelId, versionId } | null (not on CivitAI), at }, models[id] = { at, name, versions },
 // items[rel lower] = { modelId, name, latest }. ask(path) answers CivitAI's JSON, null for 404, throws on anything else: that
-// ends the run with cache.error, keeping what was learnt. At most max requests, wait() between them.
+// ends the run with cache.error, keeping what was learned. At most max requests, wait() between them.
 const DAY = 864e5, quiet = m => Object.assign(new Error(m), { quiet: true });
 export async function checkUpdates({ files, cache, ask, hash, wait = async () => {}, now = Date.now(), max = 300, save = () => {}, progress = () => {} }) {
   cache.files ||= {}; cache.models ||= {}; let calls = 0;
@@ -236,14 +236,14 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       // pipeline: a write error (disk full, say) or a dropped connection fails the job instead of waiting forever
       await pipeline(res, async function* (src) {
         for await (const c of src) {
-          if (j.state !== 'downloading') throw new Error('Cancelled');
+          if (j.state !== 'downloading') throw new Error('Canceled');
           hash.update(c); j.got += c.length;
           const now = Date.now(); if (now - t0 > 1000) { j.speed = Math.round((j.got - g0) / ((now - t0) / 1000)); t0 = now; g0 = j.got; }
           yield c;
         }
       }, out);
       if (!out.closed) await new Promise(ok => out.once('close', ok)); // the file must be closed before it is renamed
-      if (j.state !== 'downloading') throw new Error('Cancelled');
+      if (j.state !== 'downloading') throw new Error('Canceled');
       if (expect && j.got !== expect) throw new Error('The download stopped early');
       const sum = hash.digest('hex').toUpperCase();
       if (j.sha && sum !== j.sha) throw new Error('The file is damaged (its SHA256 does not match CivitAI\'s)');
@@ -257,7 +257,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
     } catch (e) {
       j.res?.destroy();
       if (out) { if (!out.closed) await new Promise(ok => { out.once('close', ok); out.destroy(); }); if (mine) try { fs.unlinkSync(j.part); } catch {} }
-      if (j.state === 'downloading') { j.state = 'failed'; j.error = e.message; } // cancel() already set "cancelled"
+      if (j.state === 'downloading') { j.state = 'failed'; j.error = e.message; } // cancel() already set "canceled"
     } finally { delete j.res; pump(); }
   }
 
@@ -296,7 +296,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
 
   function cancel(id) {
     const j = jobs.get(Number(id)); if (!j) return;
-    if (j.state === 'waiting' || j.state === 'downloading') { j.state = 'cancelled'; j.res?.destroy(new Error('Cancelled')); }
+    if (j.state === 'waiting' || j.state === 'downloading') { j.state = 'canceled'; j.res?.destroy(new Error('Cancelled')); }
     else jobs.delete(j.id); // a finished row: "clear"
   }
 

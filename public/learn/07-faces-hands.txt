@@ -10,7 +10,7 @@ The **ADetailer** section finds faces (and hands, with the second unit) after th
 Under a finished picture, **Fix → Face** and **Fix → Hands** run ADetailer on that picture only. The rest of the picture stays exactly as it is. A new picture is made; the old one is kept.
 
 ## Recipes: do it every time
-The **Then** boxes next to Generate run steps on every new picture, in order: Fix face, Fix hands, Upscale, Remove background. Tick Fix face and Upscale and every picture comes out fixed and big without another click. The boxes are saved with presets, so a preset can carry its own recipe.
+The **Then** boxes next to Generate run steps on every new picture, in order: Fix face, Fix hands, Upscale, Remove background. Select Fix face and Upscale and every picture comes out fixed and big without another click. The boxes are saved with presets, so a preset can carry its own recipe.
 [try: Turn on Fix face → Upscale | {"recFace":true,"recUp":true}]
 
 ## When a hand is still wrong

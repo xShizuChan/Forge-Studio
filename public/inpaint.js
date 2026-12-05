@@ -254,7 +254,7 @@ function setup() {
     return { ...out, init_images: [e.init], mask: e.mask, mask_blur: Math.round(+f.ipBlur || 0), inpainting_fill: +f.ipFill, inpaint_full_res: f.ipArea === 'masked',
       inpaint_full_res_padding: Math.round(+f.ipPad || 0), inpainting_mask_invert: +f.ipInvert || 0 };
   }
-  // The picture's size afterwards: Only masked pastes the redrawn part back into the start image.
+  // The picture's size afterward: Only masked pastes the redrawn part back into the start image.
   const resultSize = (f, m) => !img ? null : m === 'inpaint' && f.ipArea === 'masked' ? [img.w, img.h] : workSize(f);
 
   // ---------- Expand: a bigger start image, its new edges masked for Inpaint ----------

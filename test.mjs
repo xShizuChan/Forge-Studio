@@ -134,7 +134,7 @@ assert.equal(poseForm('anima'), 'tags'); assert.equal(poseForm('xl'), 'tags'); a
 assert.equal(poseForm('', 'Krea2-photo.safetensors'), 'text');
 assert.equal(poseSlot(['a, b', 'c|d', 'a, b', ' ']), '{a, b|c d}');                       // no duplicates, no stray | or {}
 assert.equal(poseSlot(['only one']), 'only one');
-assert.equal(new Set(BUILTIN_POSES.map(p => p.name)).size, BUILTIN_POSES.length);          // names are unique (ticks use them)
+assert.equal(new Set(BUILTIN_POSES.map(p => p.name)).size, BUILTIN_POSES.length);          // names are unique (the pose selections use them)
 assert.ok(BUILTIN_POSES.length >= 100 && BUILTIN_POSES.every(p => POSE_CATS.includes(p.cat) && p.tags && p.text && !/[{}|]/.test(p.tags + p.text)));
 assert.equal(new Set(BUILTIN_POSES.map(p => p.name)).size, BUILTIN_POSES.length, 'pose names are unique');
 assert.ok(BUILTIN_POSES.filter(p => p.cat === ADULT_CAT).length >= 10 && POSE_CATS.at(-1) === ADULT_CAT);
@@ -651,15 +651,15 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.equal(look['glitter-15-real-insta-sofa-v2'], 'glitter'); assert.ok(st['glitter-15-real-insta-sofa-v2'].glitter > .125); // the faintest of 6 glitter ones (.130-.234)
   assert.equal(look['rainbow-badjpg-2'], 'rainbow'); assert.ok(st['rainbow-badjpg-2'].dC > 55); // rainbow ones: dC 55-80, 1.5-1.75 × dY
   assert.equal(look['good-v2-09-c1'], ''); assert.ok(st['good-v2-09-c1'].glitter < .09); // holographic cosplay: the most glitter-like of 40 good ones (next: .02)
-  assert.equal(look['good-03-anime-cyberpunk-rider'], ''); assert.ok(st['good-03-anime-cyberpunk-rider'].dC < 34); // rain and neon: the most colourful edges of 40 good ones
+  assert.equal(look['good-03-anime-cyberpunk-rider'], ''); assert.ok(st['good-03-anime-cyberpunk-rider'].dC < 34); // rain and neon: the most colorful edges of 40 good ones
   const fill = (w, h, f) => { const p = new Uint8Array(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) p.set([...f(x, y), 255], (y * w + x) * 4); return p; };
   assert.equal(brokenLook(fill(192, 128, () => [0, 0, 0]), 192, 128), 'black');
   assert.equal(brokenLook(fill(192, 128, (x, y) => [(x * y) % 4, 0, 1]), 192, 128), 'black'); // nearly black
   assert.equal(brokenLook(fill(192, 128, (x, y) => (x * 7 + y * 13) % 97 ? [3, 4, 12] : [255, 250, 235]), 192, 128), ''); // a starry night
-  assert.equal(brokenLook(fill(192, 128, () => [128, 128, 128]), 192, 128), ''); // one flat colour
+  assert.equal(brokenLook(fill(192, 128, () => [128, 128, 128]), 192, 128), ''); // one flat color
   const flat = [[230, 40, 40], [40, 200, 60], [40, 80, 230], [250, 220, 40], [240, 120, 200], [60, 210, 220]];
-  assert.equal(brokenLook(fill(192, 128, (x, y) => flat[(Math.floor(x / 24) + Math.floor(y / 32)) % 6]), 192, 128), ''); // flat cartoon colours
-  assert.equal(brokenLook(fill(192, 128, (x, y) => flat[(x * 5 + y * 3 + ((x * y) >> 2)) % 6]), 192, 128), 'rainbow'); // per-pixel colour noise
+  assert.equal(brokenLook(fill(192, 128, (x, y) => flat[(Math.floor(x / 24) + Math.floor(y / 32)) % 6]), 192, 128), ''); // flat cartoon colors
+  assert.equal(brokenLook(fill(192, 128, (x, y) => flat[(x * 5 + y * 3 + ((x * y) >> 2)) % 6]), 192, 128), 'rainbow'); // per-pixel color noise
   const big = shrink(fill(1248, 1824, (x, y) => [x % 2 ? 200 : 100, y >= 912 ? 255 : 0, 7]), 1248, 1824); // 6.5 × 9.5 pixels per square: an average
   assert.deepEqual([big.w, big.h, ...big.px.slice(0, 4), big.px[(191 * 131) * 4 + 1]], [131, 192, 150, 0, 7, 255, 255]);
   const small = shrink(fill(64, 48, () => [60, 60, 60]), 64, 48); assert.deepEqual([small.w, small.h, small.px[0]], [64, 48, 60]); // never made bigger
@@ -891,7 +891,7 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.equal(cache.files[bare.file.toLowerCase()].ver, null); assert.deepEqual(cache.items, {});
   await checkUpdates({ files: [bare], cache, ask: s.ask, hash, wait, now: now + 29 * 864e5 }); assert.equal(s.calls.length, 1);
   await checkUpdates({ files: [bare], cache, ask: s.ask, hash, wait, now: now + 31 * 864e5 }); assert.equal(s.calls.length, 2);
-  // an error on the second request ends the run and keeps what the first learnt
+  // an error on the second request ends the run and keeps what the first learned
   s = stub({ 'model-versions/by-hash/ABC': { id: 10, modelId: 7 }, 'models/7': Object.assign(new Error('CivitAI 429: slow down'), { status: 429 }) }); cache = {};
   await checkUpdates({ files: [bare], cache, ask: s.ask, hash, wait, now });
   assert.equal(cache.error, 'CivitAI 429: slow down'); assert.deepEqual(cache.files[bare.file.toLowerCase()].ver, { modelId: 7, versionId: 10 }); assert.deepEqual(cache.items, {});

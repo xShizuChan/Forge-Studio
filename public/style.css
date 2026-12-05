@@ -1255,6 +1255,8 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
 .hint.bad { color: var(--bad); }
 .updbar { display: flex; align-items: center; gap: 4px; margin: 0 0 12px; padding: 2px 4px 2px 14px; border-radius: 10px; background: var(--soft); color: var(--text); font-size: 13px; }
 .updbar > span { flex: 1; min-width: 0; font-weight: 600; }
+.updbar .mini.primary { background: var(--cta); color: var(--cta-text); margin-left: 2px; }
+.updbar .mini.primary:hover { background: var(--cta); color: var(--cta-text); filter: brightness(1.05); }
 .updnotes { max-height: 40vh; overflow: auto; }
 :is(nav, .stabs) button.upd::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
 #generate.pointme { animation: pointme 1s var(--ease) 3; }

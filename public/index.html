@@ -123,8 +123,9 @@
 <!-- Behind an open drawer (<html data-drawer="lib | set">): the sidebar below 1380 px, both panels as sheets below 1100 px. A click closes it. -->
 <div id="scrim"></div>
 <main>
-  <!-- A newer release (app.js drawUpdates), else new Forge commits (drawForgeUpdates). ✕, or Later in its dialog, hides it until the next version (store 'updateSeen' / 'forgeUpdateSeen'); Settings still offers the update -->
-  <div class="updbar" id="updNote" data-tint="about" role="status" hidden><span id="updNoteText"></span><button class="mini" id="updOpen">What’s new</button><button class="mini" id="updClose" title="Hide until the next version" aria-label="Hide until the next version"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <!-- A newer release (app.js drawUpdates), else new Forge commits (drawForgeUpdates). What’s new: the release notes (the commit list for Forge) with Update now;
+       Update: the update right away. ✕, or Later in the notes, hides it until the next version (store 'updateSeen' / 'forgeUpdateSeen'); Settings still offers the update -->
+  <div class="updbar" id="updNote" data-tint="about" role="status" hidden><span id="updNoteText"></span><button class="mini" id="updOpen">What’s new</button><button class="mini primary" id="updGo">Update</button><button class="mini" id="updClose" title="Hide until the next version" aria-label="Hide until the next version"><svg class="i"><use href="#i-x"/></svg></button></div>
   <!-- Shown while Forge (or Studio's own program) is not answering; app.js setForge() fills it -->
   <div class="note" id="forgeBanner" role="status" hidden><span id="forgeBannerText"></span> <button class="ghost sm" id="bannerLog" hidden>Show log</button><button class="mini" id="bannerClose" title="Hide this message" aria-label="Hide this message"><svg class="i"><use href="#i-x"/></svg></button></div>
   <!-- CREATE -->

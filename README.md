@@ -73,10 +73,11 @@ The left sidebar has four **starter presets** (SDXL / Illustrious / NoobAI, SD 1
 
 ## Updating
 
-- **git copy:** Settings → About and updates checks GitHub for a new release once a day (switch **Check for updates** off to stop that). If your copy has no changes of your own, **Update now** runs `git pull --ff-only`. Or run `git pull` yourself.
-- **Zip copy:** download the new zip and unzip it over the old folder. Your own data (`studio-data.json`, see below) is not in the zip, so it is kept.
-- Restart Studio after an update.
-- **Forge itself:** Studio also checks Forge Neo's GitHub once a day (if Forge is a git copy, as the installer makes it). When there is an update, a banner says so; **Settings → Forge → Forge updates** shows what changed, and **Update Forge** stops Forge, updates it and starts it again. If your Forge has changes of its own that would clash, Studio stops and tells you instead of overwriting them.
+- Settings → About and updates checks GitHub for a new release once a day (switch **Check for updates** off to stop that). When there is one, a banner at the top says so: **What's new** shows the release notes, **Update** updates right away (also in the notes, and in Settings → About).
+- **Zip copy:** Update downloads the release's zip and puts it over Studio's folder. Your own data (`studio-data.json`, see below), unsaved pictures, backups and backgrounds are not in the zip, so they are kept. Or do the same by hand: download the zip and unzip it over the old folder.
+- **git copy:** if your copy has no changes of your own, Update runs `git pull --ff-only`. Otherwise run `git pull` yourself.
+- Restart Studio after an update (Update offers it).
+- **Forge itself:** Studio also checks Forge Neo's GitHub once a day (if Forge is a git copy, as the installer makes it). When there is an update, the banner says so: **What's new** lists the changes, **Update** (or **Update Forge** in Settings → Forge) stops Forge, updates it and starts it again. Changes of your own to Forge's files (`webui-user.bat`, say) are set aside for the update and put back after it. A file that only differs in Windows line endings (opened and saved by some program) counts as unchanged. If one of your changes does not fit the new version, the new file is used and your version is kept in git's stash (`git stash list` in Forge's folder); Studio tells you which file.
 
 ## FAQ and troubleshooting
 

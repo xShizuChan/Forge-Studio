@@ -2298,6 +2298,7 @@ function drawBar() {
   bar = studio ? 'studio' : fupd.behind && store.get('forgeUpdateSeen') !== fupd.hash ? 'forge' : '';
   $('#updNote').hidden = !bar; $('#updNote').dataset.tint = bar === 'forge' ? 'forge' : 'about';
   $('#updNoteText').textContent = studio ? `Update available: ${l.tag}` : bar ? 'Forge update available' : '';
+  $('#updGo').hidden = studio && !upd.canPull; // a git copy with changes of its own: the notes say what to do
   $('nav [data-view="settings"]').classList.toggle('upd', !!bar);
 }
 async function openUpdate() {
@@ -2307,12 +2308,16 @@ async function openUpdate() {
   $('#updWhat').textContent = [l.name !== l.tag && l.name, l.published && new Date(l.published).toLocaleDateString(), `You have ${upd.current}`].filter(Boolean).join(' · ');
   $('#updNotes').textContent = l.notes.replace(/\*\*|__|`/g, '').trim() || 'No release notes.'; // plain text, never HTML (GitHub's **bold** and `code` marks dropped)
   $('#updPull').hidden = !pull; $('#updLink').hidden = pull;
-  $('#updHow').textContent = pull ? 'Update now runs “git pull” in Studio’s folder. Your settings, presets and pictures stay as they are.' : '';
+  $('#updHow').textContent = pull ? `Update now ${upd.zip ? 'downloads the release and puts it over Studio’s folder' : 'runs “git pull” in Studio’s folder'}. Your settings, presets and pictures stay as they are.` : '';
   $('#updHow').hidden = !pull;
   const v = await dlgResult($('#updDlg'));
   if (v === 'later') { store.set('updateSeen', l.tag); drawUpdates(); }
-  if (v !== 'pull') return;
-  $('#sUpdState').textContent = 'Updating…';
+  if (v === 'pull') updateStudio();
+}
+let updating = false;
+async function updateStudio() { // the banner's Update, or Update now in the notes: git pull or the release zip (server.mjs pullUpdate)
+  const l = upd.latest; if (!l || updating) return;
+  updating = true; $('#sUpdState').textContent = 'Updating…'; toast(upd.zip ? 'Downloading the update…' : 'Updating…');
   try {
     const r = await api('/studio/update', { method: 'POST', body: { op: 'pull' } });
     const lines = r.output.split('\n').map(x => x.trim()).filter(Boolean); // git's own reason: its fatal / error line, else its first line
@@ -2322,10 +2327,12 @@ async function openUpdate() {
     if (forgeInfo.restartable) { if (await ask('Updated. Restart Studio now to finish?', { title: 'Updated', ok: 'Restart now' })) restartStudio(true); }
     else await ask('Updated. Close Studio and start it again to finish.', { title: 'Updated', ok: 'OK' });
   } catch (e) { $('#sUpdState').textContent = 'The update did not work: ' + e.message; toast('The update did not work: ' + e.message, 'bad'); }
+  finally { updating = false; }
 }
 $('#updLink').onclick = () => { window.open(upd.latest.url, '_blank', 'noopener,noreferrer'); $('#updDlg').close(); };
 $('#sUpdShow').onclick = openUpdate;
-$('#updOpen').onclick = () => bar === 'forge' ? openSetting('#sFupd') : openUpdate();
+$('#updOpen').onclick = () => bar === 'forge' ? showForgeLog() : openUpdate(); // what changed, with Update now in it
+$('#updGo').onclick = () => bar === 'forge' ? updateForge() : updateStudio();
 $('#updClose').onclick = () => { if (bar === 'forge') store.set('forgeUpdateSeen', fupd.hash); else store.set('updateSeen', upd.latest.tag); drawBar(); };
 $('#sUpdCheck').onclick = () => checkUpdates('check');
 $('#sUpdates').onchange = async e => {
@@ -2366,7 +2373,9 @@ async function updateForge() {
   $('#sFupdState').textContent = 'Updating Forge…'; $('#sFupdPull').disabled = true;
   try {
     fupd = await api('/studio/forge-update', { method: 'POST', body: { op: 'pull' } }); drawForgeUpdates();
-    toast(fupd.restarted ? 'Forge is updated and starting again' : 'Forge is updated');
+    const done = fupd.restarted ? 'Forge is updated and starting again' : 'Forge is updated';
+    if (fupd.kept) await ask(`${done}. Your own changes to ${fupd.kept} did not fit the new version, so the new files are in place and your version is set aside (git stash list, in Forge’s folder).`, { title: 'Forge updated', ok: 'OK' });
+    else toast(done);
   } catch (e) { $('#sFupdState').textContent = 'The update did not work: ' + e.message; toast('The update did not work: ' + e.message, 'bad'); }
   finally { $('#sFupdPull').disabled = false; }
 }

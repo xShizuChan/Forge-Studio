@@ -39,7 +39,7 @@ export function lessons(dir = path.join(PUBLIC, 'learn')) {
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
-export const VERSION = '1.6.1';
+export const VERSION = '1.6.2';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
 // Forge's folder (read: models, tags, wildcards; written: CivitAI downloads into its model folders, and a model file renamed in Settings → Models). The FORGE_DIR environment
@@ -1123,11 +1123,12 @@ async function checkUpdate() {
   else { keep('updateCheck', r); saveData(); }
   return r;
 }
-// One-click update only for a git copy of Studio without local changes (.gitignore keeps Studio's own files out of git status).
-// git never waits for a password nobody can type; GIT_DIR & co. from outside would point every git call at another copy
+// One-click update: git pull for a git copy of Studio without local changes (.gitignore keeps Studio's own files out of git status),
+// the release's zip unpacked over this folder for a zip copy (zipUpdate below). git never waits for a password nobody can type; GIT_DIR & co. from outside would point every git call at another copy
 const GIT_ENV = Object.fromEntries(Object.entries({ ...process.env, GIT_TERMINAL_PROMPT: '0' }).filter(([k]) => !/^GIT_(DIR|WORK_TREE|INDEX_FILE)$/i.test(k)));
+const isGit = () => fs.existsSync(path.join(ROOT, '.git'));
 function gitClean() {
-  if (!fs.existsSync(path.join(ROOT, '.git'))) return false;
+  if (!isGit()) return false;
   const r = spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, windowsHide: true, timeout: 10000, encoding: 'utf8', env: GIT_ENV });
   return !r.error && r.status === 0 && !r.stdout.trim();
 }
@@ -1137,15 +1138,16 @@ async function updateState(force) {
   let c = data.settings.updateCheck?.repo === UPDATE_REPO ? data.settings.updateCheck : null;
   if (force || (!(Date.now() - Date.parse(c?.at) < 864e5) && Date.now() - lastTry > 36e5))
     try { c = await checkUpdate(); } catch (e) { if (force) throw e; if (!e.noRelease) console.warn('Update check failed:', e.message); } // no release yet: nothing to say
-  return { current: VERSION, repo: true, enabled: true, canPull: gitClean(),
+  return { current: VERSION, repo: true, enabled: true, canPull: isGit() ? gitClean() : true, zip: !isGit(),
     ...(c && { latest: { tag: c.tag, name: c.name, notes: c.notes, url: c.url, published: c.published }, newer: newerVersion(c.tag, VERSION), checked: c.at }) };
 }
-// POST { op: 'pull' }: git pull --ff-only in Studio's folder. Never downloads, unpacks or overwrites anything itself.
+// POST { op: 'pull' }: git pull --ff-only in Studio's folder (a git copy), else the newest release's zip over it (zipUpdate).
 async function pullUpdate() {
   const no = msg => { throw Object.assign(new Error(msg), { code: 409 }); };
   if (!updatesOn()) no('Update checks are off');
   if (generating) no('Wait until the picture is finished, then update');
-  if (!gitClean()) no('Studio’s folder is not an unchanged git copy: update it from the release page');
+  if (!isGit()) return zipUpdate(data.settings.updateCheck?.tag);
+  if (!gitClean()) no('Studio’s folder is a git copy with changes of its own: run git pull yourself, or update it from the release page');
   return new Promise(ok => {
     const p = spawn('git', ['pull', '--ff-only'], { cwd: ROOT, windowsHide: true, timeout: 120e3, env: GIT_ENV });
     let out = ''; const add = d => { out = (out + d).slice(-2000); };
@@ -1154,9 +1156,60 @@ async function pullUpdate() {
     p.on('close', code => ok({ ok: code === 0, output: out.trim() }));
   });
 }
+// A zip copy: GitHub's zip of the release (api.github.com/repos/…/zipball/TAG, which sends on to codeload.github.com) into the temp
+// folder, unpacked there by PowerShell and copied over this folder. Only the repository's files are in it, so studio-data.json, the
+// unsaved pictures, backups and backgrounds are untouched. Files that the new version no longer has stay (harmless). 300 MB at most.
+const GH_HOST = /^([\w-]+\.)*github(usercontent)?\.com$/i;
+function download(url, file, hops = 0) {
+  return new Promise((ok, bad) => {
+    const u = new URL(url); if (u.protocol !== 'https:' || !GH_HOST.test(u.hostname)) return bad(new Error('The download is not from GitHub: ' + u.hostname));
+    const req = https.get(u, { headers: { 'user-agent': 'forge-studio', accept: '*/*' } }, res => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && hops < 4) { res.resume(); return ok(download(new URL(res.headers.location, u).href, file, hops + 1)); }
+      if (res.statusCode !== 200) { res.resume(); return bad(new Error(`GitHub answered ${res.statusCode}`)); }
+      let n = 0; res.on('data', x => { if ((n += x.length) > 300 * 2 ** 20) req.destroy(new Error('The download is too big')); });
+      pipeline(res, fs.createWriteStream(file), e => e ? bad(e) : ok(n));
+    });
+    req.setTimeout(120e3, () => req.destroy(new Error('GitHub did not answer in time'))); req.on('error', bad);
+  });
+}
+const UNZIP_PS = [
+  "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
+  '$a = [Console]::In.ReadToEnd() | ConvertFrom-Json',
+  'if (Test-Path -LiteralPath $a.dir) { Remove-Item -LiteralPath $a.dir -Recurse -Force }',
+  'Expand-Archive -LiteralPath $a.zip -DestinationPath $a.dir -Force',
+  '$top = Get-ChildItem -LiteralPath $a.dir -Directory | Select-Object -First 1',
+  "if (-not $top) { throw 'The zip holds no folder' }",
+  "if (-not (Test-Path -LiteralPath (Join-Path $top.FullName 'server.mjs'))) { throw 'The zip is not a Forge Studio release' }",
+  "Copy-Item -Path (Join-Path $top.FullName '*') -Destination $a.root -Recurse -Force",
+  'Remove-Item -LiteralPath $a.dir -Recurse -Force; Remove-Item -LiteralPath $a.zip -Force',
+].join('\n');
+let zipping = false;
+async function zipUpdate(tag) {
+  const no = msg => { throw Object.assign(new Error(msg), { code: 409 }); };
+  if (!/^[\w.-]+$/.test(tag || '')) no('Check for updates first');
+  if (zipping) no('The update is running already');
+  zipping = true;
+  const zip = path.join(os.tmpdir(), 'forge-studio-update.zip'), dir = path.join(os.tmpdir(), 'forge-studio-update');
+  try {
+    await download(`https://api.github.com/repos/${UPDATE_REPO}/zipball/${tag}`, zip);
+    const err = await new Promise(ok => {
+      const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const p = spawn(ps, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(UNZIP_PS, 'utf16le').toString('base64')], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true, timeout: 300e3 });
+      let e = ''; p.stderr.on('data', d => { e = (e + d).slice(-4000); });
+      p.on('error', x => ok(x.message)); p.on('close', code => ok(code === 0 ? '' : e.trim() || 'PowerShell could not unpack the zip'));
+      p.stdin.on('error', () => {}); p.stdin.end(psJson({ zip, dir, root: ROOT }));
+    });
+    if (err) { console.error('Update:', err); return { ok: false, output: err.split(/\r?\n/).find(x => /\S/.test(x)) || err }; }
+    console.log(`Updated to ${tag} from the release zip`);
+    return { ok: true, output: 'Updated to ' + tag };
+  } catch (e) { console.error('Update:', e.message); return { ok: false, output: e.message }; }
+  finally { zipping = false; fs.rmSync(zip, { force: true }); fs.rmSync(dir, { recursive: true, force: true }); }
+}
 
 // ---------- Forge updates: git fetch in Forge's folder (a git copy only), once a day when the page asks; pull --ff-only on a click.
-// Only fetch, rev-parse, rev-list, log and pull --ff-only: never reset, stash, checkout or clean (Forge's own changes stay) ----------
+// fetch, rev-parse, rev-list, log and pull --ff-only; Forge's own changes are set aside (git stash) for the pull and put back after.
+// A change that is only Windows line endings (a file opened and saved by some program) is dropped first: it carries nothing, and
+// would clash with every update of that file. Never reset or clean ----------
 // git in dir: { code (null = stopped at timeout, -1 = could not run), out, err, missing: git is not installed }
 const gitIn = (dir, args, timeout = 30e3) => new Promise(ok => {
   const p = spawn('git', ['-c', 'core.longpaths=true', ...args], { cwd: dir, windowsHide: true, timeout, env: GIT_ENV });
@@ -1230,11 +1283,22 @@ async function pullForge() {
       await forgeCtl.stop();
       if (forgeCtl.managed() || await forgeUp()) { await again(); no('Forge did not close, so it was not updated. Try again in a moment'); }
     }
+    const g = (...a) => gitIn(dir, a);
+    const eol = (await g('diff', '--name-only')).out.split('\n').filter(Boolean), real = (await g('diff', '--name-only', '--ignore-cr-at-eol', '--ignore-space-at-eol')).out.split('\n');
+    const only = eol.filter(f => !real.includes(f)); if (only.length) await g('checkout', '--', ...only); // line endings only: dropped
+    const own = (await g('status', '--porcelain', '--untracked-files=no')).out; // the user's own changes to Forge's files, if any
+    const stashed = !!own && (await g('stash', 'push', '--quiet', '-m', 'Forge Studio: your own changes, set aside for the update')).code === 0;
     const r = await gitIn(dir, ['pull', '--ff-only'], 600e3);
+    let kept = ''; // changes of the user's that did not fit the new version: left in git stash, named for the user
+    if (stashed && (await g('stash', 'pop', '--quiet')).code !== 0) {
+      const clash = (await g('diff', '--name-only', '--diff-filter=U')).out.split('\n').filter(Boolean);
+      await g('checkout', 'HEAD', '--', ...(clash.length ? clash : ['.'])); await g('reset', '--quiet'); // the new version's files; the stash stays
+      kept = clash.slice(0, 5).join(', ') || 'some files';
+    }
     if (ours) await again();
     if (r.code !== 0) no(gitWords(r.err || r.out));
     await checkForge(dir, false).catch(() => {}); // behind is 0 now
-    return { ok: true, restarted: ours };
+    return { ok: true, restarted: ours, kept };
   } finally { forgePulling = ''; }
 }
 

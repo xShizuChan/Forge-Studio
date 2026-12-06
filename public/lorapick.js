@@ -60,12 +60,19 @@ function setup() {
   dlg.addEventListener('close', async () => {
     if (dlg.returnValue !== 'save' || !editing) return;
     const it = editing, w = $('#leWeight').value;
-    const p = { name: $('#leName').value.trim(), weight: w === '' ? 0 : +w, tags: $$('#leTags input:checked').map(x => x.value), extra: $('#leExtra').value.trim(), neg: $('#leNeg').checked };
+    const p = { name: $('#leName').value.trim(), weight: w === '' ? 0 : +w, tags: $$('#leTags input:checked').map(x => x.value), extra: $('#leExtra').value.trim(), neg: $('#leNeg').checked, fav: pref(it).fav };
     for (const k of Object.keys(p)) if (!p[k] || (Array.isArray(p[k]) && !p[k].length)) delete p[k]; // only what differs from the plain file
     if (Object.keys(p).length) prefs()[prefKey(it.name)] = p; else delete prefs()[prefKey(it.name)];
     renderNet();
     try { if (await persist('loraPrefs')) toast(`Saved how ${p.name || it.name} is added`); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
   });
 
-  window.LoraPick = { pick, edit, pref, shownName, hasLora };
+  // The heart on a card: a favorite comes first in Browse and under its Favorites chip.
+  async function fav(it) {
+    const k = prefKey(it.name), p = prefs()[k] || {};
+    if (p.fav) { delete p.fav; if (Object.keys(p).length) prefs()[k] = p; else delete prefs()[k]; } else prefs()[k] = { ...p, fav: true };
+    renderNet();
+    try { await persist('loraPrefs'); } catch (e) { toast('Could not save the favorite: ' + e.message, 'bad'); }
+  }
+  window.LoraPick = { pick, edit, pref, shownName, hasLora, fav };
 }

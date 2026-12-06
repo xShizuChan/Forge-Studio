@@ -6,7 +6,7 @@
 
 // ---------- built-in poses: [category, name, tags, sentence] ----------
 export const POSE_CATS = ['Standing', 'Sitting', 'Lying', 'Action', 'Cute / idol', 'Hands & gestures', 'Camera & framing', 'Everyday', 'Two people', 'Spicy'];
-export const ADULT_CAT = 'Spicy'; // shown only with the NSFW switch on
+export const ADULT_CAT = 'Spicy'; // the suggestive ones, last
 const P = (cat, list) => list.map(([name, tags, text]) => ({ cat, name, tags, text }));
 export const BUILTIN_POSES = [
   ...P('Standing', [
@@ -139,6 +139,68 @@ export const BUILTIN_POSES = [
     ['Leaning on a shoulder', '2girls, head on another\'s shoulder, sitting, sleeping, leaning', 'they sit side by side, one asleep with her head on the other\'s shoulder'],
     ['Face to face', '2girls, face-to-face, eye contact, close, hands on another\'s shoulders', 'the two stand close, face to face, eyes locked'],
   ]),
+  ...P('Standing', [
+    ['Arms stretched up', 'standing, arms up, stretching, closed eyes, smile', 'she stands stretching both arms high above her head, eyes closed in a contented smile'],
+    ['Hands clasped in front', 'standing, own hands together, hands clasped, looking at viewer, shy', 'she stands with her hands clasped in front of her, looking at the camera a little shyly'],
+    ['Leaning on a railing', 'leaning on railing, railing, looking afar, wind, from side', 'she leans on a railing looking into the distance, the wind in her hair'],
+    ['One hand on the wall', 'standing, hand on wall, looking back, from behind, smile', 'she rests one hand on the wall and glances back over her shoulder'],
+    ['Hugging herself', 'standing, self hug, crossed arms, cold, closed eyes', 'she hugs her own arms around herself as if against the cold'],
+  ]),
+  ...P('Sitting', [
+    ['On a swing', 'sitting, swing, holding rope, legs together, looking at viewer, smile', 'she sits on a swing holding the ropes, smiling at the camera'],
+    ['Sitting on stairs', 'sitting, stairs, knees together, hands on own knees, looking up', 'she sits on the stairs with her knees together, looking up at the camera'],
+    ['Chin in hands', 'sitting, head rest, hands on own chin, elbows on table, bored', 'she sits with her elbows on the table and her chin in her hands'],
+    ['Sitting sideways in a chair', 'sitting sideways, chair, legs over armrest, relaxed, looking at viewer', 'she sits sideways in an armchair with her legs over the armrest'],
+    ['Knees to chest', 'sitting, knees to chest, hugging own legs, looking at viewer, on floor', 'she sits on the floor hugging her knees to her chest'],
+  ]),
+  ...P('Lying', [
+    ['Lying in the grass', 'lying, on back, grass, arms behind head, looking up, sky', 'she lies on her back in the grass with her hands behind her head, looking up at the sky'],
+    ['Reading lying down', 'lying, on stomach, reading, holding book, kicking legs, smile', 'she lies on her stomach reading a book, legs kicking idly'],
+    ['Lying on a sofa', 'lying, on couch, on side, head rest, blanket, relaxed', 'she lies on the sofa on her side under a blanket, relaxed'],
+  ]),
+  ...P('Action', [
+    ['Riding a bicycle', 'riding bicycle, bicycle, wind, looking at viewer, smile', 'she rides a bicycle toward the camera, hair in the wind'],
+    ['Catching rain', 'outstretched hand, rain, palm up, looking up, smile', 'she holds a hand out palm up to catch the rain, looking up with a smile'],
+    ['Throwing a ball', 'throwing, holding ball, arm up, dynamic pose, open mouth', 'she winds up to throw a ball, one arm raised'],
+    ['Skateboarding', 'skateboarding, skateboard, arms out, balancing, grin', 'she rides a skateboard with her arms out for balance, grinning'],
+    ['Landing from a jump', 'landing, crouching, one knee up, hand on ground, looking at viewer, serious', 'she lands from a jump in a crouch, one hand on the ground'],
+  ]),
+  ...P('Cute / idol', [
+    ['Peeking around a corner', 'peeking out, hiding, hands on wall, looking at viewer, smile', 'she peeks around a corner at the camera, hands on the wall'],
+    ['Pout', 'pout, puffy cheeks, crossed arms, looking away, blush', 'she pouts with puffed cheeks and crossed arms, looking away'],
+    ['Finger heart', 'finger heart, one eye closed, smile, head tilt', 'she makes a little finger heart next to her face and winks'],
+    ['Hiding behind her hands', 'covering own eyes, hands over eyes, peeking through fingers, blush, smile', 'she hides behind her hands, peeking through her fingers'],
+    ['Holding a plushie', 'holding stuffed toy, stuffed animal, hugging object, smile, looking at viewer', 'she hugs a plushie to her chest, smiling at the camera'],
+  ]),
+  ...P('Hands & gestures', [
+    ['Stretching out both hands', 'outstretched arms, reaching towards viewer, both hands, smile, foreshortening', 'she reaches both hands out toward the camera, inviting'],
+    ['Holding a flower', 'holding flower, flower, smelling flower, closed eyes, gentle smile', 'she holds a single flower up to her nose, eyes closed'],
+    ['Tucking hair behind her ear', 'hair tucking, adjusting hair, hand in own hair, looking at viewer, light smile', 'she tucks a strand of hair behind her ear, smiling lightly'],
+    ['Crossed fingers', 'crossed fingers, one eye closed, grin, hopeful', 'she holds up crossed fingers with a hopeful grin'],
+    ['Cupping her ear', 'hand on own ear, listening, leaning forward, curious', 'she cups a hand behind her ear, leaning in to listen'],
+  ]),
+  ...P('Camera & framing', [
+    ['Over-the-shoulder shot', 'from behind, over shoulder, out of frame, looking ahead', 'the camera looks over her shoulder at what she sees'],
+    ['Eye-level portrait', 'portrait, straight-on, eye contact, looking at viewer, neutral expression', 'a straight-on portrait at eye level, looking right at the camera'],
+    ['Wide shot', 'wide shot, scenery, small figure, standing, landscape', 'a wide shot with her small in the frame against the scenery'],
+    ['Reflection in a puddle', 'reflection, puddle, from above, rain, looking down', 'seen from above with her reflection in a puddle'],
+  ]),
+  ...P('Everyday', [
+    ['Brushing her hair', 'brushing hair, holding hairbrush, mirror, sitting, morning', 'she sits at a mirror brushing her hair in the morning light'],
+    ['Watering plants', 'watering can, watering plants, plant, smile, standing', 'she waters the plants with a watering can, smiling'],
+    ['Studying', 'writing, holding pencil, notebook, desk, sitting, serious', 'she sits at a desk writing in a notebook, concentrating'],
+    ['Petting a cat', 'petting, cat, crouching, smile, looking down', 'she crouches to pet a cat, smiling down at it'],
+    ['Waiting at a bus stop', 'bus stop, standing, holding bag, looking at phone, evening', 'she waits at a bus stop looking at her phone'],
+    ['Stretching after waking up', 'waking up, stretching, arms up, yawning, on bed, messy hair, pajamas', 'she sits up in bed stretching and yawning, hair a mess'],
+  ]),
+  ...P('Two people', [
+    ['Whispering a secret', '2girls, whispering, hand on another\'s ear, surprised, smile', 'one whispers into the other\'s ear, who looks surprised'],
+    ['Fixing her hair', '2girls, adjusting another\'s hair, standing, close, smile', 'one fixes the other\'s hair, standing close'],
+    ['High five', '2girls, high five, jumping, laughing, dynamic', 'the two jump into a high five, laughing'],
+    ['Sharing earphones', '2girls, shared earphones, earphones, sitting, side by side, smile', 'the two sit side by side sharing one pair of earphones'],
+    ['Carrying her, bridal style', '2girls, princess carry, carrying person, blush, surprised', 'one carries the other bridal style, who blushes in surprise'],
+    ['Taking a photo together', '2girls, selfie, holding phone, cheek-to-cheek, peace sign, smile', 'the two squeeze cheek to cheek for a selfie, one making a peace sign'],
+  ]),
   ...P('Spicy', [
     ['On the bed, on her back', 'lying, on back, on bed, arms up, looking at viewer, blush', 'she lies on her back on the bed with her arms up by her head, looking at the viewer with a blush'],
     ['Lying on her side', 'lying, on side, head rest, on bed, seductive smile, looking at viewer', 'she lies on her side on the bed, head propped on her hand, smiling seductively'],
@@ -167,6 +229,22 @@ export const BUILTIN_POSES = [
     ['Just out of the shower', 'naked towel, towel, wet hair, bathroom, looking at viewer, blush, upper body', 'wrapped in a towel with wet hair, looking at the viewer'],
     ['Leaning back on the viewer', 'pov, leaning back, between legs, sitting, head on another\'s chest, looking up, blush', 'she sits between the viewer\'s legs, leaning back against them, looking up'],
     ['Adjusting a stocking', 'adjusting clothes, thighhighs, sitting, on bed, looking at viewer, light smile', 'sitting on the bed, she adjusts a stocking, glancing at the viewer'],
+    ['Heart hands on her chest', 'heart hands, hands on own chest, cleavage, looking at viewer, blush, smile', 'she makes a heart with her hands held over her chest, blushing at the camera'],
+    ['Lifting her shirt', 'shirt lift, lifting own clothes, midriff, navel, looking at viewer, blush', 'she lifts the hem of her shirt a little, showing her midriff, blushing'],
+    ['Pulling her collar down', 'clothes pull, shirt pull, collarbone, cleavage, looking at viewer, seductive smile', 'she pulls her collar down a little, with a teasing smile'],
+    ['Strap slipping', 'strap slip, off shoulder, bare shoulders, looking at viewer, blush, light smile', 'a strap slips off her shoulder as she looks at the camera'],
+    ['Wrapped in a towel', 'naked towel, towel, holding towel, wet hair, steam, looking at viewer, blush', 'she holds a towel wrapped around herself, hair still wet'],
+    ['Wet shirt', 'wet clothes, wet shirt, see-through, rain, holding own arm, looking at viewer, blush', 'caught in the rain, her wet shirt clings as she hugs one arm'],
+    ['Adjusting her bikini', 'bikini, adjusting clothes, adjusting swimsuit, beach, looking at viewer, smile', 'she adjusts her bikini top on the beach, glancing at the camera'],
+    ['Cat pose on the bed', 'all fours, on bed, paw pose, cat pose, looking at viewer, :3', 'on all fours on the bed, she curls one hand into a cat paw at the camera'],
+    ['Sitting on the viewer\'s lap', 'sitting on lap, pov, straddling, hands on another\'s shoulders, looking at viewer, blush', 'she sits on your lap facing you, hands on your shoulders'],
+    ['Lying on her stomach, looking back', 'lying, on stomach, on bed, looking back, ass, legs up, smile', 'she lies on her stomach on the bed and looks back at the camera, feet in the air'],
+    ['Licking an ice cream', 'licking, ice cream, tongue out, holding food, looking at viewer, half-closed eyes', 'she licks an ice cream slowly, eyes half closed on the camera'],
+    ['Nightgown stretch', 'nightgown, stretching, arms up, on bed, sleepy, half-closed eyes, strap slip', 'she stretches in her nightgown on the bed, one strap slipping'],
+    ['Zipping down', 'unzipping, zipper pull tab, cleavage, looking at viewer, seductive smile', 'she pulls her zipper down a little, with a slow smile'],
+    ['Bending over the table', 'bent over, table, from behind, looking back, ass, skirt, blush', 'she bends over the table and looks back over her shoulder'],
+    ['Hands squeezing her chest', 'hands on own chest, breast hold, arms under breasts, looking at viewer, blush, embarrassed', 'she presses her arms under her chest, embarrassed'],
+    ['Thighs together', 'sitting, legs together, knees together, hands between legs, thighs, looking at viewer, blush', 'she sits with her knees pressed together and her hands between her thighs'],
     ['Unbuttoning', 'unbuttoning, open collar, looking at viewer, blush, half-closed eyes, upper body', 'she undoes a button at her collar, eyes half closed, looking at the viewer'],
   ]),
 ];
@@ -220,9 +298,7 @@ function setup() {
   const dlg = $('#poseDlg');
   const read = (k, d) => { try { return JSON.parse(store.get(k)) ?? d; } catch { return d; } };
   let tab = 'lib', cat = 'All', form = store.get('poseForm', 'auto'), ticks = new Set(read('poseTicks', [])), editing = null, ref = null, slotChoice = 'replace';
-  let nsfw = store.get('poseNsfw', '0') === '1'; // the SFW / NSFW switch: off hides the Spicy poses
-  const cats = () => POSE_CATS.filter(c => nsfw || c !== ADULT_CAT);
-  $('#poseNsfw').onclick = e => { const b = e.target.closest('button'); if (!b) return; nsfw = b.dataset.v === 'nsfw'; store.set('poseNsfw', nsfw ? '1' : '0'); if (cat === ADULT_CAT && !nsfw) cat = 'All'; render(); };
+  const favs = new Set(read('poseFavs', [])); // the hearts: favorites come first and have their own group
   const poses = () => D.poses?.length ? D.poses : BUILTIN_POSES; // the user's own list once they change anything
   const familyOf = f => f.arch || (isKrea(f) ? 'krea' : /anima/i.test(f.checkpoint) ? 'anima' : '');
   const curForm = () => form === 'auto' ? poseForm(readForm().arch, readForm().checkpoint) : form;
@@ -234,16 +310,17 @@ function setup() {
   // ---------- library ----------
   function render() {
     const words = $('#poseSearch').value.toLowerCase().split(/\s+/).filter(Boolean), fm = curForm(), list = poses();
-    $$('#poseNsfw button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'nsfw') === nsfw));
-    $('#poseCats').innerHTML = ['All', ...cats(), 'Selected'].map(c => `<button data-c="${esc(c)}"${c === cat ? ' class="on"' : ''}>${esc(c)}${c === 'Selected' && ticks.size ? ` (${ticks.size})` : ''}</button>`).join('');
+    const nFav = poses().filter(p => favs.has(p.name)).length;
+    $('#poseCats').innerHTML = ['All', ...(nFav ? ['Favorites'] : []), ...POSE_CATS, 'Selected'].map(c => `<button data-c="${esc(c)}"${c === cat ? ' class="on"' : ''}>${esc(c)}${c === 'Selected' && ticks.size ? ` (${ticks.size})` : c === 'Favorites' ? ` (${nFav})` : ''}</button>`).join('');
     const a = readForm().arch;
     $$('#poseForm button').forEach(b => { b.classList.toggle('on', b.dataset.f === form); if (b.dataset.f === 'auto') b.textContent = `Auto: ${poseForm(a, readForm().checkpoint) === 'tags' ? 'tags' : 'sentences'}${a ? ` for ${archLabel(a)}` : ''}`; });
-    const shown = list.map((p, i) => [p, i]).filter(([p]) => (nsfw || p.cat !== ADULT_CAT) && (cat === 'All' || (cat === 'Selected' ? ticks.has(p.name) : p.cat === cat))
-      && words.every(w => `${p.name} ${p.tags} ${p.text} ${p.cat}`.toLowerCase().includes(w)));
-    $('#poseList').innerHTML = (editing === -1 ? editor({ cat: cat in { All: 1, Selected: 1 } ? POSE_CATS[0] : cat, name: '', tags: '', text: '' }, -1) : '') + shown.map(([p, i]) => editing === i ? editor(p, i) :
-      `<div class="poserow"><input type="checkbox" data-tick="${i}" aria-label="Select ${esc(p.name)} for a random slot"${ticks.has(p.name) ? ' checked' : ''}>` +
+    const shown = list.map((p, i) => [p, i]).filter(([p]) => (cat === 'All' || (cat === 'Selected' ? ticks.has(p.name) : cat === 'Favorites' ? favs.has(p.name) : p.cat === cat))
+      && words.every(w => `${p.name} ${p.tags} ${p.text} ${p.cat}`.toLowerCase().includes(w)))
+      .sort((a, b) => favs.has(b[0].name) - favs.has(a[0].name)); // favorites first (a stable sort keeps the rest in order)
+    $('#poseList').innerHTML = (editing === -1 ? editor({ cat: cat in { All: 1, Selected: 1, Favorites: 1 } ? POSE_CATS[0] : cat, name: '', tags: '', text: '' }, -1) : '') + shown.map(([p, i]) => editing === i ? editor(p, i) :
+      `<div class="poserow${favs.has(p.name) ? ' fav' : ''}"><input type="checkbox" data-tick="${i}" aria-label="Select ${esc(p.name)} for a random slot"${ticks.has(p.name) ? ' checked' : ''}>` +
       `<button class="posepick${hasPiece($('#prompt').value, clean(fm === 'tags' ? p.tags : p.text)) ? ' on' : ''}" data-i="${i}" title="${hasPiece($('#prompt').value, clean(fm === 'tags' ? p.tags : p.text)) ? 'In the prompt: click to take it out' : 'Add this pose to the prompt'}"><b>${esc(p.name)}</b><span class="hint">${esc(fm === 'tags' ? p.tags : p.text)}</span></button>` +
-      `<button class="mini" data-edit="${i}">Edit</button></div>`).join('')
+      `<button class="mini posefav" data-fav="${i}" aria-pressed="${favs.has(p.name)}" title="${favs.has(p.name) ? 'Favorite: click to take it out of your favorites' : 'Add to your favorites'}" aria-label="Favorite">${icon('heart')}</button><button class="mini" data-edit="${i}">Edit</button></div>`).join('')
       || '<div class="empty"><b>No pose matches that</b><span>Try another word, or press + New pose.</span></div>';
     const slot = slotNow();
     $('#poseSlotRow').hidden = !slot;
@@ -254,7 +331,7 @@ function setup() {
   }
   const editor = (p, i) => `<div class="poseedit" data-i="${i}">
     <div class="two"><label><span class="lbl">Name</span><input class="pe-name" value="${esc(p.name)}"></label>
-      <div><label class="lbl">Category</label><select class="pe-cat">${cats().map(c => `<option${c === p.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>
+      <div><label class="lbl">Category</label><select class="pe-cat">${POSE_CATS.map(c => `<option${c === p.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>
     <label class="lbl">Tags (Anima, Illustrious)</label><input class="pe-tags" value="${esc(p.tags)}" placeholder="leaning forward, hands on own knees, smile">
     <label class="lbl">Sentence (Krea 2)</label><textarea class="pe-text" rows="2" placeholder="she leans forward toward the camera with her hands on her knees">${esc(p.text)}</textarea>
     <div class="row small"><button class="primary pe-save" type="button">Save</button><button class="ghost pe-cancel" type="button">Cancel</button>${i >= 0 ? '<button class="ghost danger pe-del" type="button">Delete</button>' : ''}</div></div>`;
@@ -275,7 +352,8 @@ function setup() {
     store.set('poseTicks', JSON.stringify([...ticks])); render();
   });
   $('#poseList').addEventListener('click', e => {
-    const pick = e.target.closest('.posepick'), ed = e.target.closest('[data-edit]'), box = e.target.closest('.poseedit');
+    const pick = e.target.closest('.posepick'), ed = e.target.closest('[data-edit]'), fv = e.target.closest('[data-fav]'), box = e.target.closest('.poseedit');
+    if (fv) { const n = poses()[+fv.dataset.fav].name; favs.has(n) ? favs.delete(n) : favs.add(n); store.set('poseFavs', JSON.stringify([...favs])); if (cat === 'Favorites' && !favs.size) cat = 'All'; return render(); }
     if (pick) {
       const p = poses()[+pick.dataset.i], piece = clean(curForm() === 'tags' ? p.tags : p.text), ta = $('#prompt');
       if (!hasPiece(ta.value, piece)) return insert(piece, p.name);
@@ -285,12 +363,13 @@ function setup() {
     if (!box) return;
     const i = +box.dataset.i, list = [...poses()];
     if (e.target.closest('.pe-cancel')) { editing = null; return render(); }
-    if (e.target.closest('.pe-del')) { ask(`Delete the pose “${list[i].name}”?`, { danger: true }).then(ok => { if (ok) { ticks.delete(list[i].name); list.splice(i, 1); saveList(list, 'Pose deleted'); } }); return; }
+    if (e.target.closest('.pe-del')) { ask(`Delete the pose “${list[i].name}”?`, { danger: true }).then(ok => { if (ok) { ticks.delete(list[i].name); favs.delete(list[i].name); store.set('poseFavs', JSON.stringify([...favs])); list.splice(i, 1); saveList(list, 'Pose deleted'); } }); return; }
     if (!e.target.closest('.pe-save')) return;
     const p = { cat: box.querySelector('.pe-cat').value, name: box.querySelector('.pe-name').value.trim(), tags: clean(box.querySelector('.pe-tags').value), text: clean(box.querySelector('.pe-text').value) };
     if (!p.name || !(p.tags || p.text)) return toast('Give it a name and tags or a sentence', 'bad');
     if (list.some((x, j) => j !== i && x.name === p.name)) return toast('Another pose already has that name', 'bad');
     if (i >= 0 && ticks.delete(list[i].name)) ticks.add(p.name);
+    if (i >= 0 && favs.delete(list[i].name)) { favs.add(p.name); store.set('poseFavs', JSON.stringify([...favs])); }
     if (!p.tags) p.tags = p.text; if (!p.text) p.text = p.tags;
     if (i >= 0) list[i] = p; else list.unshift(p);
     saveList(list, `Pose “${p.name}” saved`);

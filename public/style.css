@@ -1292,6 +1292,13 @@ label:hover .why { opacity: 1; }
 .netedit { position: absolute; right: 6px; top: 6px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--ink); opacity: 0; transition: opacity .15s; }
 .netitem:hover .netedit, .netedit:focus-visible { opacity: 1; }
 .netedit svg.i { width: 14px; height: 14px; }
+.netfav { position: absolute; left: 6px; top: 6px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--ink); opacity: 0; transition: opacity .15s; }
+.netitem:hover .netfav, .netfav:focus-visible, .netfav[aria-pressed="true"] { opacity: 1; }
+.netfav[aria-pressed="true"] { color: #ff6fae; }
+.netfav svg.i { width: 14px; height: 14px; }
+.posefav { padding: 3px 5px; }
+.posefav[aria-pressed="true"] { color: #ff6fae; }
+.netfav[aria-pressed="true"] svg, .posefav[aria-pressed="true"] svg { fill: currentColor; }
 .netin { position: absolute; left: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--accent); color: var(--cta-text); }
 .netin svg.i { width: 12px; height: 12px; }
 .netbody .adds { color: var(--accent-ink); }

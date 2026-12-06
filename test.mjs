@@ -135,7 +135,7 @@ assert.equal(poseForm('', 'Krea2-photo.safetensors'), 'text');
 assert.equal(poseSlot(['a, b', 'c|d', 'a, b', ' ']), '{a, b|c d}');                       // no duplicates, no stray | or {}
 assert.equal(poseSlot(['only one']), 'only one');
 assert.equal(new Set(BUILTIN_POSES.map(p => p.name)).size, BUILTIN_POSES.length);          // names are unique (the pose selections use them)
-assert.ok(BUILTIN_POSES.length >= 100 && BUILTIN_POSES.every(p => POSE_CATS.includes(p.cat) && p.tags && p.text && !/[{}|]/.test(p.tags + p.text)));
+assert.ok(BUILTIN_POSES.length >= 180 && new Set(BUILTIN_POSES.map(p => p.name)).size === BUILTIN_POSES.length && BUILTIN_POSES.every(p => POSE_CATS.includes(p.cat) && p.tags && p.text && !/[{}|]/.test(p.tags + p.text)));
 assert.equal(new Set(BUILTIN_POSES.map(p => p.name)).size, BUILTIN_POSES.length, 'pose names are unique');
 assert.ok(BUILTIN_POSES.filter(p => p.cat === ADULT_CAT).length >= 10 && POSE_CATS.at(-1) === ADULT_CAT);
 const pr = 'maple, silver hair, {peace sign, v|hand on own hip, smile|arms behind back}, park';

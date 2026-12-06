@@ -348,7 +348,7 @@ function catGroups(items, head = catHead) {
   const by = new Map();
   for (const it of items) { const h = head(it.cat); if (!by.has(h)) by.set(h, { key: it.cat.arch ? `0${archLabel(it.cat.arch)}\u0001${it.cat.sub || ''}` : '1', list: [] }); by.get(h).list.push(it); }
   const az = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
-  return [...by].sort((a, b) => az(a[1].key, b[1].key)).map(([h, g]) => [h, g.list.sort((x, y) => az(x.label, y.label))]);
+  return [...by].sort((a, b) => az(a[1].key, b[1].key)).map(([h, g]) => [h, g.list.sort((x, y) => (y.fav || 0) - (x.fav || 0) || az(x.label, y.label))]); // favorites first (Browse)
 }
 function fillGrouped(sel, items, keep, head = []) {
   const opt = (v, t) => `<option value="${esc(v)}">${esc(t ?? v)}</option>`;
@@ -970,19 +970,20 @@ const hue = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const initials = s => (s.match(/[A-Za-z0-9]+/g) || ['?']).slice(0, 2).map(w => w[0].toUpperCase()).join('');
 let netCat = 'all'; // the category chip: 'all', a model type, or '' (Needs sorting)
 function renderNet() {
-  const found = netItems(), counts = {}, nNew = found.filter(it => it.upd).length;
+  const LP = window.LoraPick, isFav = it => netTab === 'lora' && !!LP?.pref(it).fav;
+  const found = netItems().sort((a, b) => isFav(b) - isFav(a)), counts = {}, nNew = found.filter(it => it.upd).length, nFav = found.filter(isFav).length; // favorites first
   for (const it of found) counts[it.cat.arch] = (counts[it.cat.arch] || 0) + 1;
-  if (netCat !== 'all' && !(netCat === 'new' ? nNew : counts[netCat])) netCat = 'all';
+  if (netCat !== 'all' && !(netCat === 'new' ? nNew : netCat === 'fav' ? nFav : counts[netCat])) netCat = 'all';
   $$('#netTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === netTab));
   $('#netWeight').parentElement.hidden = netTab !== 'lora';
   // chips: every type with files here, by name; Needs sorting last
   const types = Object.keys(counts).filter(Boolean).sort((a, b) => archLabel(a).localeCompare(archLabel(b)));
-  $('#netCats').innerHTML = !catsKnown() || !found.length ? '' : [['all', 'All', found.length], ...types.map(a => [a, archLabel(a), counts[a]]), ...(counts[''] ? [['', 'Needs sorting', counts['']]] : []), ...(nNew ? [['new', 'New versions', nNew]] : [])]
+  $('#netCats').innerHTML = (!catsKnown() && !nFav) || !found.length ? '' : [['all', 'All', found.length], ...(nFav ? [['fav', 'Favorites', nFav]] : []), ...types.map(a => [a, archLabel(a), counts[a]]), ...(counts[''] ? [['', 'Needs sorting', counts['']]] : []), ...(nNew ? [['new', 'New versions', nNew]] : [])]
     .map(([v, t, n]) => `<button class="chip${v === netCat ? ' on' : ''}" data-cat="${esc(v)}" aria-pressed="${v === netCat}">${esc(t)} <b>${n}</b></button>`).join('');
-  const shown = netCat === 'all' ? found : found.filter(it => netCat === 'new' ? it.upd : it.cat.arch === netCat), all = netTab === 'lora' ? lists.loras.length : lists.models.length, cur = $('#checkpoint').value;
-  const groups = netCat === 'all' && catsKnown() ? catGroups(shown.map(it => ({ ...it, label: it.name }))) : [['', shown]];
+  const shown = netCat === 'all' ? found : found.filter(it => netCat === 'new' ? it.upd : netCat === 'fav' ? isFav(it) : it.cat.arch === netCat), all = netTab === 'lora' ? lists.loras.length : lists.models.length, cur = $('#checkpoint').value;
+  const groups = netCat === 'all' && catsKnown() ? catGroups(shown.map(it => ({ ...it, label: it.name, fav: isFav(it) }))) : [['', shown]];
   netShown = groups.flatMap(g => g[1]); let i = 0;
-  const LP = window.LoraPick, inPrompt = it => netTab === 'lora' && LP?.hasLora($('#prompt').value, it.name), pref = it => netTab === 'lora' && LP ? LP.pref(it) : {};
+  const inPrompt = it => netTab === 'lora' && LP?.hasLora($('#prompt').value, it.name), pref = it => netTab === 'lora' && LP ? LP.pref(it) : {};
   const adds = it => { const p = pref(it), t = [...(p.tags || []), ...(p.extra ? [p.extra] : [])]; return t.length ? `<span class="hint adds">adds: ${esc(t.join(', '))}</span>` : ''; };
   const card = it => `<div class="netitem"><button class="netcard${(it.value && it.value === cur) || inPrompt(it) ? ' on' : ''}" data-i="${i++}" title="${inPrompt(it) ? 'In the prompt: click to take it out' : ''}">` +
     `<span class="netthumb" style="--h:${hue(it.name)}"><b>${esc(initials(it.name))}</b>${it.preview ? `<img loading="lazy" src="/studio/thumb?path=${encodeURIComponent(it.preview)}&v=${it.pv || 0}" alt="">` : ''}${inPrompt(it) ? `<span class="netin">${icon('check')} In prompt</span>` : ''}</span>` +
@@ -990,7 +991,8 @@ function renderNet() {
     `<span class="hint">${esc([it.cat.sub, (pref(it).weight || it.weight) && `weight ${pref(it).weight || it.weight}`].filter(Boolean).join(' · '))}</span>` +
     (it.trig ? `<span class="trig">${esc(it.trig)}</span>` : it.tags.length ? `<span class="hint" title="Most common tags in its training pictures">trained on: ${esc(it.tags.join(', '))}</span>` : '') + adds(it) +
     (it.desc ? `<span class="hint desc">${esc(it.desc)}</span>` : '') + '</span></button>' + (it.cat.rel ? catSelect(it.cat, 'netcat') : '') +
-    (netTab === 'lora' ? `<button class="mini netedit" data-edit="${i - 1}" title="Name, weight and which tags go in with it">${icon('edit')}</button>` : '') +
+    (netTab === 'lora' ? `<button class="mini netedit" data-edit="${i - 1}" title="Name, weight and which tags go in with it">${icon('edit')}</button>` +
+      `<button class="mini netfav" data-fav="${i - 1}" aria-pressed="${isFav(it)}" aria-label="Favorite" title="${isFav(it) ? 'Favorite: click to take it out of your favorites' : 'Add to your favorites: it comes first, and under the Favorites chip'}">${icon('heart')}</button>` : '') +
     (it.upd ? `<button class="netnew" data-civ="${+it.upd.modelId}" title="${esc(`${it.upd.name} has a newer version on CivitAI: ${it.upd.latest.name}. Click to see it.`)}">New version</button>` : '') + '</div>';
   $('#netGrid').innerHTML = groups.map(([h, list]) => (h ? `<h3 class="nethead">${esc(h)} <span class="hint">${list.length}</span></h3>` : '') + list.map(card).join('')).join('')
     || (all ? '<div class="empty"><b>Nothing matches that</b><span>Try another word.</span></div>'
@@ -1021,6 +1023,7 @@ $('#netGrid').onclick = e => {
   if (e.target.closest('[data-go="civitai"]')) { $('#netDlg').close(); return show('civitai'); }
   const c = e.target.closest('[data-civ]'); if (c) { $('#netDlg').close(); return window.Civitai.openId(+c.dataset.civ); }
   const ed = e.target.closest('[data-edit]'); if (ed) return window.LoraPick.edit(netShown[+ed.dataset.edit]);
+  const fv = e.target.closest('[data-fav]'); if (fv) return window.LoraPick.fav(netShown[+fv.dataset.fav]);
   const b = e.target.closest('.netcard'); if (!b) return;
   const it = netShown[+b.dataset.i];
   if (netTab === 'lora') return window.LoraPick.pick(it); // lorapick.js: add, or take out again

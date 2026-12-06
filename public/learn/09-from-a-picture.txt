@@ -1,6 +1,7 @@
 # Starting from a picture
 ~ 5 min
 audio: 09-from-a-picture.mp3
+video: 09-from-a-picture.mp4
 Text → Image starts from noise. The other modes start from a picture you give them.
 
 ## Image → Image

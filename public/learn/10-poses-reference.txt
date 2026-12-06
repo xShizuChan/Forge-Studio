@@ -1,6 +1,7 @@
 # Poses and reference pictures
 ~ 5 min
 audio: 10-poses-reference.mp3
+video: 10-poses-reference.mp4
 Words place a character roughly. For an exact pose or an exact look, give the model a picture to follow.
 
 ## The pose library

@@ -1,6 +1,7 @@
 # Your first picture
 ~ 4 min
 audio: 02-first-picture.mp3
+video: 02-first-picture.mp4
 Three things make a picture: a model, a prompt and a press on Generate. Everything else is polish.
 
 ## 1. Pick a model

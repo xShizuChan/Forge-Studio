@@ -156,6 +156,18 @@ export const BUILTIN_POSES = [
     ['Over the shoulder in the mirror', 'from behind, mirror, reflection, looking at mirror, ass, hand on own hip', 'seen from behind as she checks herself in the mirror, hand on her hip'],
     ['Kneeling, looking up', 'kneeling, looking up, pov, hands on own thighs, parted lips', 'she kneels looking up at the viewer, hands on her thighs, lips parted'],
     ['Stretching on the bed', 'on bed, kneeling, arms up, stretching, arched back, from side', 'she kneels on the bed stretching her arms up, back arched, seen from the side'],
+    ['Sitting on the edge of the bed', 'sitting, on bed, legs crossed, leaning back, arm support, seductive smile, looking at viewer', 'she sits on the edge of the bed, legs crossed, leaning back on her arms, smiling at the viewer'],
+    ['Lifting her hair', 'from behind, holding own hair, hair up, nape, looking back, light smile', 'seen from behind, she lifts her hair off her neck and glances back'],
+    ['Head on the viewer\'s lap', 'lying, head on lap, pov, looking up, blush, on bed', 'she lies with her head on the viewer\'s lap, looking up at them'],
+    ['Leaning in close', 'pov, close-up, hand on another\'s cheek, looking at viewer, half-closed eyes, parted lips', 'close up, her hand on the viewer\'s cheek, eyes half closed, lips parted'],
+    ['Kneeling, facing away', 'kneeling, from behind, on bed, looking back, hand on own hip, blush', 'she kneels on the bed facing away, a hand on her hip, looking back'],
+    ['Curled up with a pillow', 'lying, on side, hugging object, pillow, on bed, half-closed eyes, blush', 'she lies on her side hugging a pillow, eyes half closed'],
+    ['Lying back, legs crossed', 'lying, on back, crossed legs, legs up, on bed, from above, looking at viewer', 'on her back on the bed with her legs raised and crossed, seen from above'],
+    ['In the bath', 'bath, bathtub, water, steam, wet hair, looking at viewer, blush, upper body', 'in the bath, steam rising, wet hair, looking at the viewer'],
+    ['Just out of the shower', 'naked towel, towel, wet hair, bathroom, looking at viewer, blush, upper body', 'wrapped in a towel with wet hair, looking at the viewer'],
+    ['Leaning back on the viewer', 'pov, leaning back, between legs, sitting, head on another\'s chest, looking up, blush', 'she sits between the viewer\'s legs, leaning back against them, looking up'],
+    ['Adjusting a stocking', 'adjusting clothes, thighhighs, sitting, on bed, looking at viewer, light smile', 'sitting on the bed, she adjusts a stocking, glancing at the viewer'],
+    ['Unbuttoning', 'unbuttoning, open collar, looking at viewer, blush, half-closed eyes, upper body', 'she undoes a button at her collar, eyes half closed, looking at the viewer'],
   ]),
 ];
 

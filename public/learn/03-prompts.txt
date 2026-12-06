@@ -1,6 +1,7 @@
 # Writing prompts
 ~ 5 min
 audio: 03-prompts.mp3
+video: 03-prompts.mp4
 The prompt is most of the result. Models read it in different ways, so write for the model you picked.
 
 ## Tags or sentences

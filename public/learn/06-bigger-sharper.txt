@@ -1,6 +1,7 @@
 # Bigger and sharper
 ~ 4 min
 audio: 06-bigger-sharper.mp3
+video: 06-bigger-sharper.mp4
 Models draw best at their native size. To get a big, detailed picture, draw small and then grow it. The four sections marked **Fix & polish** in the settings panel all do a version of this.
 
 ## Hires fix

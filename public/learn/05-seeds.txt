@@ -1,6 +1,7 @@
 # Seeds and variations
 ~ 3 min
 audio: 05-seeds.mp3
+video: 05-seeds.mp4
 The seed is the random starting point. Same prompt, same settings, same seed: the same picture. Change one word and you see exactly what that word did.
 
 ## Using a seed

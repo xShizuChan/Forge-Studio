@@ -1,6 +1,7 @@
 # Welcome to Forge Studio
 ~ 2 min
 audio: 01-welcome.mp3
+video: 01-welcome.mp4
 Forge Studio is a friendlier front for Forge, the program that actually makes the pictures. Forge runs in the background; Studio is the page you work in. Everything you make lands in the Gallery.
 
 ## The tabs

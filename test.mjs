@@ -1046,19 +1046,24 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
 }
 // ---- learn.js / server lessons ----
 {
-  const L = parseLesson('# Title here\n~ 3 min\naudio: a.mp3\nIntro line one\nline two\n\n## Step\n- a\n- **b**\n[try: Set it | {"steps":25,"mode":"img2img"}]\n[go: Gallery | gallery]\nimage: pic.png A caption\n[try: broken | {nope}]');
-  assert.equal(L.title, 'Title here'); assert.equal(L.minutes, '3 min'); assert.equal(L.audio, 'a.mp3');
+  const L = parseLesson('# Title here\n~ 3 min\naudio: a.mp3\nvideo: v.mp4\nIntro line one\nline two\n\n## Step\n- a\n- **b**\n[try: Set it | {"steps":25,"mode":"img2img"}]\n[go: Gallery | gallery]\nimage: pic.png A caption\n[try: broken | {nope}]');
+  assert.equal(L.title, 'Title here'); assert.equal(L.minutes, '3 min'); assert.equal(L.audio, 'a.mp3'); assert.equal(L.video, 'v.mp4');
   assert.deepEqual(L.blocks, [{ t: 'p', text: 'Intro line one line two' }, { t: 'h', text: 'Step' }, { t: 'ul', items: ['a', '**b**'] }, { t: 'try', label: 'Set it', patch: { steps: 25, mode: 'img2img' } }, { t: 'go', label: 'Gallery', view: 'gallery' }, { t: 'img', src: 'pic.png', alt: 'A caption' }, { t: 'p', text: '[try: broken | {nope}]' }]);
   assert.equal(rich('a **b** c', x => x.replace(/</g, '&lt;')), 'a <b>b</b> c');
   const ls = lessons(); assert.ok(ls.length >= 10 && ls.every(l => l.file.endsWith('.txt') && l.title && l.minutes), JSON.stringify(ls.slice(0, 2)));
-  for (const l of ls) { const P = parseLesson(fs.readFileSync(path.join('public', 'learn', l.file), 'utf8')); assert.ok(P.blocks.length > 3 && P.audio, l.file); for (const b of P.blocks) if (b.t === 'try') assert.ok(Object.keys(b.patch).length, l.file); }
+  for (const l of ls) { const P = parseLesson(fs.readFileSync(path.join('public', 'learn', l.file), 'utf8')); assert.ok(P.blocks.length > 3 && P.audio && P.video === l.file.replace(/\.txt$/, '.mp4'), l.file); for (const b of P.blocks) if (b.t === 'try') assert.ok(Object.keys(b.patch).length, l.file); }
   assert.deepEqual(lessons('C:\\no\\such\\folder'), []);
 }
 console.log('ok');
 
 // ---------- zoom.js: where a picture sits in its box, tags added to a prompt ----------
 {
-  const { fitRect, appendTags } = await import('./public/zoom.js');
+  const { fitRect, appendTags, zoomStep, keepPoint } = await import('./public/zoom.js');
+  assert.equal(zoomStep(1, 2, 10), 2); assert.equal(zoomStep(8, 2, 10), 10); assert.equal(zoomStep(1.2, 1 / 1.2, 10), 1); assert.equal(zoomStep(1, 0.5, 10), 1); assert.equal(zoomStep(1, 2, 1), 2); // never under 1, never over max (at least 4)
+  assert.equal(keepPoint(0, 0, 1, 2, 100), 0);        // zoom at the center: no shift
+  assert.equal(keepPoint(50, 0, 1, 2, 100), -50);     // the point 50 right of center stays there: the picture shifts left
+  assert.equal(keepPoint(50, -50, 2, 1, 100), 0);     // and back out: no shift at 1
+  assert.equal(keepPoint(400, 0, 1, 2, 100), -100);   // clamped: the edge stays in reach
   assert.deepEqual(fitRect(100, 50, 200, 200), [0, 50, 200, 100]);   // wide picture: full width, centered
   assert.deepEqual(fitRect(50, 100, 200, 200), [50, 0, 100, 200]);   // tall picture
   assert.deepEqual(fitRect(200, 200, 100, 50), [25, 0, 50, 50]);     // shrunk

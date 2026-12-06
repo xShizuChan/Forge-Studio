@@ -1,6 +1,7 @@
 # The settings that matter
 ~ 5 min
 audio: 04-settings.mp3
+video: 04-settings.mp4
 Four numbers do most of the work. Each has a **?** next to it in Create with the same advice.
 
 ## Steps

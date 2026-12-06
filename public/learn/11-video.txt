@@ -1,6 +1,7 @@
 # Making video
 ~ 4 min
 audio: 11-video.mp3
+video: 11-video.mp4
 The **Video** mode uses Wan 2.2 to make short clips. It needs the Wan models installed; the section says which are missing.
 
 ## Three ways

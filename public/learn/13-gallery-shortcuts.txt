@@ -1,6 +1,7 @@
 # The Gallery, the keyboard and making Studio yours
 ~ 4 min
 audio: 13-gallery-shortcuts.mp3
+video: 13-gallery-shortcuts.mp4
 ## The Gallery
 Every picture, newest first, grouped by day. Search by prompt word, filter by model, LoRA or mode, keep favorites with the heart, sort into albums. **Right-click** a picture for everything you can do with it: open, favorite, save, use its prompt, send it to Image → Image, show it in its folder, delete. **Select** picks many at once for saving, albums or deleting.
 

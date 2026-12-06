@@ -1,6 +1,7 @@
 # Finding models, pictures and extensions
 ~ 4 min
 audio: 12-finding-things.mp3
+video: 12-finding-things.mp4
 Three tabs bring things in from outside. Nothing is sent out except the searches you type (and, for CivitAI, your key if you add one for downloads that need it).
 
 ## CivitAI

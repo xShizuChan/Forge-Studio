@@ -255,7 +255,7 @@ function setup() {
     const r = putPose(ta.value, piece, ta.selectionEnd ?? ta.value.length, slot);
     window.Undo?.mark(`Added pose: ${what}`);
     ta.value = r.value; ta.selectionStart = ta.selectionEnd = r.cursor; remember(); syncUI();
-    dlg.close(); toast(slot ? `Pose slot replaced: ${what}` : `Added: ${what}`);
+    dlg.close(); landed('#prompt', slot ? `Pose slot replaced: ${what}` : `Added: ${what}`);
   }
   $('#poseList').addEventListener('change', e => {
     const i = e.target.dataset.tick; if (i === undefined) return;
@@ -369,7 +369,7 @@ function setup() {
       dlg.close(); show('create'); setMode('img2img'); await window.Inpaint.setImage(url);
       const p = dropSlot(f.prompt);
       writeForm({ i2iDenoise: DENOISE[fam] || 0.65, i2iSizeMode: 'size', i2iResize: '1', prompt: p });
-      return toast(`Start image set at denoise ${DENOISE[fam] || 0.65}, at your Size section's size${p !== f.prompt ? '. Your random pose slot was taken out of the prompt' : ''}. Press Generate.`);
+      return landed('#initCard', `Start image set at denoise ${DENOISE[fam] || 0.65}, at your Size section's size${p !== f.prompt ? '. Your random pose slot was taken out of the prompt' : ''}. Press Generate.`);
     }
     if (act === 'two' || act === 'skel-two') startTwoStep(url, act === 'two' ? poseModule() : 'None', f);
   });

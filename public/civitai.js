@@ -207,8 +207,8 @@ function setup() {
     const w = t.closest('[data-word]'); if (w) return copy(w.dataset.word, 'Trigger word');
     const words = v.trainedWords.flatMap(x => x.split(',')).map(x => x.trim()).filter(Boolean).join(', ');
     if (t.closest('#cvdCopyWords')) return copy(words, 'Trigger words');
-    if (t.closest('#cvdAddWords')) { const p = $('#prompt'); p.selectionStart = p.selectionEnd = p.value.length; insertAt(p, (p.value.trim() && !/[,\s]$/.test(p.value) ? ', ' : '') + words); return toast('Trigger words added to the prompt'); }
-    if (t.closest('#cvdUsePrompt')) { const m = $('#cvdEx')._meta; window.Undo?.mark('Used a CivitAI example prompt'); writeForm({ prompt: m.prompt, ...(m.negativePrompt !== undefined && { negative: m.negativePrompt }) }); $('#cvDlg').close(); show('create'); return toast('Prompt loaded'); }
+    if (t.closest('#cvdAddWords')) { const p = $('#prompt'); p.selectionStart = p.selectionEnd = p.value.length; insertAt(p, (p.value.trim() && !/[,\s]$/.test(p.value) ? ', ' : '') + words); return landed('#prompt', 'Trigger words added to the prompt'); } // the model stays open: a green toast
+    if (t.closest('#cvdUsePrompt')) { const m = $('#cvdEx')._meta; window.Undo?.mark('Used a CivitAI example prompt'); writeForm({ prompt: m.prompt, ...(m.negativePrompt !== undefined && { negative: m.negativePrompt }) }); $('#cvDlg').close(); show('create'); return landed('#prompt', 'Prompt loaded'); }
     const dl = t.closest('[data-dl]'); if (dl) download(open, v, v.files.find(x => x.id === +dl.dataset.dl), dl);
   });
   addEventListener('keydown', e => { if ($('#cvDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest('input, select, textarea')) { const n = open.versions[ver].images.length; if (n > 1) { pic = (pic + (e.key === 'ArrowLeft' ? -1 : 1) + n) % n; drawModel(); } } });

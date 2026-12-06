@@ -85,6 +85,25 @@ function toast(msg, kind = '', info) {
   try { box.showPopover(); } catch {}
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, kind === 'bad' ? 7000 : 2800);
 }
+// "That went in": a green check message at the thing that just received something (the prompt box, the start image…), which glows
+// for a moment; both fade away. from: in a text box, the new text from that index is selected for the moment. When the target is
+// not on screen (another tab, under a dialog), the message goes to the top as a green toast instead. landed('#prompt', '5 tags added')
+function landed(sel, msg, { from } = {}) {
+  const el = $(sel);
+  if (!el || $('dialog[open]') || !el.getClientRects().length) return toast(msg, 'good');
+  requestAnimationFrame(() => requestAnimationFrame(() => { // after show()'s scroll
+    let r = el.getBoundingClientRect();
+    if (r.bottom < 80 || r.top > innerHeight - 40) { el.scrollIntoView({ block: 'center' }); r = el.getBoundingClientRect(); }
+    el.classList.remove('landed'); void el.offsetWidth; el.classList.add('landed');
+    el.addEventListener('animationend', () => el.classList.remove('landed'), { once: true });
+    if (from != null && el.tagName === 'TEXTAREA' && el.value.length > from) { el.focus({ preventScroll: true }); el.setSelectionRange(from, el.value.length); }
+    const n = document.createElement('div'); n.className = 'landnote'; n.innerHTML = icon('check'); n.append(msg);
+    const top = r.top - 36 >= 64 ? r.top - 36 : r.top + 8; // above it; inside its top edge when the header would cover that
+    Object.assign(n.style, { top: top + 'px', left: Math.max(8, Math.min(r.left + 8, innerWidth - 320)) + 'px' });
+    document.body.append(n);
+    setTimeout(() => { n.classList.add('out'); setTimeout(() => n.remove(), 400); }, 2600);
+  }));
+}
 const status = msg => { $('#progText').textContent = msg; };
 // Themed stand-in for confirm()/prompt(), which the browser draws in its own gray style.
 // ask(msg) → true/false; ask(msg, { input: true, value }) → the typed text, or null when canceled.
@@ -803,7 +822,7 @@ $('#presetList').onclick = e => libClick('presets', e, i => {
   window.Undo?.mark(`Applied preset “${D.presets[i].name}”`);
   writeForm(mode === 'video' ? window.Video.stash(f) : f); renderPresets(); // Video keeps Wan; the preset's model comes back after
   if (drawerIs('lib')) setDrawer(''); // the toast confirms
-  toast(`Preset “${D.presets[i].name}” loaded${mode === 'video' ? '. Its model settings apply when you leave Video' : ''}`);
+  landed('#prompt', `Preset “${D.presets[i].name}” loaded${mode === 'video' ? '. Its model settings apply when you leave Video' : ''}`);
 });
 $('#presetNew').onclick = async () => {
   const name = (await ask('Name for the new preset:', { input: true, title: 'New preset', ok: 'Save', value: selPreset != null ? D.presets[selPreset].name + ' (copy)' : 'My preset' }))?.trim(); if (!name) return;
@@ -826,7 +845,7 @@ $('#promptList').onclick = e => libClick('prompts', e, i => {
   selPrompt = i; const p = D.prompts[i];
   window.Undo?.mark(`Loaded prompt “${p.name}”`);
   writeForm({ prompt: p.prompt, negative: p.negative }); renderPrompts();
-  if ($('#savedDlg').open) { $('#savedDlg').close(); toast(`Prompt “${p.name}” loaded`); }
+  if ($('#savedDlg').open) { $('#savedDlg').close(); landed('#prompt', `Prompt “${p.name}” loaded`); }
 });
 $('#savedBtn').onclick = () => { renderPrompts(); $('#savedDlg').showModal(); };
 $('#promptNew').onclick = async () => {
@@ -1189,7 +1208,7 @@ $('#queuePop').onclick = e => {
   else if (act === 'up' && i > 0) [queue[i - 1], queue[i]] = [queue[i], queue[i - 1]];
   else if (act === 'down' && i >= 0 && i < queue.length - 1) [queue[i + 1], queue[i]] = [queue[i], queue[i + 1]];
   else if (act === 'remove') { queue.splice(i, 1); if (!queue.length) qPaused = false; }
-  else if (act === 'load') { window.Undo?.mark('Loaded a queued job’s settings'); writeForm(j.form); toast('Settings loaded from the queue'); }
+  else if (act === 'load') { window.Undo?.mark('Loaded a queued job’s settings'); writeForm(j.form); landed('#prompt', 'Settings loaded from the queue'); }
   syncDock();
 };
 $('#queueAdd').onclick = () => { const job = shot(); if (job) queueJob(job); };
@@ -1524,7 +1543,7 @@ document.addEventListener('click', async e => {
   await window.Inpaint.setImage(src);
   $('#initCard').scrollIntoView({ behavior: grow ? 'instant' : 'smooth', block: 'start' });
   if (grow) return window.Inpaint.openExpand(); // inpaint.js: the sides to add
-  toast(chain ? 'Last frame set as the start image: Generate makes the next clip' : `Start image set: ${MODES[mode]}`);
+  landed('#initCard', chain ? 'Last frame set as the start image: Generate makes the next clip' : `Start image set: ${MODES[mode]}`);
 });
 // Vary / Remix under the preview and in an open image
 document.addEventListener('click', e => {
@@ -1914,7 +1933,7 @@ $('#galMenu').onclick = async e => {
   if (act === 'copy') return copy(h.prompt, 'Prompt');
   if (act === 'folder') return api('/studio/open', { method: 'POST', body: { file: h.file } });
   if (act === 'delete') return deletePicture(h);
-  if (act === 'use' || act === 'seed') { window.Undo?.mark('Used a gallery picture’s prompt'); writeForm({ prompt: h.prompt, negative: h.negative, ...(act === 'seed' && { seed: h.seed }) }); show('create'); return toast(act === 'seed' ? 'Prompt and seed loaded' : 'Prompt loaded'); }
+  if (act === 'use' || act === 'seed') { window.Undo?.mark('Used a gallery picture’s prompt'); writeForm({ prompt: h.prompt, negative: h.negative, ...(act === 'seed' && { seed: h.seed }) }); show('create'); return landed('#prompt', act === 'seed' ? 'Prompt and seed loaded' : 'Prompt loaded'); }
   show('create'); setMode(act); if (act === 'video') window.Video.wantImage();
   await window.Inpaint.setImage(stillUrl(h)); $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); toast(`Start image set: ${MODES[act]}`);
 };
@@ -2026,8 +2045,8 @@ $('#lbCopy').onclick = () => copy(lbItems[lbIndex].prompt, 'Prompt');
 $('#lbOpen').onclick = () => api('/studio/open', { method: 'POST', body: { file: lbItems[lbIndex].file } });
 $('#lbPrev').onclick = () => lbStep(-1);
 $('#lbNext').onclick = () => lbStep(1);
-$('#lbUse').onclick = () => { const h = lbItems[lbIndex]; window.Undo?.mark('Used a gallery picture’s prompt'); writeForm({ prompt: h.prompt, negative: h.negative }); $('#lightbox').close(); show('create'); toast('Prompt loaded'); };
-$('#lbSeed').onclick = () => { const h = lbItems[lbIndex]; window.Undo?.mark('Used a gallery picture’s prompt and seed'); writeForm({ prompt: h.prompt, negative: h.negative, seed: h.seed }); $('#lightbox').close(); show('create'); toast('Prompt and seed loaded'); };
+$('#lbUse').onclick = () => { const h = lbItems[lbIndex]; window.Undo?.mark('Used a gallery picture’s prompt'); writeForm({ prompt: h.prompt, negative: h.negative }); $('#lightbox').close(); show('create'); landed('#prompt', 'Prompt loaded'); };
+$('#lbSeed').onclick = () => { const h = lbItems[lbIndex]; window.Undo?.mark('Used a gallery picture’s prompt and seed'); writeForm({ prompt: h.prompt, negative: h.negative, seed: h.seed }); $('#lightbox').close(); show('create'); landed('#prompt', 'Prompt and seed loaded'); };
 // The open picture is gone from the gallery: show the next one, or close when it was the last
 function lbGone(h) {
   lbItems = lbItems.filter(x => x !== h);
@@ -2137,7 +2156,7 @@ $('#recentPop').onclick = e => {
   $('#recentPop').hidePopover();
   if ('clear' in b.dataset) { recentMem = []; store.mem.delete('recent'); try { localStorage.removeItem('recent'); } catch {} return toast('Recent prompts cleared'); }
   const r = recentShown[+b.dataset.r]; if (!r) return;
-  window.Undo?.mark('Loaded a recent prompt'); writeForm({ prompt: r.prompt, negative: r.negative }); toast('Recent prompt loaded');
+  window.Undo?.mark('Loaded a recent prompt'); writeForm({ prompt: r.prompt, negative: r.negative }); landed('#prompt', 'Recent prompt loaded');
 };
 
 // ---------- settings ----------

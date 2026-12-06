@@ -279,7 +279,7 @@ function setup() {
     const u = e.target.closest('[data-tags]'), t = cur?.tags?.text; if (!u || !t) return;
     const add = u.dataset.tags === 'add', p = readForm().prompt.trim().replace(/,$/, '');
     window.Undo?.mark(add ? 'Added a picture’s tags to the prompt' : 'Used a picture’s tags as the prompt');
-    writeForm({ prompt: add && p ? `${p}, ${t}` : t }); show('create'); toast(add ? 'Tags added to the prompt' : 'Tags loaded as the prompt');
+    writeForm({ prompt: add && p ? `${p}, ${t}` : t }); show('create'); landed('#prompt', add ? 'Tags added to the prompt' : 'Tags loaded as the prompt', { from: add && p ? p.length + 2 : 0 });
   });
   $('#piUseAll').onclick = () => cur && useAll(cur.text);
   $('#piUsePrompt').onclick = () => cur && useAll(cur.text, true);

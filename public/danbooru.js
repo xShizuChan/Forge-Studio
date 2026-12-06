@@ -150,15 +150,15 @@ function setup() {
     const tags = tagsOf(p);
     if (withTags && !tags.length) return toast('Select some tags first', 'bad');
     if ($('#dbDlg').open) $('#dbDlg').close();
-    let added = 0;
-    if (withTags) { const r = appendTags(readForm().prompt, tagsToText(tags).split(', ')); added = r.added; window.Undo?.mark('Tags from a Danbooru post'); writeForm({ prompt: r.text }); } // added to your prompt, not instead of it
+    let added = 0, from;
+    if (withTags) { const was = readForm().prompt, r = appendTags(was, tagsToText(tags).split(', ')); added = r.added; from = (b => b ? b.length + 2 : 0)(was.replace(/[\s,]+$/, '')); window.Undo?.mark('Tags from a Danbooru post'); writeForm({ prompt: r.text }); } // added to your prompt, not instead of it
     show('create');
-    if (mode === 'tags') { setMode('txt2img'); return toast(added ? `${added} tags added to the prompt` : 'Those tags are already in the prompt'); }
+    if (mode === 'tags') { setMode('txt2img'); return added ? landed('#prompt', `${added} tags added to the prompt`, { from }) : toast('Those tags are already in the prompt'); }
     if (p.video) return toast('That post is a video: only its tags can be sent', 'bad');
     setMode(mode); if (mode === 'video') window.Video.wantImage();
     await window.Inpaint.setImage(proxied(p.file || p.sample));
     $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    toast(`Start image set: ${MODES[mode]}${withTags ? `, ${added} tags added to the prompt` : ''}`);
+    landed('#initCard', `Start image set: ${MODES[mode]}${withTags ? `, ${added} tags added to the prompt` : ''}`);
   }
   addEventListener('keydown', e => { if ($('#dbDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest?.('input, select, textarea')) { const i = items.indexOf(open) + (e.key === 'ArrowLeft' ? -1 : 1); if (items[i]) openPost(items[i]); } });
 

@@ -1,8 +1,11 @@
-// Forge Studio: undo / redo for the Create form (every data-k field: prompt, negative, model, modules, extension panels…,
-// and the mode). Not the start image or the mask: the inpaint editor and the skeleton editor keep their own undo.
-// A burst of typing is one step (a snapshot ~700 ms after the last change); applying a preset, model type defaults, PNG
-// Info settings, a pose and switching mode are each their own step (Undo.mark before the change). A module loaded after
-// app.js; uses its helpers ($, readForm, writeForm, setMode, mode, MODES). makeHistory touches no DOM (test.mjs).
+// Forge Studio: undo / redo for the Create form (every data-k field: prompt, negative, model, modules, extension panels…).
+// Not the mode (Text → Image, Inpaint, Video…): switching it is not a step and undo never switches it back (app.js setMode
+// folds the switch into the current step with Undo.rebase). Not the start image or the mask either: the inpaint editor and
+// the skeleton editor keep their own undo. A burst of typing is one step (a snapshot ~700 ms after the last change);
+// applying a preset, model type defaults, PNG Info settings and a pose are each their own step (Undo.mark before the
+// change). A step made in another mode puts its values into the fields of the mode you are in, except the model settings
+// Video swaps for its own (Video.SWAP). A module loaded after app.js; uses its helpers ($, readForm, writeForm, mode, MODES).
+// makeHistory touches no DOM (test.mjs).
 
 // Snapshots are strings (JSON); a step that changes nothing is not added. cap: how many steps back.
 export function makeHistory(cap = 100) {
@@ -42,7 +45,6 @@ function setup() {
   function describe(a, b) { // what changed between two snapshots, in words (the buttons' tooltips)
     if (!a) return 'Changed settings';
     const x = JSON.parse(a), y = JSON.parse(b);
-    if (x.mode !== y.mode) return `Switched to ${MODES[y.mode] || y.mode}`;
     const keys = Object.keys(y.form).filter(k => JSON.stringify(x.form[k]) !== JSON.stringify(y.form[k]));
     if (keys.length !== 1) return keys.includes('prompt') ? 'Edited the prompt and other settings' : `Changed ${keys.length} settings`;
     const k = keys[0], v = y.form[k];
@@ -58,10 +60,16 @@ function setup() {
     r.title = h.redoLabel && !pending ? `Redo: ${h.redoLabel}  (Ctrl+Y)` : 'Nothing to redo';
     u.setAttribute('aria-label', u.title); r.setAttribute('aria-label', r.title);
   }
+  const same = (a, b) => { // the same form? The mode alone is no difference; across Video's border its swapped model settings aren't either
+    const x = JSON.parse(a), y = JSON.parse(b);
+    if ((x.mode === 'video') !== (y.mode === 'video')) for (const k of window.Video?.SWAP || []) { delete x.form[k]; delete y.form[k]; }
+    return JSON.stringify(x.form) === JSON.stringify(y.form);
+  };
   function commit() {
     clearTimeout(timer); timer = 0;
     if (applying) return;
-    const s = snap(), l = label || describe(h.current, s); label = '';
+    const s = snap(); if (h.current && same(h.current, s)) { label = ''; draw(); return; }
+    const l = label || describe(h.current, s); label = '';
     h.push(s, l); draw();
   }
   // Every change (app.js remember()): one step once things go quiet for a moment.
@@ -71,8 +79,9 @@ function setup() {
   function apply(s) {
     if (!s) return;
     const { mode: m, form } = JSON.parse(s);
+    if ((m === 'video') !== (mode === 'video')) for (const k of window.Video?.SWAP || []) delete form[k]; // the other side's model settings stay out
     applying = true;
-    try { if (m !== mode) setMode(m, true); writeForm(form); } finally { applying = false; }
+    try { writeForm(form); } finally { applying = false; }
     clearTimeout(timer); timer = 0; label = ''; draw();
   }
   const undo = () => { commit(); apply(h.undo()); }; // a typing burst still waiting becomes its own step first
@@ -89,7 +98,7 @@ function setup() {
     if (k === 'y' || e.shiftKey) redo(); else undo();
   });
   window.Undo = {
-    touch, mark,
+    touch, mark, flush: commit, // flush: a typing burst still waiting becomes its own step now
     reset() { clearTimeout(timer); timer = 0; label = ''; h.reset(snap()); draw(); },
     rebase() { clearTimeout(timer); timer = 0; label = ''; h.replace(snap()); draw(); }, // Forge's lists filled in values: not a step of yours
   };

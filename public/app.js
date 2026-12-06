@@ -2619,14 +2619,16 @@ function openSetting(sel) {
   if (sec) sec.open = true;
   requestAnimationFrame(() => el.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 }
-// quiet: undo / redo puts a whole form back, so Video's own settings swap is left out
+// Not a step for undo: what was typed before the switch is kept as its own step, and Video's settings swap joins the
+// current one (Undo.rebase at the end). quiet: Video's own settings swap is left out (the first draw).
 function setMode(m, quiet) {
-  const was = mode;
-  if (!quiet && MODES[m] && m !== was) window.Undo?.mark(`Switched to ${MODES[m]}`);
+  const was = mode, swap = !quiet && MODES[m] && m !== was;
+  if (swap) window.Undo?.flush();
   mode = MODES[m] ? m : 'txt2img'; store.set('mode', mode); document.documentElement.dataset.mode = mode;
   $$('#modes button').forEach(b => { b.classList.toggle('on', b.dataset.mode === mode); b.setAttribute('aria-selected', b.dataset.mode === mode); });
   if (!quiet && was !== mode && (was === 'video' || mode === 'video')) window.Video?.switched(was, mode); // Wan settings in, image settings back
   window.Video?.attr(); window.Inpaint?.fit(); extModeChanged(); syncUI();
+  if (swap) window.Undo?.rebase();
 }
 $('#modes').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); };
 const THEMES = ['light', 'white', 'dark', 'charcoal', 'black'];

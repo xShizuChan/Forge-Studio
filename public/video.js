@@ -224,6 +224,6 @@ function setup() {
 
   // the queue (app.js) builds a clip's request at the click and hands its record back when the job starts
   const getJob = () => job, setJob = j => { job = j; };
-  window.Video = { seedFor, switched, stash, attr, sync, summary, size, check, fields, stitch, what, eta, done, wantImage, useAsLast, drawExports, getJob, setJob, prompt };
+  window.Video = { seedFor, switched, stash, attr, sync, summary, size, check, fields, stitch, what, eta, done, wantImage, useAsLast, drawExports, getJob, setJob, prompt, SWAP };
   attr();
 }

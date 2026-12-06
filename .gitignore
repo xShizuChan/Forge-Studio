@@ -23,3 +23,6 @@ desktop.ini
 # Local helpers, not part of the release
 tools/make-icon.mjs
 Start Forge + Studio.bat
+
+# tutorial videos placed next to the lessons: played locally, published as release files instead
+public/learn/*.mp4

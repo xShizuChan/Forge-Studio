@@ -757,7 +757,9 @@ export async function pngHead(buf) { // its settings text and size, from the fir
 export const importOk = (f, root = ROOT) => localPath(f) && !sameDir(root, f) && !within(root, f);
 const IMPORT_MAX = 5000, IMPORT_NAMES = 50000, IMPORT_DEPTH = 6;
 let importing = false;
-async function importFolder({ folder, dry }) {
+// auto: the save folder's own scan (scanSaveFolder): it may sit inside Studio's folder, and PNGs found without settings before
+// (scan-cache.json) are not read again. skip: that set, lower-case paths; new ones are added to it.
+async function importFolder({ folder, dry, auto = false, skip = null }) {
   const no = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
   if (incog) no('Importing is off while incognito: the pictures would be kept', 409);
   if (importing) no('Another import is running: wait until it is finished', 409);
@@ -766,7 +768,7 @@ async function importFolder({ folder, dry }) {
   let st = null; try { st = fs.statSync(dir); } catch {}
   if (!st?.isDirectory()) no(`There is no folder ${dir}`, 404);
   const real = fs.realpathSync.native(dir), roots = [ROOT]; try { roots.push(fs.realpathSync.native(ROOT)); } catch {}
-  if (!roots.every(r => importOk(dir, r) && importOk(real, r))) no('Pick a folder outside Studio’s own folder');
+  if (!auto && !roots.every(r => importOk(dir, r) && importOk(real, r))) no('Pick a folder outside Studio’s own folder');
   importing = true;
   try {
     const have = new Set(data.history.flatMap(filesOf).filter(Boolean).map(f => f.toLowerCase())), found = [];
@@ -785,8 +787,9 @@ async function importFolder({ folder, dry }) {
         if (e.isDirectory()) { if (depth < IMPORT_DEPTH && !roots.some(r => sameDir(r, f))) await walk(f, depth + 1); continue; } // never Studio's own folder
         if (!e.isFile() || !/\.png$/i.test(e.name)) continue;
         if (have.has(f.toLowerCase())) { dup++; continue; }
+        if (skip?.has(f.toLowerCase())) { plain++; continue; } // seen before, no settings in it
         if (++names > IMPORT_NAMES) { more = true; return; }
-        const x = await head(f); if (x) found.push({ file: f, ...x }); else plain++;
+        const x = await head(f); if (x) found.push({ file: f, ...x }); else { plain++; skip?.add(f.toLowerCase()); }
       }
     };
     await walk(real, 0);
@@ -803,6 +806,21 @@ async function importFolder({ folder, dry }) {
     saveData();
     return { ...counts, added };
   } finally { importing = false; }
+}
+// The save folder's own pictures: PNGs with settings that are already in it (from before Studio, or made by Forge alone) join the
+// gallery by themselves, at start and when the folder changes in Settings. The page learns of it from /studio/forge (scan) and
+// takes the data again. scan-cache.json: the files looked at before that hold no settings, so a start doesn't read them all again.
+let lastScan = null; // { at, added, folder }
+export const scanBase = f => { const head = String(f || '').split('[')[0]; return localPath(head) ? path.win32.resolve(head) : ''; }; // the save folder up to its first [token]
+const SCAN_CACHE = path.join(ROOT, 'scan-cache.json'), SCAN_KEEP = 50000;
+async function scanSaveFolder() {
+  const base = scanBase(data.settings.saveFolder); if (!base || incog || importing) return;
+  let skip = new Set(); try { skip = new Set(JSON.parse(fs.readFileSync(SCAN_CACHE, 'utf8')).plain); } catch {}
+  let r; try { r = await importFolder({ folder: base, auto: true, skip }); } catch (e) { if (e.code !== 404) console.error('Save folder scan:', e.message); return; }
+  try { fs.writeFileSync(SCAN_CACHE, JSON.stringify({ plain: [...skip].slice(-SCAN_KEEP) })); } catch {}
+  if (!r.added.length) return;
+  lastScan = { at: new Date().toISOString(), added: r.added.length, folder: r.folder };
+  console.log(`Found ${r.added.length} picture${r.added.length === 1 ? '' : 's'} with settings in the save folder: added to the gallery`);
 }
 
 // ---------- model browser: sidecar .json and preview images next to LoRAs and checkpoints (read only) ----------
@@ -1387,7 +1405,7 @@ export const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/studio/forge' && req.method === 'GET') // the page asks every few seconds
-      return send(res, 200, { up: await forgeUp(), boot: BOOT, ...forgeCtl.info(), extra: data.settings.forgeArgs || '', hidden: HIDDEN, restartable: LAUNCHER || BG, url: FORGE.origin, pages: pages.size });
+      return send(res, 200, { up: await forgeUp(), boot: BOOT, ...forgeCtl.info(), extra: data.settings.forgeArgs || '', hidden: HIDDEN, restartable: LAUNCHER || BG, url: FORGE.origin, pages: pages.size, scan: lastScan });
     if (url.pathname === '/studio/forge' && req.method === 'POST') { // { op: start | stop | restart | args | reveal-log, value }
       const { op, value, force } = JSON.parse(await readBody(req));
       if (['stop', 'restart'].includes(op) && !forgeCtl.managed()) return send(res, 409, { error: 'Studio did not start this Forge, so it will not stop it' });
@@ -1457,7 +1475,9 @@ export const server = http.createServer(async (req, res) => {
           for (const x of SERVER_ONLY) { delete s[x]; if (data.settings[x] !== undefined) s[x] = data.settings[x]; }
           const bg = data.settings.background; // checked; its picture's name stays the server's
           if (s.background !== undefined || bg) s.background = cleanBackground(s.background ?? bg, bg?.file);
+          const moved = scanBase(s.saveFolder) !== scanBase(data.settings.saveFolder);
           data.settings = s;
+          if (moved) scanSaveFolder(); // a new save folder: its pictures join the gallery (the page hears of it from /studio/forge)
         } else data[k] = b[k];
         data.rev[k] = (data.rev[k] || 0) + 1;
       }
@@ -1655,6 +1675,7 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
     clearUnsaved();
     console.log(`Forge Studio: ${page}  (Forge: ${FORGE.origin})`);
     openPage();
+    scanSaveFolder(); // pictures already in the save folder
     // Forge's output folders, checked once Forge answers (it may still be starting): see guardForgeDirs.
     const check = () => ensureGuard().catch(() => setTimeout(check, 15e3));
     check();

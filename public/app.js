@@ -59,6 +59,16 @@ async function persistNow(...keys) {
   }
 }
 // The page's copy of the shared collections, from the server (history stays as it is in this tab).
+// The server found pictures in the save folder (at start, or after the folder changed): the new ones join the gallery here too,
+// and the page says so once (per browser: the scan's time is remembered).
+let scanSeen = store.get('scanSeen') || '';
+async function tookScan(scan) {
+  scanSeen = scan.at; store.set('scanSeen', scanSeen);
+  let d; try { d = await api('/studio/data'); } catch { return; }
+  const have = new Set(D.history.map(h => h.file)), add = d.history.filter(h => h.imported && !have.has(h.file));
+  if (add.length) { D.history = [...D.history, ...add].sort((a, b) => b.time.localeCompare(a.time)); renderGallery(); }
+  if (Date.now() - Date.parse(scan.at) < 6e5) toast(`${plural(scan.added, 'picture')} with settings found in your save folder: added to the gallery. Type "imported" in the Gallery search to see only them.`);
+}
 function takeData(d) {
   for (const k of ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'albums', 'rev', 'boot']) D[k] = d[k];
   setIncog(d.incognito); applyBackground();
@@ -547,6 +557,7 @@ async function watchForge() {
       const info = await api('/studio/forge'), { up, boot } = info, moved = info.state !== bannerFor;
       forgeInfo = info; drawPower(); if ($('#settings').classList.contains('on')) drawForgeRun();
       if (boot !== D.boot) takeData(await api('/studio/data')); // Studio restarted: incognito ended, settings may differ
+      if (info.scan && info.scan.at !== scanSeen) await tookScan(info.scan); // the save folder's own pictures joined the gallery
       if (!up) { if (forgeState !== 'off' || moved) setForge(false); }
       else if (!forgeUp) {
         if (forgeState !== 'starting') setForge(false, 'starting');

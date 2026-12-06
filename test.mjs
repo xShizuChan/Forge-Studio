@@ -1058,6 +1058,11 @@ console.log('ok');
 
 // ---------- zoom.js: where a picture sits in its box, tags added to a prompt ----------
 {
+  const { scanBase } = await import('./server.mjs');
+  assert.equal(scanBase('D:\\Pictures\\AI\\[date]'), 'D:\\Pictures\\AI');   // the save folder up to its first token
+  assert.equal(scanBase('D:\\Pictures\\AI'), 'D:\\Pictures\\AI');
+  assert.equal(scanBase('\\\\server\\share\\[date]'), '');                  // not a local folder
+  assert.equal(scanBase(''), '');
   const { fitRect, appendTags, zoomStep, keepPoint } = await import('./public/zoom.js');
   assert.equal(zoomStep(1, 2, 10), 2); assert.equal(zoomStep(8, 2, 10), 10); assert.equal(zoomStep(1.2, 1 / 1.2, 10), 1); assert.equal(zoomStep(1, 0.5, 10), 1); assert.equal(zoomStep(1, 2, 1), 2); // never under 1, never over max (at least 4)
   assert.equal(keepPoint(0, 0, 1, 2, 100), 0);        // zoom at the center: no shift

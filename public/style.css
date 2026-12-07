@@ -1,5 +1,5 @@
 /* Forge Studio. Every color is a custom property. Two switches on <html> choose them:
-   data-theme = the mode: light (tinted), white (plain), dark (default, tinted), charcoal (plain dark gray), black (true #000 for OLED);
+   data-theme = the mode: light, dark (default), black (true #000 for OLED); data-plain = plain gray surfaces, no tint (default on);
    data-palette = the colors: pink (default: the three blocks right below), the others further down. */
 :root, [data-theme="light"] {
   color-scheme: light;
@@ -49,7 +49,7 @@
   --c-adetailer: 19; --c-detaildaemon: 133; --c-controlnet: 209; --c-couple: 342; --c-dynprompts: 95; --c-script: 228;
   --c-styles: 0; --c-neveroom: 171; --c-spectrum: 285; --c-layerdiffuse: 114; --c-advanced: 260; --c-presets: 215; --c-busy: 235;
   --c-history: 200; --c-queue: 235; --c-privacy: 292; --c-appearance: 330; --c-characters: 40; --c-share: 160; --c-forge: 142; --c-about: 48; --c-other: 180; }                                                                                /* undo / redo */
-/* surfaces (the .themes selector: each mode button in the popover wears its own mode, as a preview) */
+/* surfaces (the .themes selector: each mode button in Settings → Appearance wears its own mode, as a preview) */
 :root:not([data-palette="pink"])[data-theme="light"], :root:not([data-palette="pink"]) .themes [data-theme="light"] {
   --bg: oklch(.967 calc(.015 * var(--cs)) var(--h)); --glow: oklch(.938 calc(.036 * var(--cs)) var(--h)); --field: oklch(.981 calc(.011 * var(--cs)) var(--h));
   --hover: oklch(.969 calc(.018 * var(--cs)) var(--h)); --line: oklch(.913 calc(.036 * var(--cs)) var(--h)); --line-2: oklch(.843 calc(.06 * var(--cs)) var(--h));
@@ -83,8 +83,8 @@
   --accent: oklch(.82 calc(.1 * var(--ca)) var(--h)); --accent-ink: var(--accent); --soft: oklch(.213 calc(.036 * var(--ca)) var(--h));
   --ring: oklch(.82 calc(.1 * var(--ca)) var(--h) / .3); --cta: var(--accent); --cta-glow: 0 0 22px oklch(.82 calc(.1 * var(--ca)) var(--h) / .3);
 }
-/* White and Charcoal: plain, untinted surfaces (no palette hue), the palette's accents on top. Same text contrast as Light / Dark. */
-[data-theme="white"] {
+/* Plain (html data-plain): untinted surfaces (no palette hue), the palette's accents on top. Same text contrast as the tinted Light / Dark. */
+:root[data-theme="light"][data-plain] {
   color-scheme: light;
   --bg: #f6f6f7; --glow: #ececee; --card: #ffffff; --field: #fafafa; --hover: #f1f1f2; --header: rgba(255, 255, 255, .82);
   --line: #e3e3e6; --line-2: #cbcbd0; --text: #222225; --muted: #55555c;
@@ -92,7 +92,7 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 8px 24px rgba(0, 0, 0, .06); --pop: 0 14px 44px rgba(0, 0, 0, .18);
   --stage: #efeff1; --lb: #151517; --backdrop: rgba(20, 20, 24, .4);
 }
-[data-theme="charcoal"] {
+:root[data-theme="dark"][data-plain] {
   color-scheme: dark;
   --bg: #161617; --glow: #1f1f21; --card: #202022; --field: #1a1a1b; --hover: #2a2a2d; --header: rgba(24, 24, 26, .82);
   --line: #2e2e31; --line-2: #45454a; --text: #ececee; --muted: #b0b0b6;
@@ -100,12 +100,12 @@
   --shadow: 0 8px 24px rgba(0, 0, 0, .3); --pop: 0 16px 48px rgba(0, 0, 0, .6);
   --stage: #19191a; --lb: #0c0c0d; --backdrop: rgba(0, 0, 0, .62);
 }
-[data-theme="white"], [data-theme="white"][data-palette="coded"] :is([data-tint], [data-sec]) {
+:root[data-theme="light"][data-plain], [data-theme="light"][data-plain][data-palette="coded"] :is([data-tint], [data-sec]) {
   --accent: oklch(.63 calc(.16 * var(--ca)) var(--h)); --accent-ink: oklch(.465 calc(.16 * var(--ca)) var(--h)); --soft: oklch(.94 calc(.032 * var(--ca)) var(--h));
   --ring: oklch(.63 calc(.16 * var(--ca)) var(--h) / .24); --cta: linear-gradient(180deg, oklch(.84 calc(.09 * var(--ca)) var(--h)), oklch(.765 calc(.13 * var(--ca)) var(--h)));
   --cta-text: oklch(.28 calc(.08 * var(--ca)) var(--h)); --cta-glow: 0 6px 18px oklch(.7 calc(.15 * var(--ca)) var(--h) / .32);
 }
-[data-theme="charcoal"], [data-theme="charcoal"][data-palette="coded"] :is([data-tint], [data-sec]) {
+:root[data-theme="dark"][data-plain], [data-theme="dark"][data-plain][data-palette="coded"] :is([data-tint], [data-sec]) {
   --accent: oklch(.82 calc(.1 * var(--ca)) var(--h)); --accent-ink: oklch(.85 calc(.085 * var(--ca)) var(--h)); --soft: oklch(.3 calc(.045 * var(--ca)) var(--h));
   --ring: oklch(.82 calc(.1 * var(--ca)) var(--h) / .28); --cta: linear-gradient(180deg, oklch(.86 calc(.08 * var(--ca)) var(--h)), oklch(.79 calc(.115 * var(--ca)) var(--h)));
   --cta-text: oklch(.25 calc(.08 * var(--ca)) var(--h)); --cta-glow: 0 6px 20px oklch(.82 calc(.1 * var(--ca)) var(--h) / .16);
@@ -113,7 +113,7 @@
 :root[data-palette="custom"][data-grad] { --cta: linear-gradient(100deg, oklch(.8 .12 var(--hue)), oklch(.8 .12 var(--hue2))); --busy: oklch(.78 .12 var(--hue2)); }
 :root[data-palette="custom"][data-grad] .brand { background: linear-gradient(90deg, oklch(.75 .14 var(--hue)), oklch(.75 .14 var(--hue2))); -webkit-background-clip: text; background-clip: text; color: transparent; }
 :root[data-palette="coded"] { --busy: oklch(.8 .1 var(--c-busy)); }
-:root[data-palette="coded"]:is([data-theme="light"], [data-theme="white"]) { --busy: oklch(.6 .14 var(--c-busy)); }
+:root[data-palette="coded"][data-theme="light"] { --busy: oklch(.6 .14 var(--c-busy)); }
 /* which hue each part takes */
 [data-palette="coded"] [data-tint="create"] { --h: var(--c-create); }
 [data-palette="coded"] [data-tint="gallery"] { --h: var(--c-gallery); }
@@ -764,7 +764,7 @@ mark { background: var(--warn-bg); color: var(--warn-text); border-radius: 3px; 
 }
 
 /* ---------- settings page ---------- */
-.narrow { max-width: 720px; margin: 0 auto 16px; }
+.narrow { max-width: 880px; margin: 0 auto 16px; }
 .narrow .seg { flex-wrap: wrap; }
 .narrow .seg button { white-space: normal; }
 #sExample, #previewInfo { overflow-wrap: anywhere; } /* long folder paths must not widen the page */
@@ -1052,14 +1052,14 @@ dialog.drawer[open] { display: flex; flex-direction: column; animation: slide .2
 }
 
 /* ---------- theme popover: mode, color palette, and the Color-coded legend ---------- */
-.themepop { position: fixed; inset: 58px 14px auto auto; margin: 0; width: min(340px, calc(100vw - 24px)); max-height: calc(100vh - 72px); overflow: auto; color: var(--text); box-shadow: var(--pop); scrollbar-width: thin; }
-.themepop:popover-open { animation: pop .2s var(--ease); }
-.themepop > h3:first-child { margin-top: 0; }
-.themepop .themes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 0; border: 0; background: none; } /* each button is a small preview of its mode */
-.themepop .themes button { grid-column: span 2; justify-content: center; } .themepop .themes :is([data-theme="light"], [data-theme="white"]) { grid-column: span 3; } /* light modes on top, dark modes below */
-.themepop .themes button { padding: 6px 9px; border: 1px solid var(--line-2); background: var(--card); color: var(--text); }
-.themepop .themes button:hover { background: var(--hover); }
-.themepop .themes button.on { background: var(--card); color: var(--accent-ink); border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+/* Theme and colors, in Settings → Appearance (the header's palette button jumps there) */
+.themepick .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 0; border: 0; background: none; max-width: 420px; } /* each button is a small preview of its mode */
+.themepick .themes button { justify-content: center; padding: 8px 9px; border: 1px solid var(--line-2); background: var(--card); color: var(--text); }
+.themepick .themes button:hover { background: var(--hover); }
+.themepick .themes button.on { background: var(--card); color: var(--accent-ink); border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.themepick .pals { max-width: 520px; }
+.themepick .custompal { max-width: 520px; }
+.themepick + .lbl { margin-top: 18px; }
 .pals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .pals button { justify-content: flex-start; gap: 8px; padding: 6px 9px; font-size: 13px; }
 .pals button:last-child { grid-column: 1 / -1; }
@@ -1071,7 +1071,6 @@ input.huebar::-webkit-slider-runnable-track { height: 12px; border-radius: 99px;
 input.huebar::-moz-range-track { height: 12px; border-radius: 99px; background: linear-gradient(90deg, oklch(.75 .14 0), oklch(.75 .14 60), oklch(.75 .14 120), oklch(.75 .14 180), oklch(.75 .14 240), oklch(.75 .14 300), oklch(.75 .14 359)); }
 input.huebar::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -3px; background: #fff; box-shadow: 0 0 0 2px var(--text), 0 1px 4px rgba(0,0,0,.4); }
 input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; box-shadow: 0 0 0 2px var(--text); }
-#themeBgLink { margin-top: 8px; width: 100%; justify-content: center; }
 .pals [data-palette="coded"] i { background: conic-gradient(oklch(.78 .13 0), oklch(.78 .13 60), oklch(.78 .13 120), oklch(.78 .13 180), oklch(.78 .13 240), oklch(.78 .13 300), oklch(.78 .13 360)); }
 .pals button.on { border-color: var(--accent); background: var(--soft); color: var(--accent-ink); font-weight: 600; }
 .legend { display: none; }
@@ -1256,7 +1255,7 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
   background: var(--card); border-radius: 99px; padding: 2px 12px; width: fit-content; }
 :root[data-bg]:not([data-bg="default"]) .empty { background: var(--card); border-radius: 16px; }
 /* the header shows the page through it: darkened in the dark modes, so a bright picture can't wash out its text */
-:root { --glass-b: 1; } [data-theme="dark"], [data-theme="charcoal"], [data-theme="black"] { --glass-b: .4; }
+:root { --glass-b: 1; } [data-theme="dark"], [data-theme="black"] { --glass-b: .4; }
 :root[data-bg]:not([data-bg="default"]) header { backdrop-filter: blur(14px) saturate(1.4) brightness(var(--glass-b)); }
 /* Glassy panels: 86 % panel color, what shows through blurred (and darkened in the dark modes). Popovers and dialogs stay solid. */
 :root[data-glass] :is(.card:not([popover]), header) { background: color-mix(in srgb, var(--card) 86%, transparent); backdrop-filter: blur(18px) brightness(var(--glass-b)); }

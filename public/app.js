@@ -2661,7 +2661,7 @@ function setMode(m, quiet) {
   if (swap) window.Undo?.rebase();
 }
 $('#modes').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); };
-const THEMES = ['light', 'white', 'dark', 'charcoal', 'black'];
+const THEMES = ['light', 'dark', 'black'];
 function theme(t) {
   document.documentElement.dataset.theme = t; store.set('theme', t);
   $$('.themes button').forEach(b => { b.classList.toggle('on', b.dataset.theme === t); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', b.dataset.theme === t); });
@@ -2683,7 +2683,10 @@ function customHue(pick) {
 }
 try { const s = JSON.parse(store.get('hue', 'null')); if (s) { $('#hue1').value = s.a; $('#hue2').value = s.b; $('#hueGrad').checked = !!s.grad; $('#hue2').hidden = !s.grad; } } catch {}
 $('#hue1').oninput = $('#hue2').oninput = $('#hueGrad').onchange = () => customHue(true);
-$('#themeBgLink').onclick = () => { $('#themePop').hidePopover(); openSetting('#sBg'); };
+// Plain: untinted gray surfaces (html data-plain), the colors stay on the buttons. Remembered per browser ('plain').
+$('#plainTint').checked = document.documentElement.hasAttribute('data-plain');
+$('#plainTint').onchange = e => { document.documentElement.toggleAttribute('data-plain', e.target.checked); store.set('plain', e.target.checked ? '1' : ''); };
+$('#themeBtn').onclick = () => openSetting('#sBg');
 // The Color-coded legend lists every section by its own title, so a section added later shows up by itself.
 const drawLegend = () => { $('#legendSecs').innerHTML = $$('#create [data-sec]').map(el => `<span class="chip" data-tint="${esc(el.dataset.sec)}">${esc(el.querySelector('h2').textContent)}</span>`).join(''); };
 drawLegend(); // again when extensions.js adds panels for other extensions

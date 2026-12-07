@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en" data-theme="charcoal" data-palette="lavender">
+<html lang="en" data-theme="dark" data-plain data-palette="lavender">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Forge Studio</title>
 <link rel="icon" href="logo.png" type="image/png">
 <link rel="stylesheet" href="style.css">
-<script>document.documentElement.dataset.mode = 'txt2img'; try { const h = document.documentElement; h.dataset.theme = localStorage.getItem('theme') || 'charcoal'; h.dataset.palette = localStorage.getItem('palette') || 'lavender'; const hu = JSON.parse(localStorage.getItem('hue') || 'null'); if (hu) { h.style.setProperty('--hue', hu.a); h.style.setProperty('--hue2', hu.grad ? hu.b : hu.a); if (hu.grad) h.dataset.grad = ''; } h.dataset.mode = localStorage.getItem('mode') || 'txt2img'; if (h.dataset.mode === 'video') h.dataset.vmode = JSON.parse(localStorage.getItem('form') || '{}').vMode || 'i2v'; if (localStorage.getItem('lib') === 'off') h.dataset.lib = 'off'; if ((localStorage.getItem('panel') ?? (localStorage.getItem('layout') ? '' : 'simple')) === 'simple') h.dataset.panel = 'simple'; const b = JSON.parse(localStorage.getItem('bgCss') || 'null'); if (b && b.bg !== 'default') { h.dataset.bg = b.bg; if (b.glass) h.dataset.glass = ''; for (const k in b.p) h.style.setProperty(k, b.p[k]) } } catch {}</script>
+<script>document.documentElement.dataset.mode = 'txt2img'; try { const h = document.documentElement; let t = localStorage.getItem('theme') || 'charcoal', pl = localStorage.getItem('plain'); if (t === 'white' || t === 'charcoal') { t = t === 'white' ? 'light' : 'dark'; if (pl === null) pl = '1'; localStorage.setItem('theme', t); localStorage.setItem('plain', pl); } h.dataset.theme = t; h.toggleAttribute('data-plain', !!pl); h.dataset.palette = localStorage.getItem('palette') || 'lavender'; const hu = JSON.parse(localStorage.getItem('hue') || 'null'); if (hu) { h.style.setProperty('--hue', hu.a); h.style.setProperty('--hue2', hu.grad ? hu.b : hu.a); if (hu.grad) h.dataset.grad = ''; } h.dataset.mode = localStorage.getItem('mode') || 'txt2img'; if (h.dataset.mode === 'video') h.dataset.vmode = JSON.parse(localStorage.getItem('form') || '{}').vMode || 'i2v'; if (localStorage.getItem('lib') === 'off') h.dataset.lib = 'off'; if ((localStorage.getItem('panel') ?? (localStorage.getItem('layout') ? '' : 'simple')) === 'simple') h.dataset.panel = 'simple'; const b = JSON.parse(localStorage.getItem('bgCss') || 'null'); if (b && b.bg !== 'default') { h.dataset.bg = b.bg; if (b.glass) h.dataset.glass = ''; for (const k in b.p) h.style.setProperty(k, b.p[k]) } } catch {}</script>
 </head>
 <body>
 <!-- Icons: use with <svg class="i"><use href="#i-name"/></svg> (app.js has an icon('name') helper). -->
@@ -86,52 +86,12 @@
   <button class="icon ghost" id="arrangeBtn" aria-pressed="false" title="Arrange: move the tabs and sections around, swap the prompt and the picture, resize the panels" aria-label="Arrange the layout"><svg class="i"><use href="#i-grip"/></svg></button>
   <button class="icon ghost" id="helpBtn" title="Keyboard shortcuts  ( ? )" aria-label="Keyboard shortcuts">?</button>
   <button class="icon ghost" id="incogBtn" aria-pressed="false" aria-label="Incognito" title="Incognito: Studio remembers nothing new"><svg class="i"><use href="#i-incog"/></svg></button>
-  <button class="icon ghost" id="themeBtn" popovertarget="themePop" title="Theme and colors" aria-label="Theme and colors"><svg class="i"><use href="#i-palette"/></svg></button>
+  <button class="icon ghost" id="themeBtn" title="Theme and colors (Settings → Appearance)" aria-label="Theme and colors"><svg class="i"><use href="#i-palette"/></svg></button>
   <button class="icon ghost" id="settingsBtn" data-view="settings" data-tint="settings" title="Settings  ( 9 )" aria-label="Settings"><svg class="i"><use href="#i-gear"/></svg></button>
   <!-- Arrange (arrange.js): shown while the ⠿ switch is on -->
   <div class="arrangebar" id="arrangeBar" hidden><b>Arranging</b><span>Drag the tabs and the sections into the order you like. The arrows move the columns. The handles between the panels and under the picture resize them (any time, not only now).</span><button class="ghost sm" id="arrangeSwap" title="Prompt on the right and the picture on the left, or back">Swap prompt and picture</button><button class="ghost sm" id="arrangeReset">Reset layout</button><button class="primary sm" id="arrangeDone">Done</button></div>
 </header>
 
-<!-- Theme popover: the mode (html data-theme) and the color palette (html data-palette). Both are remembered per browser.
-     The legend only shows with the Color-coded palette; its section chips are filled in from the page by app.js. -->
-<div class="card themepop" id="themePop" popover aria-label="Theme and colors">
-  <h3>Mode</h3>
-  <div class="themes" role="radiogroup" aria-label="Mode">
-    <button data-theme="light" title="Light, tinted with your colors"><svg class="i"><use href="#i-sun"/></svg>Light</button>
-    <button data-theme="white" title="Plain white, no tint"><svg class="i"><use href="#i-sun"/></svg>White</button>
-    <button data-theme="dark" title="Dark, tinted with your colors"><svg class="i"><use href="#i-moon"/></svg>Dark</button>
-    <button data-theme="charcoal" title="Plain dark gray, no tint"><svg class="i"><use href="#i-moon"/></svg>Charcoal</button>
-    <button data-theme="black" title="Super black, for OLED screens"><svg class="i"><use href="#i-dot"/></svg>Black</button>
-  </div>
-  <h3>Colors</h3>
-  <div class="pals" id="pals" role="radiogroup" aria-label="Colors">
-    <button data-palette="pink"><i></i>Pink</button><button data-palette="lavender"><i></i>Lavender</button><button data-palette="sky"><i></i>Sky</button>
-    <button data-palette="mint"><i></i>Mint</button><button data-palette="peach"><i></i>Peach</button><button data-palette="gold"><i></i>Gold</button>
-    <button data-palette="custom" title="Your own color: pick it with the slider below"><i></i>Custom</button>
-    <button data-palette="coded" title="Every part of Studio gets its own color, so you can find things by color"><i></i>Color-coded: every part has its own color</button>
-  </div>
-  <div class="custompal" id="customPal">
-    <label class="lbl" for="hue1">Custom color</label>
-    <input type="range" class="huebar" id="hue1" min="0" max="359" step="1" value="330" aria-label="Custom color">
-    <label class="check"><input type="checkbox" id="hueGrad"> Gradient to a second color</label>
-    <input type="range" class="huebar" id="hue2" min="0" max="359" step="1" value="260" aria-label="Second color of the gradient" hidden>
-  </div>
-  <button class="ghost sm" id="themeBgLink" type="button"><svg class="i"><use href="#i-image"/></svg>Background picture or wallpaper…</button>
-  <div class="legend">
-    <h3>What the colors mean</h3>
-    <span class="lbl">Tabs</span>
-    <div class="chips"><span class="chip" data-tint="create">Create</span><span class="chip" data-tint="gallery">Gallery</span><span class="chip" data-tint="pnginfo">PNG Info</span><span class="chip" data-tint="civitai">CivitAI</span><span class="chip" data-tint="settings">Settings</span></div>
-    <span class="lbl">Modes, and the badge on gallery pictures</span>
-    <div class="chips"><span class="chip" data-tint="txt2img">Text → Image</span><span class="chip" data-tint="img2img">Image → Image</span><span class="chip" data-tint="inpaint">Inpaint</span><span class="chip" data-tint="video">Video</span></div>
-    <span class="lbl">What you write</span>
-    <div class="chips"><span class="chip" data-tint="prompt">Prompt</span><span class="chip" data-tint="negative">Negative prompt</span><span class="chip" data-tint="history">Undo / redo</span></div>
-    <span class="lbl">Status</span>
-    <div class="chips"><span class="chip busy">Working</span><span class="badge">Unsaved</span><span class="chip miss">Error</span><span class="ok">✓ Done, saved</span></div>
-    <span class="lbl">Sidebar and settings sections</span>
-    <div class="chips" id="legendSecs"></div>
-    <p class="hint">A section wears its color on its title, its stripe, its switch and whatever you click inside it. A faint stripe means that section is switched off. Windows take the color of what they belong to.</p>
-  </div>
-</div>
 
 <!-- Behind an open drawer (<html data-drawer="lib | set">): the sidebar below 1380 px, both panels as sheets below 1100 px. A click closes it. -->
 <div id="scrim"></div>
@@ -879,7 +839,44 @@
     <div class="stab" data-tab="look" hidden>
       <details class="card narrow sset" id="sBg" data-tint="appearance" data-sec="s-look" open>
         <summary><h2>Appearance</h2></summary>
-        <div class="row"><button class="ghost" type="button" popovertarget="themePop"><svg class="i"><use href="#i-palette"/></svg>Theme and colors…</button></div>
+<!-- Theme and colors: the mode (html data-theme, data-plain for untinted surfaces) and the color palette (html data-palette). All remembered per browser.
+     The legend only shows with the Color-coded palette; its section chips are filled in from the page by app.js. -->
+        <div class="themepick">
+          <span class="lbl">Mode</span>
+          <div class="themes" role="radiogroup" aria-label="Mode">
+            <button data-theme="light" title="Light, tinted with your colors"><svg class="i"><use href="#i-sun"/></svg>Light</button>
+            <button data-theme="dark" title="Dark, tinted with your colors"><svg class="i"><use href="#i-moon"/></svg>Dark</button>
+            <button data-theme="black" title="Super black, for OLED screens"><svg class="i"><use href="#i-dot"/></svg>Black</button>
+          </div>
+          <label class="switchrow"><span><b>Plain gray surfaces</b><span class="hint">No color tint on the page and panels; your colors stay on the buttons.</span></span><input type="checkbox" class="switch" id="plainTint"></label>
+          <span class="lbl">Colors</span>
+          <div class="pals" id="pals" role="radiogroup" aria-label="Colors">
+            <button data-palette="pink"><i></i>Pink</button><button data-palette="lavender"><i></i>Lavender</button><button data-palette="sky"><i></i>Sky</button>
+            <button data-palette="mint"><i></i>Mint</button><button data-palette="peach"><i></i>Peach</button><button data-palette="gold"><i></i>Gold</button>
+            <button data-palette="custom" title="Your own color: pick it with the slider below"><i></i>Custom</button>
+            <button data-palette="coded" title="Every part of Studio gets its own color, so you can find things by color"><i></i>Color-coded: every part has its own color</button>
+          </div>
+          <div class="custompal" id="customPal">
+            <label class="lbl" for="hue1">Custom color</label>
+            <input type="range" class="huebar" id="hue1" min="0" max="359" step="1" value="330" aria-label="Custom color">
+            <label class="check"><input type="checkbox" id="hueGrad"> Gradient to a second color</label>
+            <input type="range" class="huebar" id="hue2" min="0" max="359" step="1" value="260" aria-label="Second color of the gradient" hidden>
+          </div>
+          <div class="legend">
+            <h3>What the colors mean</h3>
+            <span class="lbl">Tabs</span>
+            <div class="chips"><span class="chip" data-tint="create">Create</span><span class="chip" data-tint="gallery">Gallery</span><span class="chip" data-tint="pnginfo">PNG Info</span><span class="chip" data-tint="civitai">CivitAI</span><span class="chip" data-tint="settings">Settings</span></div>
+            <span class="lbl">Modes, and the badge on gallery pictures</span>
+            <div class="chips"><span class="chip" data-tint="txt2img">Text → Image</span><span class="chip" data-tint="img2img">Image → Image</span><span class="chip" data-tint="inpaint">Inpaint</span><span class="chip" data-tint="video">Video</span></div>
+            <span class="lbl">What you write</span>
+            <div class="chips"><span class="chip" data-tint="prompt">Prompt</span><span class="chip" data-tint="negative">Negative prompt</span><span class="chip" data-tint="history">Undo / redo</span></div>
+            <span class="lbl">Status</span>
+            <div class="chips"><span class="chip busy">Working</span><span class="badge">Unsaved</span><span class="chip miss">Error</span><span class="ok">✓ Done, saved</span></div>
+            <span class="lbl">Sidebar and settings sections</span>
+            <div class="chips" id="legendSecs"></div>
+            <p class="hint">A section wears its color on its title, its stripe, its switch and whatever you click inside it. A faint stripe means that section is switched off. Windows take the color of what they belong to.</p>
+          </div>
+        </div>
         <span class="lbl">Background</span>
         <div class="seg" id="sBgKind"><button data-v="default">Theme default</button><button data-v="color">Color</button><button data-v="gradient">Gradient</button><button data-v="image">Picture</button></div>
         <div class="bgk color"><label class="lbl" for="sBgColor">Color</label><input type="color" id="sBgColor" data-b="color"></div>

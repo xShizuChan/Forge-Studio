@@ -1698,7 +1698,7 @@ function renderGallery() {
     (h.incog ? '<span class="badge incog">Incognito</span>' : h.saved === false ? '<span class="badge">Unsaved</span>' : '') +
     `<button class="heart" aria-pressed="${!!h.fav}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>` +
     `<figcaption>${modeName(h) ? `${esc(modeName(h))} · ` : ''}${esc(h.preset)} · seed ${esc(h.seed)}</figcaption></figure>`); }).join('') + '</div>').join('');
-  $('#gCount').textContent = all.length ? plural(all.length, 'image') + (all.length > 400 ? ' · showing the newest 400' : '') : '';
+  $('#gCount').textContent = all.length ? plural(all.length, 'picture') + (all.length > 400 ? ' · showing the newest 400' : '') : '';
   $('#gEmpty').hidden = all.length > 0;
   const nf = window.GalFilter.active(gF); $('#gEmptyClear').hidden = !nf;
   $('#gEmptyTitle').textContent = q ? 'Nothing matches that' : nf ? 'No pictures match those filters' : gFilter === 'fav' ? 'No favorites yet' : gFilter === 'video' ? 'No videos yet' : gAlbum ? 'This album is empty' : 'Nothing here yet';

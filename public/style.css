@@ -362,6 +362,7 @@ span.row { margin-top: 0; }
 .empty { display: grid; justify-items: center; gap: 6px; text-align: center; color: var(--muted); padding: 64px 16px; }
 .empty svg { width: 30px; height: 30px; color: var(--accent); }
 .empty b { color: var(--text); font: 600 16px var(--display); }
+.empty.what { padding: 48px 24px; } .empty.what span { max-width: 460px; line-height: 1.5; } /* the right side of PNG Info and Cutout: what comes out, not a second drop zone */
 [data-empty]:empty::after { content: attr(data-empty); display: block; color: var(--muted); font-size: 13px; padding: 10px 4px; }
 
 /* left sidebar: presets + prompt library */

@@ -211,7 +211,7 @@ function setup() {
     const out = $('#piOut'), r = cur?.res;
     $('#piActions').hidden = !cur;
     $('#piUseAll').disabled = $('#piUsePrompt').disabled = !r || r.empty;
-    if (!cur) { out.innerHTML = `<div class="empty">${icon('image')}<b>Drop a picture to read its settings</b><span>Pictures from Forge, Studio, A1111 and most from CivitAI carry their prompt and settings. You can also paste one with Ctrl+V.</span></div>`; return; }
+    if (!cur) { out.innerHTML = `<div class="empty what">${icon('list')}<b>What you get</b><span>The prompt, negative prompt, model, sampler, steps, CFG, seed, size, hires fix and ADetailer stored in the picture, with buttons to use them in Create. Pictures from Forge, Studio, A1111 and most from CivitAI carry them.</span></div>`; return; }
     const block = (title, text, id) => `<div class="fieldhead"><span>${title}</span>${text ? `<button class="mini" data-copy="${id}">${icon('copy')}Copy</button>` : ''}</div><p class="block${text ? '' : ' none'}">${esc(text || 'None')}</p>`;
     const tg = cur.tags, tags = !tg ? '' : tg.none
       ? `<div class="fieldhead"><span>Tags</span></div><p class="note">This Forge can't describe pictures by itself. The WD14 Tagger extension adds that.</p><div class="row"><button class="primary sm extInstall" type="button" data-ext="tagger">Install WD14 Tagger</button></div>`

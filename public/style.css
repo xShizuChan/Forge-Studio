@@ -1406,7 +1406,10 @@ header .arrangebar > span { flex: 1 1 320px; }
 #learn.on { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 14px; align-items: start; }
 .learnside { padding: 12px; position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; }
 .learnlist { display: flex; flex-direction: column; gap: 2px; }
-.learnitem { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: transparent; border-radius: 10px; white-space: normal; }
+.learnitem { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: transparent; border-radius: 10px; white-space: normal; }
+.learnbar { height: 4px; border-radius: 99px; background: var(--field); margin: 0 2px 10px; overflow: hidden; }
+.learnbar::before { content: ''; display: block; height: 100%; width: calc(var(--p, 0) * 100%); background: var(--accent); border-radius: 99px; transition: width .3s var(--ease); }
+.learnlisten { margin: -4px 0 10px; }
 .learnitem:hover { background: var(--hover); }
 .learnitem.on { background: var(--soft); color: var(--accent-ink); }
 .learnitem .num { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 600 12px var(--display); background: var(--field); color: var(--muted); }

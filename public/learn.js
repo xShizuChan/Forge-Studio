@@ -46,6 +46,7 @@ function setup() {
     $('#learnList').innerHTML = list.map((l, i) => `<button class="learnitem${l.file === cur ? ' on' : ''}${done.has(l.file) ? ' done' : ''}" data-file="${esc(l.file)}"><span class="num">${i + 1}</span><span><b>${esc(l.title)}</b>${l.minutes ? `<span class="hint">${esc(l.minutes)}</span>` : ''}</span>${done.has(l.file) ? '<span class="tick" title="Done">✓</span>' : ''}</button>`).join('')
       || '<div class="empty"><b>No lessons found</b><span>Lessons are text files in Studio\'s public\\learn folder.</span></div>';
     $('#learnCount').textContent = list.length ? `${done.size} of ${list.length} done` : '';
+    $('#learnBar').hidden = !list.length; $('#learnBar').style.setProperty('--p', list.length ? done.size / list.length : 0);
   }
   async function open(file) {
     cur = file; drawList(); store.set('learnLast', file);
@@ -60,18 +61,20 @@ function setup() {
       : `<button class="ghost sm" data-go="${esc(b.view)}">${esc(b.label)}</button>`).join('');
     box.innerHTML = `<div class="learnhead"><span class="hint">Lesson ${i + 1} of ${list.length}${L.minutes ? ` · ${esc(L.minutes)}` : ''}</span><h2>${esc(L.title || list[i]?.title || file)}</h2>` +
       (L.video ? '<video controls preload="none" playsinline class="learnvideo" hidden></video>' : '') +
-      (L.audio ? `<audio controls preload="none" src="learn/${esc(L.audio)}" class="learnaudio" hidden></audio>` : '') + `</div><div class="learntext">${body}</div>` +
+      (L.audio ? `<audio controls preload="none" src="learn/${esc(L.audio)}" class="learnaudio" hidden></audio><button class="mini learnlisten" hidden title="Hides the video and plays just the narration">Listen only</button>` : '') + `</div><div class="learntext">${body}</div>` +
       `<div class="row between learnfoot"><button class="ghost sm" data-step="-1"${i <= 0 ? ' disabled' : ''}>← Previous</button>` +
       `<label class="learndone"><input type="checkbox" id="learnDoneBox"${done.has(file) ? ' checked' : ''}> Done with this one</label>` +
       `<button class="ghost sm" data-step="1"${i >= list.length - 1 ? ' disabled' : ''}>Next →</button></div>`;
     box.scrollTop = 0;
-    const au = box.querySelector('audio'); // the player shows only when the MP3 is really there
-    if (au) fetch(au.getAttribute('src'), { method: 'HEAD' }).then(r => { if (r.ok) au.hidden = false; }).catch(() => {});
-    const vd = box.querySelector('video'); // the MP4 next to the lesson, else the released one (nothing is fetched until play)
-    if (vd) {
+    const au = box.querySelector('audio'), vd = box.querySelector('video'), listen = box.querySelector('.learnlisten'); let auOk = false;
+    // the audio player shows only when the MP3 is really there, and not while the video (which carries the narration) is on show: then "Listen only" brings it up instead
+    const sync = () => { const v = vd && !vd.hidden; if (au) au.hidden = !auOk || v; if (listen) listen.hidden = !auOk || !v; };
+    if (au) fetch(au.getAttribute('src'), { method: 'HEAD' }).then(r => { auOk = r.ok; sync(); }).catch(() => {});
+    if (listen) listen.onclick = () => { vd.pause(); vd.hidden = true; sync(); au.play(); };
+    if (vd) { // the MP4 next to the lesson, else the released one (nothing is fetched until play)
       const local = 'learn/' + encodeURIComponent(L.video);
-      fetch(local, { method: 'HEAD' }).then(r => { vd.src = r.ok ? local : VIDEO_BASE + encodeURIComponent(L.video); vd.hidden = false; }).catch(() => {});
-      vd.onerror = () => { vd.hidden = true; vd.insertAdjacentHTML('afterend', '<p class="hint">The video could not be played. It comes from github.com when you press play, so it needs the internet.</p>'); };
+      fetch(local, { method: 'HEAD' }).then(r => { vd.src = r.ok ? local : VIDEO_BASE + encodeURIComponent(L.video); vd.hidden = false; sync(); }).catch(() => {});
+      vd.onerror = () => { vd.hidden = true; vd.insertAdjacentHTML('afterend', '<p class="hint">The video could not be played. It comes from github.com when you press play, so it needs the internet.</p>'); sync(); };
     }
   }
   $('#learnList').onclick = e => { const b = e.target.closest('[data-file]'); if (b) open(b.dataset.file); };

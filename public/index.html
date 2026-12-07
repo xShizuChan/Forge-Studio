@@ -623,9 +623,11 @@
       <button class="ghost sm danger" id="gClearUnsaved" hidden title="Picks every unsaved picture so you can delete them. Nothing is deleted until you press Delete."></button>
       <label class="gsize" title="Thumbnail size"><svg class="i"><use href="#i-image"/></svg><input type="range" id="gSize" min="120" max="480" step="10" aria-label="Thumbnail size"></label>
       <button class="ghost" id="gSelect" aria-pressed="false" title="Pick several pictures: favorite, put in an album, compare, export or delete them together"><svg class="i"><use href="#i-check"/></svg>Select</button>
-      <button class="ghost" id="gCull" title="Go through these pictures one at a time and sort them fast: K keeps, X rejects. Nothing is deleted until you say so.">Cull</button>
-      <button class="ghost" id="gImport" title="Add pictures from another folder, like Forge's own output folder, to this gallery. The files stay where they are.">Import…</button>
       <button class="ghost" id="gOpen"><svg class="i"><use href="#i-folder"/></svg>Open folder</button>
+      <span class="menuwrap"><button class="ghost menubtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Cull, or import pictures from another folder"><span>More</span><svg class="i"><use href="#i-down"/></svg></button><div class="card libmenu" popover aria-label="More">
+        <button id="gCull" title="Go through these pictures one at a time and sort them fast: K keeps, X rejects. Nothing is deleted until you say so.">Cull: keep or reject, one by one</button>
+        <button id="gImport" title="Add pictures from another folder, like Forge's own output folder, to this gallery. The files stay where they are.">Import from another folder…</button>
+      </div></span>
     </div>
     <div class="gtools gfilters" id="gFilters" hidden>
       <select data-f="model" aria-label="Model"></select><select data-f="lora" aria-label="LoRA"></select><select data-f="mode" aria-label="Mode"></select>

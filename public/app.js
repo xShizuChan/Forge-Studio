@@ -1690,9 +1690,9 @@ function renderGallery() {
   drawFilters();
   const all = galleryItems(), items = all.slice(0, 400), days = new Map(), q = $('#gSearch').value;
   items.forEach((h, i) => { const d = dayOf(h.time); if (!days.has(d)) days.set(d, []); days.get(d).push([h, i]); });
-  $('#grid').innerHTML = [...days].map(([day, list]) => `<h3 class="day">${esc(day)}<span>${list.length}</span></h3><div class="grid">` + list.map(([h, i]) => { const [w, hh] = dims(h); return (
+  $('#grid').innerHTML = [...days].map(([day, list]) => `<h3 class="day">${esc(day)}<span>${list.every(([h]) => isVid(h)) ? plural(list.length, 'video') : plural(list.length, 'picture')}</span></h3><div class="grid">` + list.map(([h, i]) => { const [w, hh] = dims(h); return (
     `<figure data-i="${i}" tabindex="0" data-tint="${MODES[h.mode] ? h.mode : 'txt2img'}" class="${isVid(h) ? 'vid' : ''}${gSel.has(h) ? ' sel' : ''}"${isVid(h) ? ` data-file="${esc(h.file)}"` : ''}` +
-    `${gSelMode ? ` role="checkbox" aria-checked="${gSel.has(h)}"` : ''} style="--r:${(w / hh).toFixed(3)}"><img loading="lazy" src="${stillUrl(h)}" alt="">` +
+    `${gSelMode ? ` role="checkbox" aria-checked="${gSel.has(h)}"` : ''} style="--r:${(w / hh).toFixed(3)}" title="${esc([(h.prompt || '').split('\n')[0].slice(0, 140), h.seed != null && 'seed ' + h.seed].filter(Boolean).join(' · '))}"><img loading="lazy" src="${stillUrl(h)}" alt="">` +
     `<span class="tag mode">${MODES[h.mode] || MODES.txt2img}${h.draft ? ' · Draft' : ''}</span>` +
     (isVid(h) ? `<span class="vbadge" data-tint="video">${icon('play')}Video · ${(h.frames - 1) / h.fps} s</span>` : '') +
     (h.incog ? '<span class="badge incog">Incognito</span>' : h.saved === false ? '<span class="badge">Unsaved</span>' : '') +

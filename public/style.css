@@ -679,8 +679,9 @@ img.cut, .thumb.cut img { background: repeating-conic-gradient(#cfcfcf 0 25%, #f
 .gtools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .gtools .search { max-width: 340px; flex: 1 1 200px; }
 #gCount { margin-right: auto; }
+.gsize { margin-right: 8px; } /* the view, a little apart from the actions */
 .day { font: 600 14px var(--display); color: var(--text); margin: 24px 2px 10px; }
-.day span { font: 400 13px var(--ui); color: var(--muted); margin-left: 6px; }
+.day span { font: 400 12px var(--ui); color: var(--muted); margin-left: 8px; padding: 1px 8px; border-radius: 99px; background: var(--field); border: 1px solid var(--line); vertical-align: 1px; }
 .grid { display: flex; flex-wrap: wrap; gap: 10px; } /* --gh: tile height, on #grid */
 .grid::after { content: ""; flex-grow: 999; }
 .grid figure { margin: 0; position: relative; flex: var(--r) 1 calc(var(--r) * var(--gh)); max-width: 100%; border-radius: 12px; overflow: hidden; cursor: zoom-in; background: var(--field); }

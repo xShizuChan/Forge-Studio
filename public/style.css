@@ -294,6 +294,19 @@ nav, .themes, .seg { display: inline-flex; gap: 2px; background: var(--field); b
 nav button, .themes button, .seg button { border: 0; background: transparent; padding: 5px 14px; border-radius: 9px; color: var(--muted); }
 nav button:hover, .themes button:hover, .seg button:hover { color: var(--text); background: var(--hover); }
 nav button.on, .themes button.on, .seg button.on { background: var(--soft); color: var(--accent-ink); font-weight: 600; }
+/* the Tools and Find menus: a tab-like button, its tabs in a small card below it (app.js places it) */
+.navgroup { display: inline-flex; min-width: 0; }
+.navmenu { display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 100%; }
+.navmenu svg.i { width: 12px; height: 12px; opacity: .7; transition: transform .15s; }
+.navmenu[aria-expanded="true"] svg.i { transform: rotate(180deg); }
+.navpop, .forgepop { position: fixed; margin: 0; padding: 6px; display: none; flex-direction: column; gap: 2px; min-width: 170px; box-shadow: var(--pop); color: var(--text); }
+.navpop:popover-open, .forgepop:popover-open { display: flex; animation: pop .15s var(--ease); }
+.navpop button { justify-content: flex-start; text-align: left; }
+.forgepop { min-width: 230px; gap: 4px; }
+.forgepop .hint { padding: 4px 8px 6px; }
+.forgepop button { width: 100%; justify-content: flex-start; gap: 8px; }
+.forgepop button.on { background: var(--soft); color: var(--accent-ink); }
+[data-palette="coded"] .navpop button::before, [data-palette="coded"] .navmenu::before { display: none; }
 .status { margin-left: auto; font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px;
   border-radius: 99px; border: 1px solid var(--line); white-space: nowrap; }
 .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
@@ -325,9 +338,8 @@ main { padding: 18px 20px 28px; }
 .lbl { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
 .hint { color: var(--muted); font-size: 13px; }
 p.hint { margin-top: 6px; }
-/* a long hint: one line and Details (app.js clampHints); open, the whole text with Less after it */
-.hint.clamp:not(.open) { display: flex; align-items: baseline; gap: 6px; }
-.hint.clamp:not(.open) > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* a long hint: its first sentence whole, then Details (app.js clampHints); open, the whole text with Less after it */
+.hint.clamp:not(.open) > .h2 { display: none; }
 .hintMore { flex: none; border: 0; background: none; padding: 0 2px; margin-left: 4px; border-radius: 4px; font-size: 12px; font-weight: 600; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
 .hintMore:hover { background: none; color: var(--text); }
 .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
@@ -1164,12 +1176,11 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
 @media (max-width: 1349px) { /* the header needs up to about 1280 px in one row (both Restart buttons, incognito, "Forge is starting"): the tabs get their own row */
   header { flex-wrap: wrap; }
   header nav { order: 9; width: 100%; }
-  header nav button { flex: 1; }
+  header nav > * { flex: 1; }
 }
-@media (max-width: 919px) { /* compact header: one row of controls above the tabs. Library is in the dock, Refresh in the Model section, Restart in Settings → Forge (the status dot opens it) */
-  #libToggle, #hdrRefresh, #hdrRestart, #sRestart, #helpBtn { display: none; } /* the 0 and ? keys still work */
+@media (max-width: 919px) { /* compact header: one row of controls above the tabs. Library is in the dock; Start, Restart and Refresh are in the Forge pill's menu */
+  #libToggle, #helpBtn { display: none; } /* the 0 and ? keys still work */
   .status { font-size: 0; gap: 0; padding: 0; width: 34px; height: 34px; justify-content: center; }
-  .power span { display: none; } /* icon only; its title and aria-label still say Start / Stop */
 }
 @media (max-width: 919px) and (pointer: coarse), (max-width: 640px) { .status { width: 40px; height: 40px; } } /* as big as the buttons beside it */
 @media (max-width: 359px) { .brand { font-size: 0; gap: 0; } } /* very narrow phones: the logo alone */
@@ -1267,6 +1278,8 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
 .updbar .mini.primary:hover { background: var(--cta); color: var(--cta-text); filter: brightness(1.05); }
 .updnotes { max-height: 40vh; overflow: auto; }
 :is(nav, .stabs) button.upd::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
+#settingsBtn { position: relative; }
+#settingsBtn.upd::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--card); } /* an update waits in Settings → About */
 #generate.pointme { animation: pointme 1s var(--ease) 3; }
 @keyframes pointme { 50% { transform: scale(1.06); box-shadow: 0 0 0 5px var(--soft), var(--cta-glow); } }
 

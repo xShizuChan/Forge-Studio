@@ -13,15 +13,15 @@ if (globalThis.document) setup();
 function setup() {
   const html = document.documentElement, nav = $('header nav');
   try { Object.assign(A, JSON.parse(store.get('arrange') || '{}')); } catch {}
-  base.nav = [...nav.querySelectorAll('button')].map(b => b.dataset.view);
+  base.nav = [...nav.querySelectorAll('[data-view]')].map(b => b.dataset.view);
   for (const p of ['.right', '.left']) base[p] = $$(`${p} > [data-sec]`).map(s => s.dataset.sec);
   const save = () => store.set('arrange', JSON.stringify(A));
 
   // ---------- apply ----------
   function apply() {
-    // tabs: the saved order, new tabs where they are, Settings always last
+    // tabs: the saved order, new tabs where they are. A tab stays in its row or its menu (Tools, Find); the menus keep their place
     const want = [...A.nav.filter(v => base.nav.includes(v)), ...base.nav.filter(v => !A.nav.includes(v))].filter(v => v !== 'settings');
-    for (const v of [...want, 'settings']) { const b = $(`button[data-view="${v}"]`, nav); if (b) nav.append(b); }
+    for (const v of want) { const b = $(`button[data-view="${v}"]`, nav); if (!b) continue; const p = b.parentElement; if (p === nav) nav.insertBefore(b, nav.querySelector('.navgroup')); else p.append(b); }
     // sections of the Create page
     for (const p of ['.right', '.left']) {
       const box = $(p), ids = [...(A.secs[p] || []).filter(x => base[p].includes(x)), ...base[p].filter(x => !(A.secs[p] || []).includes(x))];
@@ -45,7 +45,7 @@ function setup() {
     for (const el of movable()) { el.draggable = v; el.classList.toggle('mv', v); }
     if (v) { show('create'); toast('Drag the tabs and the sections. The arrows move the columns.'); }
   }
-  const movable = () => [...[...nav.querySelectorAll('button')].filter(b => b.dataset.view !== 'settings'), ...$$('.right > [data-sec], .left > [data-sec]')];
+  const movable = () => [...nav.querySelectorAll('[data-view]'), ...$$('.right > [data-sec], .left > [data-sec]')];
   $('#arrangeBtn').onclick = () => set(!on());
   $('#arrangeDone').onclick = () => set(false);
   $('#arrangeReset').onclick = () => { Object.assign(A, { nav: [], cols: ['left', 'stage', 'right'], swap: false, secs: {}, w: {} }); save(); apply(); toast('Layout back to how it came'); };
@@ -71,7 +71,7 @@ function setup() {
   document.addEventListener('dragend', () => {
     if (!drag) return;
     drag.classList.remove('dragging'); drag = null;
-    A.nav = [...nav.querySelectorAll('button')].map(b => b.dataset.view);
+    A.nav = [...nav.querySelectorAll('[data-view]')].map(b => b.dataset.view);
     for (const p of ['.right', '.left']) A.secs[p] = $$(`${p} > [data-sec]`).map(s => s.dataset.sec);
     save(); apply();
   });

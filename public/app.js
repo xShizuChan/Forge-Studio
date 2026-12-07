@@ -283,12 +283,22 @@ function addSliders() {
 $('#create').addEventListener('input', e => { // before the document's listener below, which then remembers and redraws
   const r = e.target.closest('input[data-for]'); if (r) $(`[data-k="${r.dataset.for}"]`).value = r.value;
 });
-// Long help texts (p.hint, also ones added later) show one line and a Details button that opens them in place. Hints with an
-// id are left alone: code writes those, and would wipe the button.
+// Long help texts (p.hint, also ones added later) show their first sentence whole and a Details button that brings the rest
+// in place: a sentence cut short reads as broken. Hints with an id are left alone: code writes those, and would wipe the button.
 const clampHints = () => { for (const p of $$('p.hint:not([id]):not([data-c]), .switchrow span.hint:not([id]):not([data-c])')) {
-  p.dataset.c = ''; if (p.textContent.trim().length <= 100) continue;
-  const s = document.createElement('span'); s.append(...p.childNodes);
-  p.classList.add('clamp'); p.append(s, Object.assign(document.createElement('button'), { type: 'button', className: 'hintMore', textContent: 'Details' }));
+  p.dataset.c = ''; const t = p.textContent; if (t.trim().length <= 100) continue;
+  const m = /[.!?…](?=\s)/.exec(t); if (!m || t.slice(m.index + 1).trim().length < 24) continue; // one sentence, or next to nothing after it: as it is
+  const cut = m.index + 1, h1 = document.createElement('span'), h2 = document.createElement('span'); h1.className = 'h1'; h2.className = 'h2';
+  let at = 0, split = false;
+  for (const node of [...p.childNodes]) {
+    if (split) { h2.append(node); continue; }
+    const len = node.textContent.length;
+    if (at + len < cut) { h1.append(node); at += len; continue; }
+    if (node.nodeType === 3) { h1.append(node.textContent.slice(0, cut - at)); const rest = node.textContent.slice(cut - at).replace(/^\s+/, ''); if (rest) h2.append(rest); }
+    else h1.append(node); // the sentence ends inside a link or a bold part: that whole part stays in the first sentence
+    split = true;
+  }
+  p.classList.add('clamp'); p.replaceChildren(h1, ' ', h2, Object.assign(document.createElement('button'), { type: 'button', className: 'hintMore', textContent: 'Details' }));
   p.lastChild.setAttribute('aria-expanded', 'false');
 } };
 let clampDue = false;
@@ -539,9 +549,9 @@ function setForge(up, why = 'off') {
   const el = $('#forgeStatus');
   el.className = 'status ' + (up ? 'ok' : 'bad');
   el.textContent = { on: 'Forge connected', starting: 'Forge is starting…', studio: 'Studio is not running' }[forgeState] || FORGE_TEXT[forgeInfo.state] || 'Waiting for Forge';
-  el.title = el.textContent + ': press for Forge’s settings';
+  el.title = el.textContent + ': press to start, stop or restart it, or refresh its models'; $('#forgePopState').textContent = el.textContent;
   const [text, start, log] = bannerText(why); bannerFor = forgeInfo.state;
-  $('#forgeBanner').hidden = up || bannerHid === text; $('#forgeBannerText').textContent = text; $('#bannerLog').hidden = !log; // ✕ hides it until Forge's state says something new
+  $('#forgeBanner').hidden = up || bannerHid === text || forgeInfo.state === 'off'; $('#forgeBannerText').textContent = text; $('#bannerLog').hidden = !log; // ✕ hides it until Forge's state says something new; "off" is the pill's job
   $('#styles').dataset.empty = listed ? STYLES_EMPTY : 'Waiting for Forge…';
   syncDock(); window.PromptTools?.drawChips(); // LoRA chips mark "not installed" only while Forge's list is there
   if (up && !was) pump(); // jobs that waited for Forge start now
@@ -654,8 +664,12 @@ $('#sForgePage').onclick = () => window.open(forgeInfo.url || 'http://127.0.0.1:
 $('#sForgeReveal').onclick = () => forgeOp('reveal-log');
 const showForgeCard = () => openSetting('#sForge');
 $('#bannerLog').onclick = showForgeCard;
-$('#forgeStatus').onclick = showForgeCard;
-$('#forgeStatus').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showForgeCard(); } };
+const forgeMenu = () => menuAt($('#forgeStatus'), $('#forgePop'), true);
+$('#forgeStatus').onclick = forgeMenu;
+$('#forgeStatus').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); forgeMenu(); } };
+$('#forgePop').addEventListener('toggle', e => $('#forgeStatus').setAttribute('aria-expanded', e.newState === 'open'));
+$('#forgeSettingsBtn').onclick = () => { $('#forgePop').hidePopover(); showForgeCard(); };
+$('#forgePop').addEventListener('click', e => { if (e.target.closest('#forgePower, #hdrRestart, #hdrRefresh, #sRestart')) $('#forgePop').hidePopover(); });
 async function forgeSetting(key, value, done) {
   D.settings = { ...D.settings, [key]: value }; drawForgeRun();
   try { if (await persist('settings')) toast(done); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
@@ -2332,7 +2346,7 @@ function drawBar() {
   $('#updNote').hidden = !bar; $('#updNote').dataset.tint = bar === 'forge' ? 'forge' : 'about';
   $('#updNoteText').textContent = studio ? `Update available: ${l.tag}` : bar ? 'Forge update available' : '';
   $('#updGo').hidden = studio && !upd.canPull; // a git copy with changes of its own: the notes say what to do
-  $('nav [data-view="settings"]').classList.toggle('upd', !!bar);
+  $('#settingsBtn').classList.toggle('upd', !!bar); // the gear wears a dot
 }
 async function openUpdate() {
   const l = upd.latest; if (!l) return;
@@ -2599,14 +2613,26 @@ function show(v) {
   if (!['create', 'gallery', 'settings', 'pnginfo', 'cutout', 'civitai', 'danbooru', 'extbrowse', 'learn'].includes(v)) v = 'create';
   const was = $('.view.on')?.id; if (was && was !== v) { viewScroll[was] = scrollY; try { sessionStorage.setItem('viewScroll', JSON.stringify(viewScroll)); } catch {} }
   setDrawer('');
-  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  $$('header [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  for (const g of $$('.navgroup')) { const a = g.querySelector('[data-view].on'), m = g.querySelector('.navmenu'); m.classList.toggle('on', !!a); m.firstElementChild.textContent = a ? a.textContent : m.dataset.label; }
   $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
   if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown(); if (v === 'danbooru') window.Danbooru?.shown(); if (v === 'extbrowse') window.ExtBrowse?.shown(); if (v === 'learn') window.Learn?.shown();
   store.set('view', v);
   requestAnimationFrame(() => scrollTo(0, viewScroll[v] || 0));
 }
 addEventListener('pagehide', () => { const v = $('.view.on')?.id; if (v) { viewScroll[v] = scrollY; try { sessionStorage.setItem('viewScroll', JSON.stringify(viewScroll)); } catch {} } });
-$$('nav button').forEach(b => b.onclick = () => show(b.dataset.view));
+$$('header [data-view]').forEach(b => b.onclick = () => { show(b.dataset.view); b.closest('[popover]')?.hidePopover(); });
+// The Tools and Find menus, and the Forge pill's menu: small popovers placed under their button
+function menuAt(btn, pop, right) {
+  const r = btn.getBoundingClientRect(); pop.style.top = r.bottom + 6 + 'px';
+  pop.style.left = (right ? Math.max(8, Math.min(r.right, innerWidth - 8) - (pop.offsetWidth || 240)) : Math.min(r.left, innerWidth - 8 - (pop.offsetWidth || 180))) + 'px';
+  pop.togglePopover();
+  requestAnimationFrame(() => { if (pop.matches(':popover-open')) pop.style.left = (right ? Math.max(8, Math.min(r.right, innerWidth - 8) - pop.offsetWidth) : Math.min(r.left, innerWidth - 8 - pop.offsetWidth)) + 'px'; });
+}
+for (const m of $$('.navmenu')) {
+  m.dataset.label = m.firstElementChild.textContent; const pop = m.nextElementSibling;
+  m.onclick = () => menuAt(m, pop); pop.addEventListener('toggle', e => m.setAttribute('aria-expanded', e.newState === 'open'));
+}
 // Settings tabs: one .stab on show, the last one remembered per browser (store 'stab'; in incognito only in memory).
 function setTab(t) {
   if (!$(`.stab[data-tab="${CSS.escape(t || '')}"]`)) t = 'general';
@@ -2671,7 +2697,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && document.documentElement.dataset.drawer && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setDrawer('');
   if (e.key === 'Escape' && gSelMode && $('#gallery').classList.contains('on') && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setSelMode(false);
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select')) return;
-  const k = e.key.toLowerCase(), view = /^[1-9]$/.test(k) && $$('nav button')[k - 1]?.dataset.view; // 1-9 follow the tabs
+  const k = e.key.toLowerCase(), view = /^[1-9]$/.test(k) && (k === '9' ? 'settings' : $$('nav [data-view]')[k - 1]?.dataset.view); // 1-8 follow the tabs, 9 is Settings
   let hit = true;
   if (cull && $('#lightbox').open && !$('#cullDlg').open && !$('#askDlg').open) { const b = { k: '#cullKeep', arrowup: '#cullKeep', x: '#cullReject', arrowdown: '#cullReject', delete: '#cullReject', z: '#cullUndo', backspace: '#cullUndo', arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav' }[k]; if (b) $(b).click(); else hit = false; }
   else if ($('#lightbox').open) { const b = { arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav', c: '#lbCopy', enter: '#lbFull', delete: '#lbForget' }[k]; if (b && !(k === 'enter' && e.target.closest('button, a, summary'))) $(b).click(); else hit = false; } // Enter on a focused button presses that button

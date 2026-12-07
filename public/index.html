@@ -45,6 +45,7 @@
   <symbol id="i-grip" viewBox="0 0 24 24"><path stroke-width="2.800" d="M9 6h.010M15 6h.010M9 12h.010M15 12h.010M9 18h.010M15 18h.010"/></symbol>
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10.500-10.500a2.100 2.100 0 0 0-3-3L5 17z"/><path d="M13.500 6.500l3 3"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.010M4 12h.010M4 18h.010"/></symbol>
   <symbol id="i-incog" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 6.1Q11.3 6 12 6c5 0 8.5 4.5 9.5 6a17 17 0 0 1-2.4 2.9M6.6 6.6C4.5 8 3 10 2.5 12c1 1.5 4.5 6 9.5 6 1.7 0 3.2-.5 4.5-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
@@ -55,26 +56,38 @@
   <button class="icon ghost" id="libToggle" title="Show or hide the left sidebar  ( 0 )" aria-label="Show or hide the left sidebar"><svg class="i"><use href="#i-panel"/></svg></button>
   <div class="brand"><img src="logo.png" alt="" width="26" height="26">Forge Studio</div>
   <span class="badge incog" id="incogBadge" hidden title="Nothing new is remembered. Settings → Saving &amp; privacy">Incognito</span>
+  <!-- The tabs: the three main ones, then two menus (app.js wires them; a menu button shows its open tab's name). Settings is the gear on the right. -->
   <nav>
     <button data-view="create" data-tint="create" class="on">Create</button>
     <button data-view="gallery" data-tint="gallery">Gallery</button>
-    <button data-view="pnginfo" data-tint="pnginfo" title="Read the settings stored in a picture">PNG Info</button>
-    <button data-view="cutout" data-tint="cutout" title="Remove the background from any picture, then touch it up by hand">Cutout</button>
-    <button data-view="civitai" data-tint="civitai" title="Find and download models from CivitAI">CivitAI</button>
-    <button data-view="danbooru" data-tint="danbooru" title="Browse Danbooru's pictures and send their tags or the picture to Create">Danbooru</button>
-    <button data-view="extbrowse" data-tint="extbrowse" title="Browse and install Forge extensions, switch them on or off">Extensions</button>
     <button data-view="learn" data-tint="learn" title="Short lessons: how to make pictures with Studio, with buttons that set things up for you">Learn</button>
-    <button data-view="settings" data-tint="settings">Settings</button>
+    <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="PNG Info and Cutout"><span>Tools</span><svg class="i"><use href="#i-down"/></svg></button>
+      <div class="card navpop" popover aria-label="Tools">
+        <button data-view="pnginfo" data-tint="pnginfo" title="Read the settings stored in a picture">PNG Info</button>
+        <button data-view="cutout" data-tint="cutout" title="Remove the background from any picture, then touch it up by hand">Cutout</button>
+      </div></div>
+    <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="Models, pictures and extensions from the internet"><span>Find</span><svg class="i"><use href="#i-down"/></svg></button>
+      <div class="card navpop" popover aria-label="Find">
+        <button data-view="civitai" data-tint="civitai" title="Find and download models from CivitAI">CivitAI</button>
+        <button data-view="danbooru" data-tint="danbooru" title="Browse Danbooru's pictures and send their tags or the picture to Create">Danbooru</button>
+        <button data-view="extbrowse" data-tint="extbrowse" title="Browse and install Forge extensions, switch them on or off">Extensions</button>
+      </div></div>
   </nav>
-  <span id="forgeStatus" class="status" role="button" tabindex="0" title="Forge: open its settings">connecting…</span>
-  <button class="icon ghost" id="hdrRefresh" title="Refresh: read Forge’s models, LoRAs and VAEs again (after adding files)" aria-label="Refresh Forge’s lists" disabled><svg class="i"><use href="#i-refresh"/></svg></button>
-  <button class="ghost sm" id="sRestart" hidden title="Starts Studio again, and the Forge it started. Loads Studio’s newest files after an update.">Restart Studio</button>
-  <button class="ghost sm" id="hdrRestart" title="Restart Forge (like Forge’s “Reload UI”: loads new extensions and settings)" disabled>Restart Forge</button>
-  <button class="ghost sm power" id="forgePower" disabled title="Start or stop Forge"><svg class="i"><use href="#i-power"/></svg><span>Start Forge</span></button>
+  <!-- Forge: the pill says its state; a click opens its menu (start / stop, restart, refresh the model lists, its settings) -->
+  <span id="forgeStatus" class="status" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="Forge: start, stop, restart, refresh the models">connecting…</span>
+  <div class="card forgepop" id="forgePop" popover aria-label="Forge">
+    <span class="hint" id="forgePopState"></span>
+    <button class="ghost sm power" id="forgePower" disabled title="Start or stop Forge"><svg class="i"><use href="#i-power"/></svg><span>Start Forge</span></button>
+    <button class="ghost sm" id="hdrRestart" title="Restart Forge (like Forge’s “Reload UI”: loads new extensions and settings)" disabled><svg class="i"><use href="#i-last"/></svg>Restart Forge</button>
+    <button class="ghost sm" id="hdrRefresh" title="Read Forge’s models, LoRAs and VAEs again (after adding files)" disabled><svg class="i"><use href="#i-refresh"/></svg>Refresh models and LoRAs</button>
+    <button class="ghost sm" id="sRestart" hidden title="Starts Studio again, and the Forge it started. Loads Studio’s newest files after an update."><svg class="i"><use href="#i-last"/></svg>Restart Studio</button>
+    <button class="ghost sm" id="forgeSettingsBtn"><svg class="i"><use href="#i-gear"/></svg>Forge settings…</button>
+  </div>
   <button class="icon ghost" id="arrangeBtn" aria-pressed="false" title="Arrange: move the tabs and sections around, swap the prompt and the picture, resize the panels" aria-label="Arrange the layout"><svg class="i"><use href="#i-grip"/></svg></button>
   <button class="icon ghost" id="helpBtn" title="Keyboard shortcuts  ( ? )" aria-label="Keyboard shortcuts">?</button>
   <button class="icon ghost" id="incogBtn" aria-pressed="false" aria-label="Incognito" title="Incognito: Studio remembers nothing new"><svg class="i"><use href="#i-incog"/></svg></button>
   <button class="icon ghost" id="themeBtn" popovertarget="themePop" title="Theme and colors" aria-label="Theme and colors"><svg class="i"><use href="#i-palette"/></svg></button>
+  <button class="icon ghost" id="settingsBtn" data-view="settings" data-tint="settings" title="Settings  ( 9 )" aria-label="Settings"><svg class="i"><use href="#i-gear"/></svg></button>
   <!-- Arrange (arrange.js): shown while the ⠿ switch is on -->
   <div class="arrangebar" id="arrangeBar" hidden><b>Arranging</b><span>Drag the tabs and the sections into the order you like. The arrows move the columns. The handles between the panels and under the picture resize them (any time, not only now).</span><button class="ghost sm" id="arrangeSwap" title="Prompt on the right and the picture on the left, or back">Swap prompt and picture</button><button class="ghost sm" id="arrangeReset">Reset layout</button><button class="primary sm" id="arrangeDone">Done</button></div>
 </header>
@@ -1197,7 +1210,7 @@
     <span><kbd>Ctrl</kbd><kbd>Enter</kbd></span><span>Generate</span>
     <span><kbd>Ctrl</kbd><kbd>Z</kbd></span><span>Undo a change to the prompt or settings (also the ↶ button next to Generate)</span>
     <span><kbd>Ctrl</kbd><kbd>Y</kbd></span><span>Redo (or Ctrl+Shift+Z)</span>
-    <span><kbd>1</kbd>…<kbd>9</kbd></span><span>The tabs, in the order they are in</span>
+    <span><kbd>1</kbd>…<kbd>9</kbd></span><span>The tabs in order: Create, Gallery, Learn, then the Tools and Find menus’ tabs, and 9 for Settings</span>
     <span><kbd>/</kbd></span><span>Search</span>
     <span><kbd>S</kbd></span><span>Choose a size</span>
     <span><kbd>L</kbd></span><span>Browse LoRAs</span>

@@ -892,7 +892,19 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 .more { margin-top: 12px; }
 .more summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .more summary:hover { color: var(--accent-ink); }
-#lbFile { word-break: break-all; margin-top: 12px; }
+#lbFile { word-break: break-all; margin-top: 10px; }
+.lbquiet { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+.lbquiet .row { margin-top: 6px; }
+/* Use in / Vary menus under a picture (app.js wires .menubtn): a small button with a chevron, its choices in a card below */
+.menuwrap { display: inline-flex; }
+.menuwrap[hidden] { display: none; }
+.menuwrap .libmenu > span { display: contents; } /* the Fix part of the Vary menu */
+.menuwrap .libmenu > span[hidden] { display: none; }
+.menubtn { gap: 4px; }
+.menubtn svg.i { width: 12px; height: 12px; opacity: .7; transition: transform .15s; }
+.menubtn[aria-expanded="true"] svg.i { transform: rotate(180deg); }
+.menuwrap .libmenu h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 6px 10px 2px; }
+.menuwrap .libmenu h3:first-child { margin-top: 2px; }
 
 /* ---------- Cutout (cutout.js) ---------- */
 .codrop { min-height: 200px; }

@@ -248,12 +248,12 @@
           <button class="lbnav prev" id="pvPrev" hidden aria-label="Previous picture" title="Previous picture (←)"><svg class="i"><use href="#i-left"/></svg></button>
           <button class="lbnav next" id="pvNext" hidden aria-label="Next picture" title="Next picture (→)"><svg class="i"><use href="#i-right"/></svg></button>
         </div>
+        <!-- under the picture: Use in and Vary are menus (app.js wires .menubtn), then the quick actions. The data-send / data-vary / data-fix clicks are handled on the document -->
         <div class="row between previewbar">
           <span class="hint" id="previewInfo"></span>
-          <span class="row tight sendto" id="pvSend"><span class="hint">Use in</span><button class="ghost sm" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost sm" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost sm" data-send="expand" title="Make the picture bigger by drawing more around it">Expand</button><button class="ghost sm" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost sm" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost sm" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost sm vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></span>
-          <span class="row tight sendto" id="pvVaryRow" hidden><span class="hint">Vary</span><button class="ghost sm" data-vary="subtle" title="A close copy with small changes: this picture redrawn lightly, same prompt and settings">Subtle</button><button class="ghost sm" data-vary="strong" title="The same idea redrawn freely: new pose and details, same prompt and settings">Strong</button><button class="ghost sm" data-vary="remix" title="Opens Image → Image with this picture and its settings, ready for a new prompt">Remix</button></span>
-          <span class="row tight sendto" id="pvFixRow" hidden><span class="hint">Fix</span><button class="ghost sm" data-fix="face" title="Redraws only the face in more detail, with ADetailer's Face settings. The rest of the picture stays as it is. Makes a new picture.">Face</button><button class="ghost sm" data-fix="hands" title="Redraws only the hands in more detail, with ADetailer's Hands settings. The rest of the picture stays as it is. Makes a new picture.">Hands</button></span>
           <span class="row tight">
+            <span class="menuwrap" id="pvSend"><button class="ghost sm menubtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Use this picture: as a start image, to copy its pose, or to animate it"><span>Use in</span><svg class="i"><use href="#i-down"/></svg></button><div class="card libmenu" popover aria-label="Use in"><button data-send="img2img" title="Use this picture as the start image">Image → Image</button><button data-send="inpaint" title="Fix part of this picture">Inpaint</button><button data-send="expand" title="Make the picture bigger by drawing more around it">Expand</button><button data-send="pose" title="Copy the pose of this picture">Pose</button><button data-send="video" title="Bring this picture to life (Video)">Animate</button><button data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></div></span>
+            <span class="menuwrap" id="pvVaryRow"><button class="ghost sm menubtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Redraw this picture: a little, a lot, or just the face or the hands"><span>Vary</span><svg class="i"><use href="#i-down"/></svg></button><div class="card libmenu" popover aria-label="Vary"><h3>Vary</h3><button data-vary="subtle" title="A close copy with small changes: this picture redrawn lightly, same prompt and settings">Subtle</button><button data-vary="strong" title="The same idea redrawn freely: new pose and details, same prompt and settings">Strong</button><button data-vary="remix" title="Opens Image → Image with this picture and its settings, ready for a new prompt">Remix</button><span id="pvFixRow"><h3>Fix</h3><button data-fix="face" title="Redraws only the face in more detail, with ADetailer's Face settings. The rest of the picture stays as it is. Makes a new picture.">Face</button><button data-fix="hands" title="Redraws only the hands in more detail, with ADetailer's Hands settings. The rest of the picture stays as it is. Makes a new picture.">Hands</button></span></div></span>
             <button class="primary sm" id="pvRedraw" hidden title="Your own settings and prompt come back, with this picture as the start image"></button>
             <button class="ghost sm" id="pvVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
             <button class="ghost sm" id="pvFinish" hidden title="Makes this draft again in full: same seed and settings, with the Hires fix and ADetailer it left out">Finish</button>
@@ -1288,19 +1288,23 @@
       <div class="lbhead"><div><b id="lbTitle"></b><div class="hint" id="lbMeta"></div></div>
         <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
       <p class="note" id="lbUnsaved" hidden>Not saved yet. It disappears when Studio closes.</p>
+      <!-- first row: what you do most (Save while unsaved, else Use all settings, is the primary one; app.js openLb). Then more pictures from this one; then Use in and Vary menus -->
       <div class="row">
         <button class="primary" id="lbSave" hidden><svg class="i"><use href="#i-save"/></svg>Save</button>
-        <button class="ghost" id="lbFav"></button>
+        <button class="primary" id="lbAll" title="Model, sampler, steps, CFG, seed, size, hires fix, ADetailer and the prompt">Use all settings</button>
         <button class="ghost" id="lbUse">Use prompt</button>
         <button class="ghost" id="lbSeed">Use prompt + seed</button>
-        <button class="ghost" id="lbAll" title="Model, sampler, steps, CFG, seed, size, hires fix, ADetailer and the prompt">Use all settings</button>
+        <button class="ghost" id="lbFav"></button>
+      </div>
+      <div class="row">
         <button class="ghost" id="lbVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
         <button class="ghost" id="lbUp" hidden title="A bigger copy made by Forge's upscaler. The picture stays the same, only bigger.">Upscale</button><button class="ghost" id="lbUpMore" hidden aria-label="Upscale choices" title="Pick the upscaler and how much bigger">▾</button><button class="ghost" id="lbCut" hidden title="Cuts the subject out: a new picture with a see-through background (Forge’s Rembg extension). The picture itself stays as it is.">Remove background</button><button class="ghost" id="lbCutMore" hidden aria-label="Background remover choices" title="Pick what the background remover is best at">▾</button>
         <button class="ghost" id="lbFinish" hidden title="Makes this draft again in full: same seed and settings, with the Hires fix and ADetailer it left out">Finish</button>
       </div>
-      <div class="row sendto"><span class="hint">Use in</span><button class="ghost" data-send="img2img" title="Use this picture as the start image">Image → Image</button><button class="ghost" data-send="inpaint" title="Fix part of this picture">Inpaint</button><button class="ghost" data-send="expand" title="Make the picture bigger by drawing more around it">Expand</button><button class="ghost" data-send="pose" title="Copy the pose of this picture">Pose</button><button class="ghost" data-send="video" title="Bring this picture to life (Video)">Animate</button><button class="ghost" data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="ghost vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></div>
-      <div class="row sendto" id="lbVaryRow" hidden><span class="hint">Vary</span><button class="ghost" data-vary="subtle" title="A close copy with small changes: this picture redrawn lightly, same prompt and settings">Subtle</button><button class="ghost" data-vary="strong" title="The same idea redrawn freely: new pose and details, same prompt and settings">Strong</button><button class="ghost" data-vary="remix" title="Opens Image → Image with this picture and its settings, ready for a new prompt">Remix</button></div>
-      <div class="row sendto" id="lbFixRow" hidden><span class="hint">Fix</span><button class="ghost" data-fix="face" title="Redraws only the face in more detail, with ADetailer's Face settings. The rest of the picture stays as it is. Makes a new picture.">Face</button><button class="ghost" data-fix="hands" title="Redraws only the hands in more detail, with ADetailer's Hands settings. The rest of the picture stays as it is. Makes a new picture.">Hands</button></div>
+      <div class="row">
+        <span class="menuwrap"><button class="ghost menubtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Use this picture: as a start image, to copy its pose, or to animate it"><span>Use in</span><svg class="i"><use href="#i-down"/></svg></button><div class="card libmenu" popover aria-label="Use in"><button data-send="img2img" title="Use this picture as the start image">Image → Image</button><button data-send="inpaint" title="Fix part of this picture">Inpaint</button><button data-send="expand" title="Make the picture bigger by drawing more around it">Expand</button><button data-send="pose" title="Copy the pose of this picture">Pose</button><button data-send="video" title="Bring this picture to life (Video)">Animate</button><button data-send="chain" title="Animate on from this video's last frame (next clip)" hidden>Continue</button><button class="vonly" data-send="last" title="Use as the last frame (Video: First + last frame)">Last frame</button></div></span>
+        <span class="menuwrap" id="lbVaryRow"><button class="ghost menubtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Redraw this picture: a little, a lot, or just the face or the hands"><span>Vary</span><svg class="i"><use href="#i-down"/></svg></button><div class="card libmenu" popover aria-label="Vary"><h3>Vary</h3><button data-vary="subtle" title="A close copy with small changes: this picture redrawn lightly, same prompt and settings">Subtle</button><button data-vary="strong" title="The same idea redrawn freely: new pose and details, same prompt and settings">Strong</button><button data-vary="remix" title="Opens Image → Image with this picture and its settings, ready for a new prompt">Remix</button><span id="lbFixRow"><h3>Fix</h3><button data-fix="face" title="Redraws only the face in more detail, with ADetailer's Face settings. The rest of the picture stays as it is. Makes a new picture.">Face</button><button data-fix="hands" title="Redraws only the hands in more detail, with ADetailer's Hands settings. The rest of the picture stays as it is. Makes a new picture.">Hands</button></span></div></span>
+      </div>
       <!-- a video's exports (video.js): saved next to it and listed here -->
       <div class="lbvideo" id="lbVideo" data-tint="video" hidden>
         <div class="fieldhead"><span>Export</span><span class="hint">saved next to the video</span></div>
@@ -1317,14 +1321,19 @@
       <div class="fieldhead"><span>Prompt</span><button class="mini" id="lbCopy"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
       <p id="lbPrompt" class="block"></p>
       <details class="more"><summary>All settings</summary><pre id="lbInfo" class="block"></pre><button class="mini" id="lbInfoOpen">Open in PNG Info</button></details>
-      <div class="row">
-        <button class="ghost" id="lbOpen"><svg class="i"><use href="#i-folder"/></svg>Show in folder</button>
-        <button class="ghost" id="lbBg" title="Settings → Appearance: this picture behind the page"><svg class="i"><use href="#i-image"/></svg>Use as background</button>
-        <button class="ghost" id="lbPv" title="Shows this picture on the card of a checkpoint or LoRA it was made with, in Browse">Use as preview…</button>
-        <button class="ghost danger" id="lbForget" title="Deletes the picture's file too: a saved one goes to the Recycle Bin  ( Delete )">Delete</button>
-        <button class="mini" id="lbUnlist" title="Takes it out of this gallery; the file stays in your folder">Remove from gallery only</button>
+      <!-- the quiet things, apart from the rest: the file, and deleting -->
+      <div class="lbquiet">
+        <div class="row">
+          <button class="ghost sm" id="lbOpen"><svg class="i"><use href="#i-folder"/></svg>Show in folder</button>
+          <button class="ghost sm" id="lbBg" title="Settings → Appearance: this picture behind the page"><svg class="i"><use href="#i-image"/></svg>Use as background</button>
+          <button class="ghost sm" id="lbPv" title="Shows this picture on the card of a checkpoint or LoRA it was made with, in Browse">Use as preview…</button>
+        </div>
+        <div class="row">
+          <button class="ghost sm danger" id="lbForget" title="Deletes the picture's file too: a saved one goes to the Recycle Bin  ( Delete )">Delete</button>
+          <button class="mini" id="lbUnlist" title="Takes it out of this gallery; the file stays in your folder">Remove from gallery only</button>
+        </div>
+        <p class="hint" id="lbFile"></p>
       </div>
-      <p class="hint" id="lbFile"></p>
     </div>
   </div>
   <!-- Use as preview: the models this picture was made with (app.js); inside the dialog, so it is not behind it -->

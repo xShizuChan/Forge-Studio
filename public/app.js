@@ -2006,10 +2006,10 @@ function drawLb() {
       : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
   window.Video?.drawExports(h);
   $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);
-  $('#lbSave').hidden = !uns; $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); upLabel();
+  $('#lbSave').hidden = !uns; $('#lbAll').classList.toggle('primary', !uns); $('#lbAll').classList.toggle('ghost', uns); $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); upLabel();
   $('#lbUnsaved').textContent = !h.incog ? 'Not saved yet. It disappears when Studio closes.' : uns ? 'Incognito: not saved. Deleted when Studio closes.' : 'Incognito: the file stays in your folder; the gallery forgets it when Studio closes.';
   $('#lbPrompt').textContent = h.prompt; $('#lbInfo').textContent = h.infotext || h.prompt;
-  $('#lbFile').textContent = uns ? '' : (h.file === justSaved ? 'Saved ✓ ' : '') + h.file;
+  $('#lbFile').textContent = uns ? '' : (h.file === justSaved ? 'Saved ✓ ' : '') + fileName(h.file); $('#lbFile').title = uns ? '' : h.file;
   $('#lbCount').textContent = `${lbIndex + 1} / ${lbItems.length}`;
   $('#lbPrev').hidden = $('#lbNext').hidden = $('#lbCount').hidden = lbItems.length < 2;
   $('#cullBar').hidden = $('#cullMark').hidden = !cull;
@@ -2629,9 +2629,10 @@ function menuAt(btn, pop, right) {
   pop.togglePopover();
   requestAnimationFrame(() => { if (pop.matches(':popover-open')) pop.style.left = (right ? Math.max(8, Math.min(r.right, innerWidth - 8) - pop.offsetWidth) : Math.min(r.left, innerWidth - 8 - pop.offsetWidth)) + 'px'; });
 }
-for (const m of $$('.navmenu')) {
+for (const m of $$('.navmenu, .menubtn')) { // the header's Tools and Find, and Use in / Vary under a picture
   m.dataset.label = m.firstElementChild.textContent; const pop = m.nextElementSibling;
   m.onclick = () => menuAt(m, pop); pop.addEventListener('toggle', e => m.setAttribute('aria-expanded', e.newState === 'open'));
+  if (m.classList.contains('menubtn')) pop.addEventListener('click', e => { if (e.target.closest('button')) pop.hidePopover(); }); // a choice closes the menu
 }
 // Settings tabs: one .stab on show, the last one remembered per browser (store 'stab'; in incognito only in memory).
 function setTab(t) {

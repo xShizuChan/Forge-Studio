@@ -1366,6 +1366,19 @@ function send(res, code, body, type = 'application/json') {
 }
 // Stream a file or Forge's answer; a read error or a closed tab ends that one answer, never the server.
 const stream = (from, res) => pipeline(from, res, e => { if (e && e.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Streaming stopped:', e.message); });
+// A file whole, or the part a player asks for (seeking, looping) with a 206: without this a video can't be rewound or skipped ahead
+const sendRange = (req, res, f, head) => {
+  const size = fs.statSync(f).size, r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  head = { ...head, 'accept-ranges': 'bytes' };
+  if (r && (r[1] || r[2])) {
+    const start = r[1] ? +r[1] : Math.max(0, size - +r[2]), end = r[1] && r[2] ? Math.min(+r[2], size - 1) : size - 1;
+    if (start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
+    res.writeHead(206, { ...head, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
+    return stream(fs.createReadStream(f, { start, end }), res);
+  }
+  res.writeHead(200, { ...head, 'content-length': size });
+  return stream(fs.createReadStream(f), res);
+};
 // No size limit: img2img / inpaint bodies carry the start image and mask as base64 (easily 20-40 MB).
 const readBody = req => new Promise((ok, bad) => {
   const c = []; req.on('data', x => c.push(x)); req.on('end', () => ok(Buffer.concat(c))); req.on('error', bad);
@@ -1593,17 +1606,9 @@ export const server = http.createServer(async (req, res) => {
       const priv = data.history.some(h => h.incog && filesOf(h).includes(f)); // incognito: no copy in the browser's disk cache
       // no-cache + ETag: a file name used again after a delete is a new file, so the browser must never show the old one from its cache
       const st = fs.statSync(f), size = st.size, etag = `"${size}-${Math.round(st.mtimeMs)}"`;
-      const head = { 'content-type': MEDIA[path.extname(f).toLowerCase()] || 'application/octet-stream', 'cache-control': priv ? 'no-store' : 'no-cache', 'accept-ranges': 'bytes', ...(!priv && { etag }) };
+      const head = { 'content-type': MEDIA[path.extname(f).toLowerCase()] || 'application/octet-stream', 'cache-control': priv ? 'no-store' : 'no-cache', ...(!priv && { etag }) };
       if (!priv && !req.headers.range && req.headers['if-none-match'] === etag) { res.writeHead(304, { etag, 'cache-control': 'no-cache' }); return res.end(); }
-      const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ''); // video players ask for parts (seeking, looping)
-      if (r && (r[1] || r[2])) {
-        const start = r[1] ? +r[1] : Math.max(0, size - +r[2]), end = r[1] && r[2] ? Math.min(+r[2], size - 1) : size - 1;
-        if (start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
-        res.writeHead(206, { ...head, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
-        return stream(fs.createReadStream(f, { start, end }), res);
-      }
-      res.writeHead(200, { ...head, 'content-length': size });
-      return stream(fs.createReadStream(f), res);
+      return sendRange(req, res, f, head);
     }
     if (url.pathname === '/studio/civitai/key' && req.method === 'POST') { // set or clear (empty) the CivitAI API key
       const key = String(JSON.parse(await readBody(req)).key || '').trim();
@@ -1634,7 +1639,9 @@ export const server = http.createServer(async (req, res) => {
     // static files
     const p = path.join(PUBLIC, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname));
     if (!p.startsWith(PUBLIC) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) return send(res, 404, 'Not found', 'text/plain');
-    send(res, 200, fs.readFileSync(p), TYPES[path.extname(p)] || 'application/octet-stream');
+    const type = TYPES[path.extname(p)] || 'application/octet-stream';
+    if (/^(video|audio)\//.test(type)) return sendRange(req, res, p, { 'content-type': type }); // the Learn tab's videos and narration: players seek by asking for parts
+    send(res, 200, fs.readFileSync(p), type);
   } catch (e) {
     console.error(e);
     send(res, [400, 404, 409, 413, 501].includes(e.code) ? e.code : 500, { error: e.message });

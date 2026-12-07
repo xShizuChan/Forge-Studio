@@ -1183,7 +1183,7 @@ async function run(job) {
     if (x.offline && !stopReq) queue.unshift(job); else qPaused = queue.length > 0; // stopped or skipped: not again
   } finally {
     clearInterval(poll); running = null; busy = false; curJob = '';
-    $('#bar').style.width = '0'; document.body.classList.remove('busy');
+    $('#bar').style.width = '0'; document.body.style.setProperty('--p', 0); document.body.classList.remove('busy');
     document.title = 'Forge Studio'; status(msg); if (!queue.length) announce(msg); // chime once, when the queue runs empty
     pump();
   }
@@ -1442,7 +1442,7 @@ async function progress() {
     const pct = Math.round((p.progress || 0) * 100), st = p.state || {}, ms = Date.now() - tImg, v = curWhat === 'Clip' && window.Video;
     // a clip: its frames and size, and the time left from the last clip like it (Forge's guess leaves out model loading and decoding)
     const left = (v && v.eta(ms)) ?? (p.eta_relative && (!v || st.sampling_step > 0) ? Math.round(p.eta_relative) : 0); // Forge's guess is wild while models load
-    $('#bar').style.width = pct + '%'; document.title = `${pct}% · Forge Studio`;
+    $('#bar').style.width = pct + '%'; document.body.style.setProperty('--p', pct / 100); document.title = `${pct}% · Forge Studio`; // --p: the Generate button's fill and the line under the picture
     status(`${curWhat} ${curJob} · ${v ? v.what() + ' · ' : ''}step ${st.sampling_step ?? 0}/${st.sampling_steps ?? '?'}${left ? ` · ~${dur(left * 1000)} left` : ''} · ${dur(ms)}`);
     if (p.current_image) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
   } catch {}

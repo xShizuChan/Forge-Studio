@@ -358,7 +358,9 @@ span.row { margin-top: 0; }
 .search svg { position: absolute; left: 10px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
 .search input { padding-left: 32px; }
 .badge { font-size: 12px; font-weight: 600; line-height: 1.5; padding: 1px 8px; border-radius: 99px; background: var(--warn-bg); color: var(--warn-text); }
-.note { font-size: 13px; padding: 8px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--warn-text); margin-top: 12px; }
+.note { font-size: 13px; padding: 8px 12px 8px 10px; border-radius: 10px; background: var(--soft); color: var(--accent-ink); margin-top: 12px; border-left: 3px solid var(--accent); }
+.note::before { content: "i"; display: inline-block; width: 15px; height: 15px; margin-right: 7px; border-radius: 50%; background: var(--accent); color: var(--cta-text); font: 700 10px/15px var(--display); text-align: center; vertical-align: -2px; }
+.note:is(.suggest, .checknote, .posejob, .modelnotes)::before { display: none; } /* those draw their own icon or lead with a button */
 .empty { display: grid; justify-items: center; gap: 6px; text-align: center; color: var(--muted); padding: 64px 16px; }
 .empty svg { width: 30px; height: 30px; color: var(--accent); }
 .empty b { color: var(--text); font: 600 16px var(--display); }
@@ -500,6 +502,8 @@ img.cut, .thumb.cut img { background: repeating-conic-gradient(#cfcfcf 0 25%, #f
 .dock kbd { background: rgba(255, 255, 255, .4); color: inherit; font-size: 12px; }
 /* Generate while Forge is off: not faded to 40 % (that left its words at about 3:1), but quiet: tonal, gray text, no glow */
 .dock .primary:disabled { opacity: 1; background: var(--soft); color: var(--muted); box-shadow: none; border-color: var(--line-2); }
+.busy #generate:disabled { background: linear-gradient(90deg, color-mix(in oklch, var(--accent) 38%, var(--soft)) calc(var(--p, 0) * 100%), var(--soft) 0); color: var(--accent-ink); transition: background .4s ease; }
+.busy .frame::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--p, 0) * 100%); background: var(--busy); border-radius: 0 3px 3px 0; transition: width .4s ease; }
 .dock .primary:disabled kbd { background: transparent; border: 1px solid var(--line-2); padding: 0 5px; }
 .count { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
 .count input { width: 62px; text-align: center; }
@@ -600,7 +604,7 @@ img.cut, .thumb.cut img { background: repeating-conic-gradient(#cfcfcf 0 25%, #f
 .tag { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 99px; background: var(--soft); color: var(--accent-ink); flex: none; }
 .sec.missing > .secbody { opacity: .92; filter: saturate(0); }
 .extmiss { display: none; }
-.sec.missing > .extmiss { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; padding: 8px 12px; margin-bottom: 8px; border-radius: 10px; background: var(--warn-bg); color: var(--warn-text); }
+.sec.missing > .extmiss { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; padding: 8px 12px; margin-bottom: 8px; border-radius: 10px; background: var(--soft); color: var(--accent-ink); border-left: 3px solid var(--accent); }
 .extmiss > span { flex: 1 1 180px; }
 /* Other extensions: panels made from what Forge says about an extension (extensions.js). The heading shows only with a panel. */
 #extOther > h3 { margin: 18px 0 4px; }
@@ -899,6 +903,8 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 .lbquiet .row { margin-top: 6px; }
 /* Use in / Vary menus under a picture (app.js wires .menubtn): a small button with a chevron, its choices in a card below */
 .menuwrap { display: inline-flex; }
+.menubtn, .lbquiet .ghost:not(.danger) { border-color: transparent; color: var(--muted); } /* quiet: text only until hovered */
+.menubtn:hover, .lbquiet .ghost:not(.danger):hover { color: var(--text); border-color: var(--line-2); }
 .menuwrap[hidden] { display: none; }
 .menuwrap .libmenu > span { display: contents; } /* the Fix part of the Vary menu */
 .menuwrap .libmenu > span[hidden] { display: none; }

@@ -12,6 +12,15 @@ export function filterExts(items, { query = '', tag = '', show = 'all', sort = '
     neo: (a, b) => (b.tags.includes('forge-neo') - a.tags.includes('forge-neo')) || b.stars - a.stars };
   return out.sort(by[sort] || by.neo);
 }
+// The page's sections when nothing narrows the list down: what is installed, then a few well-known ones, then the rest.
+// With a search, a kind, Installed / Not installed or another sort, it is one flat list in that order.
+export const POPULAR = ['adetailer', 'controlnet', 'dynamic-prompts', 'tagcomplete', 'rembg', 'ultimate-upscale', 'regional-prompter', 'infinite-image-browsing'];
+export function groupExts(list, f = {}) {
+  if (f.query || f.tag || (f.show && f.show !== 'all') || (f.sort && f.sort !== 'neo')) return [['', list]];
+  const pop = x => POPULAR.some(k => `${x.folder} ${x.url || ''}`.toLowerCase().includes(k));
+  const inst = list.filter(x => x.present), popular = list.filter(x => !x.present && pop(x)), rest = list.filter(x => !x.present && !pop(x));
+  return [['Installed', inst], ['Popular', popular], ['Everything else', rest]].filter(([, l]) => l.length);
+}
 // Forge's disabled list after switching one folder on or off (names as Forge has them: the folder)
 export const toggled = (disabled, folder, on) => on ? disabled.filter(d => d.toLowerCase() !== folder.toLowerCase()) : disabled.some(d => d.toLowerCase() === folder.toLowerCase()) ? disabled : [...disabled, folder];
 
@@ -27,7 +36,8 @@ function setup() {
     $$('#exShow button').forEach(b => b.classList.toggle('on', b.dataset.v === f.show));
     if (S) { const sel = $('#exTag'), had = sel.options.length > 1; if (!had) sel.insertAdjacentHTML('beforeend', Object.entries(S.tags).filter(([t]) => t !== 'installed').map(([t, d]) => `<option value="${esc(t)}" title="${esc(d)}">${esc(t === 'forge-neo' ? 'Made for Forge Neo' : t)}</option>`).join('')); sel.value = f.tag; }
   };
-  const changed = () => { store.set('extbrowse', JSON.stringify(f)); draw(); };
+  const PAGE = 40; let limit = PAGE; // cards on show; Show more adds a page
+  const changed = () => { store.set('extbrowse', JSON.stringify(f)); limit = PAGE; draw(); };
   let typing; $('#exQuery').oninput = e => { clearTimeout(typing); typing = setTimeout(() => { f.query = e.target.value.trim(); changed(); }, 200); };
   $('#exTag').onchange = e => { f.tag = e.target.value; changed(); };
   $('#exSort').onchange = e => { f.sort = e.target.value; changed(); };
@@ -45,8 +55,12 @@ function setup() {
     if (!S) return;
     const list = filterExts(S.items, f), n = S.items.filter(x => x.present).length;
     $('#exStatus').textContent = `${list.length} of ${S.items.length} extensions · ${n} installed${S.others.length ? ` · also in the folder, not in the list: ${S.others.join(', ')}` : ''}${disabled ? '' : ' · switches need Forge running'}`;
-    if (!list.length) { $('#exGrid').innerHTML = `<div class="empty">${icon('search')}<b>Nothing matches</b><span>Try fewer words, or Any kind.</span></div>`; return; }
-    $('#exGrid').innerHTML = list.map(x => {
+    if (!list.length) { $('#exGrid').innerHTML = `<div class="exgrid"><div class="empty">${icon('search')}<b>Nothing matches</b><span>Try fewer words, or Any kind.</span></div></div>`; return; }
+    let left = limit; // the first `limit` cards across the sections, then a Show more button
+    $('#exGrid').innerHTML = groupExts(list, f).map(([title, l]) => { const part = l.slice(0, Math.max(0, left)); left -= l.length; return !part.length ? '' :
+      (title ? `<h3 class="exsec">${title}<span class="hint">${l.length}</span></h3>` : '') + `<div class="exgrid">${part.map(card).join('')}</div>`; }).join('') +
+      (left < 0 ? `<div class="exmore"><button class="ghost" id="exMore">Show ${Math.min(PAGE, -left)} more · ${-left} left</button></div>` : '');
+    function card(x) {
       const i = S.items.indexOf(x), busy = S.busy === x.url, off = isOff(x);
       const state = x.present
         ? (disabled ? `<label title="${off ? 'Off: Forge skips it. Switch on, then restart Forge' : 'On. Switch off to make Forge skip it after a restart (the folder stays)'}"><span class="state">${off ? 'Off' : 'On'}</span><input type="checkbox" class="switch" data-toggle="${i}"${off ? '' : ' checked'}></label>` : `<span class="tag">Installed</span>`)
@@ -57,9 +71,10 @@ function setup() {
         `<div class="exdesc" title="${esc(x.description)}">${esc(x.description)}</div>` +
         `<div class="extags">${x.tags.map(t => `<span class="tag${t === 'forge-neo' ? ' neo' : ''}" title="${esc(S.tags[t] || '')}">${esc(t === 'forge-neo' ? 'Forge Neo' : t)}</span>`).join('')}</div>` +
         `<div class="exfoot"><span title="GitHub stars">★ ${x.stars}</span>${x.updated ? `<span title="Last change">${esc(x.updated)}</span>` : ''}${state}</div></article>`;
-    }).join('');
+    }
   }
   $('#exGrid').onclick = async e => {
+    if (e.target.closest('#exMore')) { limit += PAGE; draw(); return; }
     const b = e.target.closest('[data-install]'); if (!b) return;
     const x = S.items[+b.dataset.install];
     if (!await ask(`${x.name}: ${x.description || 'no description'}.\n\nIt is downloaded from ${x.url} into\n${S.dir}\\${x.folder}\n\nForge must restart afterward to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.`, { title: `Install ${x.name}?`, ok: 'Install' })) return;

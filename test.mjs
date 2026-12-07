@@ -15,7 +15,7 @@ import { allowedUrl, safeName, inside, sdVersion, isMature, newerOf, checkUpdate
 import { allowedUrl as dbUrl, searchFor, slimPost } from './danbooru.mjs';
 import { tagsToText, isMature as dbMature } from './public/danbooru.js';
 import { repoFrom } from './extinstall.mjs';
-import { filterExts, toggled } from './public/extbrowse.js';
+import { filterExts, toggled, groupExts } from './public/extbrowse.js';
 import { lastTags, rankRelated } from './public/suggest.js';
 import { recipeSteps, recipeLabel } from './public/recipe.js';
 import { splitSampler, applyPatch } from './public/modelnotes.js';
@@ -1022,6 +1022,9 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(filterExts(items, { sort: 'updated' }).map(x => x.name), ['Gamma', 'Beta', 'Alpha']);
   assert.deepEqual(filterExts(items, { show: 'in' }).map(x => x.name), ['Alpha']); assert.deepEqual(filterExts(items, { show: 'out', sort: 'name' }).map(x => x.name), ['Beta', 'Gamma']);
   assert.deepEqual(filterExts(items, { query: 'VIDEO' }).map(x => x.name), ['Gamma']); assert.deepEqual(filterExts(items, { tag: 'tab' }).map(x => x.name), ['Alpha']);
+  const g = groupExts([{ name: 'A', folder: 'adetailer', present: '' }, { name: 'B', folder: 'beta', present: 'beta' }, { name: 'C', folder: 'gamma', present: '' }]);
+  assert.deepEqual(g.map(([t, l]) => [t, l.map(x => x.name)]), [['Installed', ['B']], ['Popular', ['A']], ['Everything else', ['C']]], 'sections: installed, popular, the rest');
+  assert.deepEqual(groupExts([{ name: 'A', folder: 'adetailer', present: '' }], { query: 'x' }).map(([t]) => t), [''], 'a search: one flat list');
   assert.deepEqual(toggled(['a', 'B'], 'b', true), ['a']); assert.deepEqual(toggled(['a'], 'b', false), ['a', 'b']); assert.deepEqual(toggled(['a', 'b'], 'B', false), ['a', 'b'], 'not twice');
 }
 // ---- suggest.js ----

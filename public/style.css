@@ -1376,6 +1376,8 @@ header .arrangebar > span { flex: 1 1 320px; }
 .excard .exfoot label { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 13px; color: var(--ink); cursor: pointer; }
 .excard .exfoot label .state { min-width: 2.2em; text-align: right; }
 .exgrid .empty { grid-column: 1 / -1; }
+.exsec { font: 600 15px var(--display); margin: 18px 2px 10px; } .exsec:first-child { margin-top: 4px; } .exsec .hint { margin-left: 8px; font-weight: 400; }
+.exmore { display: flex; justify-content: center; margin: 16px 0 4px; }
 
 /* ---- suggested tags under the prompt (suggest.js) ---- */
 .suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }

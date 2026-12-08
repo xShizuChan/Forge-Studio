@@ -12,7 +12,7 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { setup as civitaiSetup } from './civitai.mjs';
 import { route as danbooru } from './danbooru.mjs';
-import { scan as scanModels, planRename, renameFiles } from './models.mjs';
+import { scan as scanModels, planRename, planDelete, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
 import { whoIn } from './public/cards.js';
 import { pngChunks } from './public/pnginfo.js';
@@ -980,6 +980,55 @@ async function renameModel({ rel, name }) {
   } finally { renaming = false; }
 }
 
+// ---------- delete a model file (Settings → Models): to the Recycle Bin with its sidecars, then Forge reads its lists again ----------
+// Presets, prompts and cards that name it are left alone: they show it as missing, as after a delete in Explorer.
+async function deleteModel({ rel }) {
+  const no = (msg, code = 409) => { throw Object.assign(new Error(msg), { code }); };
+  if (process.platform !== 'win32') no('The Recycle Bin is only there on Windows', 501);
+  if (making()) no('Wait until the picture is finished, then delete');
+  if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
+  if (renaming) no('Another file is being renamed or deleted: try again in a moment');
+  if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
+  renaming = true; // one file at a time, and no generation starts meanwhile
+  try {
+    const models = path.join(forgeDir(), 'models'), cache = path.join(ROOT, 'model-cache.json');
+    const p = planDelete(scanModels(models, cache, extraModelDirs()), models, rel);
+    if (!localPath(p.file)) no('That file is not on this PC: delete it where it is yourself', 400);
+    if (OWN().some(d => within(d, p.file))) no('That is one of Studio’s own files', 400);
+    // Forge idle first (a refresh waits behind its queue, and a restart would kill its job); Forge off is fine: nothing holds the file
+    const late = new Promise(r => setTimeout(r, 5000, null));
+    const st = await Promise.race([forge('GET', '/sdapi/v1/progress?skip_current_image=true'), late]).catch(() => null);
+    if (st?.state?.job_count) no('Forge is busy with a picture (maybe from its own page): wait until it is finished, then delete');
+    // the model file alone first: a file Forge holds open (a loaded GGUF) stays, and its sidecars must stay with it
+    let why = await toRecycleBin([p.file]);
+    if (fs.existsSync(p.file) && st) { // locked and Forge is on: it lets go of its model, then once more
+      await forge('POST', '/sdapi/v1/unload-checkpoint').catch(() => {});
+      await new Promise(r => setTimeout(r, 1500));
+      why = await toRecycleBin([p.file]);
+    }
+    if (why) console.error('Recycle Bin:', why);
+    if (fs.existsSync(p.file)) no(/being used by another process/i.test(why) ? 'Not deleted: the file is in use (by Forge, or a program that has it open). Close that program, then try again'
+      : `Not deleted: ${why.split(/\r?\n/)[0] || 'Windows did not move it: is the file open somewhere, or on a drive without a Recycle Bin?'}`);
+    const sideWhy = await toRecycleBin(p.sides), left = p.sides.filter(f => fs.existsSync(f)).length, warns = [];
+    if (sideWhy) console.error('Recycle Bin:', sideWhy);
+    if (left) warns.push(`${left} of the files beside it stayed (${sideWhy.split(/\r?\n/)[0]})`);
+    const key = rel.toLowerCase();
+    if (data.modelTags?.[key] !== undefined) { // your own type for it goes too
+      const tags = { ...data.modelTags }; delete tags[key]; data.modelTags = tags; data.rev.modelTags = (data.rev.modelTags || 0) + 1;
+      try { saveData(); } catch (e) { console.error('After the delete:', e.message); }
+    }
+    let restarted = false;
+    try { // Forge: read its lists again. A VAE / text encoder list is read only when Forge starts.
+      if (p.kind === 'lora') await forge('POST', '/sdapi/v1/refresh-loras');
+      else if (p.kind === 'ckpt') await forge('POST', '/sdapi/v1/refresh-checkpoints');
+      else if (forgeCtl.managed()) { await forgeCtl.restart(); restarted = true; }
+      else warns.push('Forge learns that a VAE or text encoder is gone only when it starts again: restart it');
+    } catch (e) { console.error('After the delete:', e.message); warns.push('Forge did not read its lists again: if it is running, press Read again'); }
+    const warn = warns.length ? `Deleted, but ${warns.join('. Also, ')}` : '';
+    return { ok: true, kind: p.kind, rel, file: p.file, moved: 1 + p.sides.length - left, restarted, ...(warn && { warn }), data: forPage() };
+  } finally { renaming = false; }
+}
+
 // ---------- custom background (Settings → Appearance): options in settings.background, the picture in .\backgrounds ----------
 // The server names the file; old ones are deleted. Incognito: the picture stays in memory (incog.bg), nothing is written or deleted.
 const BG_DIR = path.join(ROOT, 'backgrounds'), BG_NAME = /^bg-\d+\.(png|jpg|webp|gif)$/, BG_MAX = 15 * 2 ** 20;
@@ -1628,6 +1677,7 @@ export const server = http.createServer(async (req, res) => {
     // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path
     if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs()));
     if (url.pathname === '/studio/rename-model' && req.method === 'POST') return send(res, 200, await renameModel(JSON.parse(await readBody(req)))); // { rel, name }: rel is looked up in a fresh scan
+    if (url.pathname === '/studio/delete-model' && req.method === 'POST') return send(res, 200, await deleteModel(JSON.parse(await readBody(req)))); // { rel }: the file and its sidecars to the Recycle Bin
     if (url.pathname === '/studio/model-preview' && req.method === 'POST') return send(res, 200, await modelPreview(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/thumb') { // model preview images, only from Forge's model folders
       const f = url.searchParams.get('path');

@@ -187,6 +187,16 @@ export function planRename(cats, modelsDir, rel, name, list = fs.readdirSync) {
   const key = n => c.kind === 'ckpt' ? [...c.rel.split('/').slice(1, -1), n + ext].join('\\') : c.kind === 'lora' ? n : n + ext;
   return { kind: c.kind, from, to, rel: [...c.rel.split('/').slice(0, -1), name + ext].join('/'), was: key(stem), now: key(name), pairs };
 }
+// Delete (Settings → Models): the file and, unless a twin (foo.gguf beside foo.safetensors) shares its stem, its sidecars.
+// rel may be a full path (--ckpt-dirs / --lora-dirs). → { kind, file, sides } (the sidecars' paths).
+export function planDelete(cats, modelsDir, rel, list = fs.readdirSync) {
+  const c = typeof rel === 'string' && Object.values(cats).find(x => x.rel === rel);
+  if (!c) no('That file is not in Forge’s model folders any more. Press Read again.', 404);
+  const file = path.win32.isAbsolute(c.rel) ? path.win32.resolve(c.rel) : path.join(modelsDir, ...c.rel.split('/')), dir = path.dirname(file), base = path.basename(file);
+  const ext = EXT.exec(base)[0], stem = base.slice(0, -ext.length), names = list(dir), lower = s => s.toLowerCase();
+  const twin = names.some(n => lower(n) !== lower(base) && EXT.test(n) && lower(n.replace(EXT, '')) === lower(stem));
+  return { kind: c.kind, file, sides: twin ? [] : sidecars(names, stem).map(n => path.join(dir, n)) };
+}
 // One file under both names (a case-only rename)? Asked of the file system: JS's toLowerCase is not NTFS's (the Kelvin sign K
 // lower-cases to k, NTFS keeps them apart). An unknown file id (0, as on some drives) counts as two files.
 export function sameFile(a, b) {

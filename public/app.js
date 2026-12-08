@@ -425,14 +425,14 @@ function renderModels() {
   $('#sModelsTodo').textContent = `Needs sorting (${todo})`;
   const shown = all.filter(c => (modelsFilter === 'all' || (modelsFilter === 'todo' ? !c.arch : c.kind === modelsFilter)) && (!q || `${c.rel} ${archLabel(c.arch)} ${c.sub}`.toLowerCase().includes(q)));
   $('#sModelList').innerHTML = shown.length ? catGroups(shown.map(c => ({ value: c.rel, label: fileName(c.rel), cat: c }))).map(([h, list]) => `<h3>${esc(h)} <span class="hint">${list.length}</span></h3>` +
-    list.map(({ cat: c }) => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc(KINDS[c.kind])}${c.tag ? ' · set by you' : c.how ? ` · found by its ${c.how === 'keys' ? 'contents' : c.how}` : ''}</span></span>${catSelect(c, 'modelpick')}<button type="button" class="mini" data-rename="${esc(c.rel)}" title="Rename ${esc(fileName(c.rel))}">Rename</button></div>`).join('')).join('')
+    list.map(({ cat: c }) => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc(KINDS[c.kind])}${c.tag ? ' · set by you' : c.how ? ` · found by its ${c.how === 'keys' ? 'contents' : c.how}` : ''}</span></span>${catSelect(c, 'modelpick')}<button type="button" class="mini" data-rename="${esc(c.rel)}" title="Rename ${esc(fileName(c.rel))}">Rename</button><button type="button" class="mini danger" data-delete="${esc(c.rel)}" title="Delete ${esc(fileName(c.rel))} (Recycle Bin)">Delete</button></div>`).join('')).join('')
     : `<p class="hint">${catsKnown() ? 'Nothing matches that.' : 'The list loads once Forge is connected.'}</p>`;
 }
 $('#sModelSearch').oninput = renderModels;
 $('#sModelsSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { modelsFilter = b.dataset.v; renderModels(); } };
 $('#sModelList').onchange = e => { const s = e.target.closest('.modelpick'); if (s) setTags([[s.dataset.rel, s.value]]).then(ok => ok && toast(`${fileName(s.dataset.rel)}: ${s.value === 'skip' ? 'left unsorted' : s.value ? archLabel(s.value) : 'automatic'}`)); };
 $('#sOpenDirs').onclick = e => { const b = e.target.closest('[data-folder]'); if (b) api('/studio/open-folder', { method: 'POST', body: { key: b.dataset.folder } }).catch(x => toast(x.message, 'bad')); }; // Explorer, on the server's own path for that name
-$('#sModelList').onclick = e => { const b = e.target.closest('[data-rename]'); if (b) renameFile(b.dataset.rename); };
+$('#sModelList').onclick = e => { const b = e.target.closest('[data-rename], [data-delete]'); if (b?.dataset.rename) renameFile(b.dataset.rename); else if (b?.dataset.delete) deleteFile(b.dataset.delete); };
 // After a rename: the page's own copies follow the same way the server's did (rename.mjs), so a change made while the request ran,
 // still waiting in the save queue, is kept and then saved on top. A collection another tab also saved meanwhile (its revision moved
 // by more than the rename's one step): the server's copy, as after any 409. Your own model types: always the server's (setTags
@@ -474,6 +474,24 @@ async function renameFile(rel) {
   writeForm(f); window.Undo?.reset();
   if (r.kind === 'ckpt' || r.kind === 'lora') await loadLists().catch(() => renderModels()); else { watchForge(); renderModels(); }
   toast(`Renamed to ${fileName(r.rel)}${r.moved > 1 ? ` (and ${plural(r.moved - 1, 'file')} beside it)` : ''}`);
+  if (r.warn) toast(r.warn, 'bad');
+}
+// Delete (server.mjs deleteModel): the file and its sidecars go to the Recycle Bin; presets and cards that name it show it as missing
+async function deleteFile(rel) {
+  if (running || queue.length) return toast('Wait until the queue is empty, then delete', 'bad');
+  const c = Object.values(lists.cats).find(x => x.rel === rel); if (!c) return;
+  const base = fileName(rel), f = readForm(), mods = c.kind === 'vae' || c.kind === 'te';
+  const stem = base.replace(/\.[^.]+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const inUse = c.kind === 'lora' ? new RegExp(`<lora:${stem}:`, 'i').test(f.prompt || '') : c.kind === 'ckpt' && !!f.checkpoint && fileName(f.checkpoint) === base;
+  const msg = `Delete ${base}?\n\nIt goes to the Recycle Bin with its preview and info files (a file too big for the Recycle Bin's limit is deleted for good by Windows). Presets, saved prompts and character cards that use it will show it as missing.` +
+    (inUse ? `\n\nIt is ${c.kind === 'lora' ? 'in your prompt' : 'the checkpoint picked in Create'} right now.` : '') + (mods ? '\n\nForge restarts after this.' : '');
+  if (!await ask(msg, { title: 'Delete file', danger: true })) return;
+  renamingFile = true; let r;
+  try { r = await inOrder(() => api('/studio/delete-model', { method: 'POST', body: { rel } })); } catch (e) { return toast(e.message, 'bad'); } finally { renamingFile = false; }
+  D.modelTags = r.data.modelTags; D.rev = { ...D.rev, modelTags: r.data.rev.modelTags }; // its type tag went with it: the server's copy, as after a rename
+  if (r.kind === 'ckpt' || r.kind === 'lora') await loadLists().catch(() => {}); else watchForge();
+  lists.cats = await api('/studio/models').catch(() => lists.cats); renderModels(); // also with Forge off, when loadLists can't
+  toast(`${base} is in the Recycle Bin${r.moved > 1 ? ` (and ${plural(r.moved - 1, 'file')} beside it)` : ''}`);
   if (r.warn) toast(r.warn, 'bad');
 }
 $('#sModelScan').onclick = () => loadLists(true).then(() => toast('Model folders read again'), e => fail(e));

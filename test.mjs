@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk } from './server.mjs';
-import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, renameFiles, sameFile } from './models.mjs';
+import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
@@ -698,6 +698,11 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   code(() => plan('Lora/Mika Test.safetensors', 'taken'), 409); // its .json would land on taken.json
   code(() => plan('Lora/Mika Test.safetensors', 'other'), 409); // Lora\sub\Other: Forge names LoRAs by stem
   code(() => plan('text_encoder/qwen.safetensors', 'ae'), 409); // VAEs and text encoders share one list
+  const dl = planDelete(cats, M, 'Lora/Mika Test.safetensors');
+  assert.deepEqual([dl.kind, path.basename(dl.file), dl.sides.map(x => path.basename(x)).sort()], ['lora', 'Mika Test.safetensors', ['Mika Test.civitai.info', 'Mika Test.json', 'Mika Test.preview.png']]);
+  assert.deepEqual(planDelete(cats, M, 'Lora/twin.safetensors').sides, []); // twin.json stays: twin.gguf may need it
+  assert.equal(planDelete(cats, M, 'Stable-diffusion/sub/illu.safetensors').sides.length, 1); // its preview
+  code(() => planDelete(cats, M, 'Lora/nope.safetensors'), 404);
   code(() => plan('Lora/nope.safetensors', 'x'), 404); code(() => plan('../x.safetensors', 'x'), 404);
   code(() => plan('Lora/Mika Test.safetensors', 'Mika Test'), 400); code(() => plan('Lora/Mika Test.safetensors', 'a/b'), 400);
   code(() => planRename({ x: { kind: 'lora', rel: 'Lora/a.safetensors' } }, 'C:\\' + 'd'.repeat(100), 'Lora/a.safetensors', 'b'.repeat(150), () => ['a.safetensors', 'a.civitai.info']), 400); // path too long

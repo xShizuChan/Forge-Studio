@@ -25,7 +25,7 @@ export const WHY = {
     range: 'Euler a or DPM++ 2M for most models. Euler for Flux-type models. Keep what the model type loaded unless a model page says otherwise.' },
   scheduler: { name: 'Scheduler', what: 'How the noise level is spread over the steps. Mostly a small change in contrast and detail.',
     range: 'Karras or Automatic for SD and SDXL, Simple or Beta for Flux-type models. SGM Uniform for Lightning checkpoints.' },
-  width: { name: 'Size', what: 'The picture\'s size in pixels. Each model type has a size it was trained at; far from it you get doubled people and broken anatomy. Make it sharp afterward with Hires fix or Upscale instead of asking for a huge picture.',
+  width: { at: 'details[data-sec="size"] > summary > h2', name: 'Size', what: 'The picture\'s size in pixels. Each model type has a size it was trained at; far from it you get doubled people and broken anatomy. Make it sharp afterward with Hires fix or Upscale instead of asking for a huge picture.',
     range: '512–768 px per side for SD 1.5. About 1024 px per side (832×1216, 1216×832, 1024×1024) for SDXL, Illustrious, Anima and Flux.' },
   batch: { name: 'Batch size', what: 'How many pictures are made at the same time, in one pass. Faster per picture, but all of them share your video memory, so a batch that is too big runs out of memory.',
     range: '1 unless you have plenty of video memory. The × box next to Generate makes several one after another instead, which never runs out.' },
@@ -83,7 +83,7 @@ function setup() {
   // ---------- the "?" buttons ----------
   for (const k of Object.keys(WHY)) {
     const el = $(SEL(k)); if (!el) continue;
-    const lbl = (el.id && $(`label.lbl[for="${el.id}"]`)) || el.closest('label')?.querySelector('.lbl') || el.closest('label');
+    const lbl = (WHY[k].at && $(WHY[k].at)) || (el.id && $(`label.lbl[for="${el.id}"]`)) || el.closest('label')?.querySelector('.lbl') || el.closest('label'); // at: where the "?" goes when the field's own label has no room
     if (!lbl || lbl.querySelector('.why')) continue;
     lbl.insertAdjacentHTML('beforeend', `<button type="button" class="why" data-why="${k}" aria-label="What is ${esc(WHY[k].name)}?" title="What is this?">?</button>`);
   }

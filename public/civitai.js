@@ -163,13 +163,30 @@ function setup() {
     drawModel(); $('#cvDlg').showModal(); $('#cvdBody').scrollTop = 0;
   }
   $('#cvDlg').addEventListener('close', () => { open = null; snap(); });
+  // The big picture (1024 wide) takes a moment: the small copy the strip or card already loaded shows underneath until then.
+  function stageHtml(v) {
+    const imgs = v.images, img = imgs[pic];
+    const low = img && img.type !== 'video' && !hidden(img) ? ` style="background: url(&quot;${esc(thumb(img.url, 450))}&quot;) center / contain no-repeat"` : '';
+    return `<div class="cvstage"${low}>${img ? (img.type === 'video' ? `<video class="${hidden(img) ? 'blur' : ''}" muted loop playsinline autoplay src="${esc(img.url)}"></video>`
+        : `<img class="${hidden(img) ? 'blur' : ''}" src="${esc(thumb(img.url, 1024))}" alt="">`) + (hidden(img) ? '<span class="cvmature">Mature · click to show</span>' : '') : `<span class="cvnone">${icon('image')}No preview</span>`}` +
+      (imgs.length > 1 ? `<button class="lbnav prev" data-pic="-1" aria-label="Previous picture">${icon('left')}</button><button class="lbnav next" data-pic="1" aria-label="Next picture">${icon('right')}</button><span class="lbcount">${pic + 1} / ${imgs.length}</span>` : '') + '</div>';
+  }
+  const ahead = new Set(); // pictures asked for before they are needed (by url)
+  function preload(v) { // the next and the previous picture, so clicking on is instant
+    const n = v.images.length; if (n < 2) return;
+    for (const d of [1, -1]) { const x = v.images[(pic + d + n) % n]; if (x.type === 'video' || hidden(x) || ahead.has(x.url)) continue; ahead.add(x.url); new Image().src = thumb(x.url, 1024); }
+  }
+  function drawPic() { // another picture of the same version: only the stage and the strip change, the rest of the panel stays put
+    const v = open.versions[ver], body = $('#cvdBody'), stage = body.querySelector('.cvstage'); if (!stage) return drawModel();
+    stage.outerHTML = stageHtml(v); window.Zoom?.attach(body.querySelector('.cvstage'));
+    body.querySelectorAll('.cvstrip .thumb').forEach((b, i) => b.classList.toggle('on', i === pic)); body.querySelector(`.cvstrip .thumb.on`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    preload(v); snap();
+  }
   function drawModel() {
     const m = open, v = m.versions[ver], imgs = v.images, img = imgs[pic], body = $('#cvdBody');
     const words = v.trainedWords.flatMap(w => w.split(',')).map(w => w.trim()).filter(Boolean);
     body.innerHTML =
-      `<div class="cvstage">${img ? (img.type === 'video' ? `<video class="${hidden(img) ? 'blur' : ''}" muted loop playsinline autoplay src="${esc(img.url)}"></video>`
-        : `<img class="${hidden(img) ? 'blur' : ''}" src="${esc(thumb(img.url, 1024))}" alt="">`) + (hidden(img) ? '<span class="cvmature">Mature · click to show</span>' : '') : `<span class="cvnone">${icon('image')}No preview</span>`}` +
-      (imgs.length > 1 ? `<button class="lbnav prev" data-pic="-1" aria-label="Previous picture">${icon('left')}</button><button class="lbnav next" data-pic="1" aria-label="Next picture">${icon('right')}</button><span class="lbcount">${pic + 1} / ${imgs.length}</span>` : '') + '</div>' +
+      stageHtml(v) +
       (imgs.length > 1 ? `<div class="strip cvstrip">${imgs.map((x, i) => `<button class="thumb${i === pic ? ' on' : ''}" data-goto="${i}" aria-label="Picture ${i + 1}">${x.type === 'video' ? `<span class="cvnone">▶</span>` : `<img loading="lazy" class="${hidden(x) ? 'blur' : ''}" src="${esc(thumb(x.url, 160))}" alt="">`}</button>`).join('')}</div>` : '') +
       `<div class="cvmeta"><span class="tag">${esc(v.baseModel || '?')}</span>${v.paid ? `<span class="tag pay" title="${esc(payNote(v))}">${v.paid === 'paid' ? 'Paid' : 'Early access'}</span>` : ''}<span class="hint">${icon('save')}${fmtN(m.stats.downloads)} downloads · ${icon('heart')}${fmtN(m.stats.likes)}</span>${m.tags.slice(0, 8).map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` +
       (m.versions.length > 1 ? `<span class="lbl">Version</span><select id="cvdVer">${m.versions.map((x, i) => `<option value="${i}"${i === ver ? ' selected' : ''}>${esc(x.name)} · ${esc(x.baseModel)}${x.files.some(f => f.installed) ? ' · installed' : ''}${x.paid === 'paid' ? ' · paid' : x.paid ? ' · early access' : ''}</option>`).join('')}</select>` : '') +
@@ -182,7 +199,7 @@ function setup() {
     if (v.description) $('#cvdVerDesc').append(safeHtml(v.description));
     if (m.description) $('#cvdDesc').append(safeHtml(m.description));
     window.Zoom?.attach(body.querySelector('.cvstage'));
-    example(v); if (open) snap();
+    preload(v); example(v); if (open) snap();
   }
   // What a version costs on CivitAI, in words (empty when it is free)
   const payNote = v => v.paid === 'paid' ? 'Paid: needs Buzz on CivitAI. Buy it there first, with the account whose API key is in Settings'
@@ -212,8 +229,8 @@ function setup() {
   $('#cvdBody').addEventListener('click', e => {
     const t = e.target, v = open.versions[ver];
     const step = t.closest('[data-pic]'), go = t.closest('[data-goto]');
-    if (step || go) { pic = go ? +go.dataset.goto : (pic + +step.dataset.pic + v.images.length) % v.images.length; return drawModel(); }
-    if (t.closest('.cvstage') && !t.closest('button') && v.images[pic] && hidden(v.images[pic])) { revealed.add(v.images[pic].url); return drawModel(); }
+    if (step || go) { pic = go ? +go.dataset.goto : (pic + +step.dataset.pic + v.images.length) % v.images.length; return drawPic(); }
+    if (t.closest('.cvstage') && !t.closest('button') && v.images[pic] && hidden(v.images[pic])) { revealed.add(v.images[pic].url); return drawPic(); }
     const w = t.closest('[data-word]'); if (w) return copy(w.dataset.word, 'Trigger word');
     const words = v.trainedWords.flatMap(x => x.split(',')).map(x => x.trim()).filter(Boolean).join(', ');
     if (t.closest('#cvdCopyWords')) return copy(words, 'Trigger words');
@@ -221,7 +238,7 @@ function setup() {
     if (t.closest('#cvdUsePrompt')) { const m = $('#cvdEx')._meta; window.Undo?.mark('Used a CivitAI example prompt'); writeForm({ prompt: m.prompt, ...(m.negativePrompt !== undefined && { negative: m.negativePrompt }) }); $('#cvDlg').close(); show('create'); return landed('#prompt', 'Prompt loaded'); }
     const dl = t.closest('[data-dl]'); if (dl) download(open, v, v.files.find(x => x.id === +dl.dataset.dl), dl);
   });
-  addEventListener('keydown', e => { if ($('#cvDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest('input, select, textarea')) { const n = open.versions[ver].images.length; if (n > 1) { pic = (pic + (e.key === 'ArrowLeft' ? -1 : 1) + n) % n; drawModel(); } } });
+  addEventListener('keydown', e => { if ($('#cvDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest('input, select, textarea')) { const n = open.versions[ver].images.length; if (n > 1) { pic = (pic + (e.key === 'ArrowLeft' ? -1 : 1) + n) % n; drawPic(); } } });
 
   // ---------- downloads ----------
   let jobs = [], polling = null, announced = new Set();

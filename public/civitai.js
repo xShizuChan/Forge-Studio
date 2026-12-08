@@ -91,6 +91,11 @@ function setup() {
   };
 
   // ---------- the grid ----------
+  // The server marks the kept models again (what is on disk now); the flags change in place, so the open one stays open.
+  const refreshHave = () => api('/studio/civitai/have', { method: 'POST', body: items }).then(r => {
+    for (const m of r) { const it = items.find(x => x.id === m.id); if (!it) continue; it.installed = m.installed; it.versions.forEach((v, i) => v.files.forEach((fl, j) => { fl.installed = !!m.versions[i]?.files[j]?.installed; })); }
+    draw(); if (open) drawModel(); snap();
+  }).catch(() => {});
   async function load(reset) {
     if (loading && !reset) return;
     const my = ++seq; loading = true;
@@ -301,6 +306,7 @@ function setup() {
       if (s?.key === key() && Array.isArray(s.items) && s.items.length) { // back where you were
         items = s.items; next = s.next || null; draw(); $('#cvMore').hidden = !next;
         const m = s.open && items.find(x => x.id === s.open); if (m) { openModel(m); if (m.versions[s.ver]) { ver = s.ver; pic = Math.min(s.pic || 0, Math.max(0, m.versions[ver].images.length - 1)); drawModel(); } }
+        refreshHave(); // the kept "Installed" marks may be stale: a file deleted or downloaded since
       } else load(true);
     },
   };

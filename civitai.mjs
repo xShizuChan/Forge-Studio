@@ -170,9 +170,11 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
     };
     const dir = forgeDir();
     [...new Set(Object.values(FOLDERS))].forEach(sub => walk(dirOf(sub), 0));
-    try { for (const m of await forge('GET', '/sdapi/v1/sd-models')) if (m.sha256) shas.add(m.sha256.toUpperCase()); } catch {} // Forge offline: names only
+    try { for (const m of await forge('GET', '/sdapi/v1/sd-models')) if (m.sha256 && (!m.filename || fs.existsSync(m.filename))) shas.add(m.sha256.toUpperCase()); } catch {} // Forge offline: names only; a file Forge still lists but that is gone (deleted before its list was read again) doesn't count
     return disk = { at: Date.now(), dir, names, shas };
   }
+  // The page's kept models, marked again (after a delete or a download the flags it kept may be stale)
+  const remark = (m, have) => { for (const v of m.versions || []) for (const f of v.files || []) f.installed = have.names.has((safeName(f.name, m.type) || '').toLowerCase()) || !!(f.sha256 && have.shas.has(String(f.sha256).toUpperCase())); m.installed = (m.versions || []).some(v => (v.files || []).some(f => f.installed)); return m; };
 
   // Only what the page shows, with mature pictures left out unless asked for, and each file marked if it's on disk.
   const slimImg = i => ({ url: i.url, type: i.type, nsfwLevel: i.nsfwLevel, w: i.width, h: i.height });
@@ -319,6 +321,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
   // ---------- routes under /studio/civitai/ ----------
   const PARAMS = { query: 1, types: 1, baseModels: 1, sort: 1, period: 1, cursor: 1 };
   route.busy = () => !!busy; // server.mjs: no rename while files are being read
+  route.forget = () => { disk = null; }; // server.mjs: a model file was deleted or renamed, so the disk scan is stale
   return route;
   async function route(url, req, body) {
     const p = url.pathname.slice('/studio/civitai/'.length);
@@ -349,6 +352,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       return { images: (v.images || []).filter(i => mature || !isMature(i)).map(i => ({ ...slimImg(i), meta: i.meta || null })) };
     }
     if (p === 'enums') return cached(`${API}enums`, 864e5);
+    if (p === 'have' && req.method === 'POST') { const have = await installed(), list = JSON.parse(body); return (Array.isArray(list) ? list : []).filter(m => m && typeof m === 'object').map(m => remark(m, have)); }
     if (p === 'notes') { // a checkpoint by its hash (modelnotes.js); null when CivitAI has no such file
       const h = String(url.searchParams.get('hash') || '').replace(/[^0-9a-f]/gi, ''); if (h.length < 8) return { none: true };
       try { return notesFrom(await cached(`${API}model-versions/by-hash/${h}`, 864e5)) || { none: true }; } catch (e) { if (/\b404\b|not found/i.test(e.message)) return { none: true }; throw e; }

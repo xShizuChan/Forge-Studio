@@ -945,6 +945,7 @@ async function renameModel({ rel, name }) {
       move();
     }
     // the files have moved: from here on nothing undoes that. Studio's own collections follow (no await until saved).
+    civitai.forget();
     const r = { kind: p.kind, was: p.was, now: p.now }, changed = [];
     for (const k of MODEL_KEYS) {
       const v = data[k] === undefined ? undefined : renameIn(data[k], r);
@@ -1012,6 +1013,7 @@ async function deleteModel({ rel }) {
     const sideWhy = await toRecycleBin(p.sides), left = p.sides.filter(f => fs.existsSync(f)).length, warns = [];
     if (sideWhy) console.error('Recycle Bin:', sideWhy);
     if (left) warns.push(`${left} of the files beside it stayed (${sideWhy.split(/\r?\n/)[0]})`);
+    civitai.forget(); // the CivitAI tab's "Installed" marks: read the folders again
     const key = rel.toLowerCase();
     if (data.modelTags?.[key] !== undefined) { // your own type for it goes too
       const tags = { ...data.modelTags }; delete tags[key]; data.modelTags = tags; data.rev.modelTags = (data.rev.modelTags || 0) + 1;

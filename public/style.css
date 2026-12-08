@@ -993,6 +993,9 @@ button.chip:hover { border-color: var(--accent); background: var(--soft); }
 .cvnone svg { width: 24px; height: 24px; }
 .cvbadges { position: absolute; left: 8px; top: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 4px; pointer-events: none; }
 .cvbadges .tag { background: rgba(20, 8, 14, .6); color: #fff; backdrop-filter: blur(6px); text-transform: none; letter-spacing: 0; font-size: 12px; }
+.tag.pay { background: var(--warn-bg); color: var(--warn-text); } /* costs Buzz on CivitAI: early access or paid */
+.cvbadges .tag.pay { background: rgba(176, 96, 0, .82); color: #fff; }
+.cvfile .hint.pay { color: var(--warn-text); background: var(--warn-bg); border-radius: 6px; padding: 2px 6px; margin-top: 4px; width: fit-content; }
 .cvhave { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 650; padding: 2px 9px; border-radius: 99px; background: var(--ok); color: #fff; }
 .cvhave svg { width: 12px; height: 12px; stroke-width: 2.6; }
 .cvthumb:has(.cvhave) .cvplay { bottom: 34px; }

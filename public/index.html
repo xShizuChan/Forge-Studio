@@ -707,6 +707,8 @@
       <button class="cvpick" id="cvBaseBtn" popovertarget="cvBasePop" aria-haspopup="true" title="Select one or more base models"><span>Any base model</span><svg class="i"><use href="#i-down"/></svg></button>
       <select id="cvSort" aria-label="Sort"><option value="Hot" title="What is popular on CivitAI right now">Hot</option><option>Highest Rated</option><option>Most Downloaded</option><option>Newest</option><option>Most Liked</option></select>
       <select id="cvPeriod" aria-label="Time period"><option value="AllTime">All time</option><option value="Year">This year</option><option value="Month">This month</option><option value="Week">This week</option><option value="Day">Today</option></select>
+      <select id="cvAvail" aria-label="Cost" title="Early access and paid versions need Buzz on CivitAI. Early access turns free later"><option value="">Free and paid</option><option value="free">Free only</option><option value="early">Early access only</option></select>
+      <select id="cvCkpt" aria-label="Checkpoint kind" hidden><option value="">Trained and merges</option><option value="Trained">Trained</option><option value="Merge">Merges</option></select>
       <div class="seg" id="cvNsfw" title="SFW: no mature pictures. NSFW: everything, blurred until you click"><button data-v="sfw">SFW</button><button data-v="all">NSFW</button></div>
       <label class="cvblur" id="cvBlurRow" title="On: mature pictures stay blurred until you click them. Off: they are shown as they are. Saved in Settings." hidden>Blur mature previews<input type="checkbox" class="switch" id="cvBlur" checked></label>
     </div>

@@ -29,6 +29,14 @@ export function allowedUrl(u) {
   } catch { return false; }
 }
 // A file name that is safe on Windows: no folders, no reserved characters or names, a model (or wildcard) extension, not too long.
+// Is this CivitAI file on disk? have = installed(): names Map(lower-case file name → bytes), shas Set(upper-case sha256).
+// By hash when either side has one; else by name, and then only when the size agrees too (many CivitAI files share names like Checkpoint.safetensors).
+export function onDisk(have, f, type) {
+  const sha = (f.sha256 || f.hashes?.SHA256 || '').toUpperCase(); if (sha && have.shas.has(sha)) return true;
+  const n = (safeName(f.name, type) || '').toLowerCase(); if (!have.names.has(n)) return false;
+  const want = (f.sizeKB || 0) * 1024, got = have.names.get(n) || 0;
+  return !want || !got || Math.abs(got - want) <= Math.max(want * 0.01, 2048);
+}
 export function safeName(name, type) {
   let n = String(name || '').split(/[\\/]/).pop().normalize('NFC').replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim();
   const ext = path.extname(n).toLowerCase();
@@ -156,15 +164,15 @@ export function notesFrom(v) {
 export function setup({ forgeDir, forge, getKey, listModels = async () => [], canAuto = () => false, incognito = () => false, cacheFile }) {
   const dirOf = sub => sub === 'wildcards' ? path.join(forgeDir(), 'extensions', 'sd-dynamic-prompts', 'wildcards') : path.join(forgeDir(), 'models', sub);
   let disk = null;
-  async function installed() { // { names: Set(lower-case file names), shas: Set(upper-case sha256) }; .part files never count
+  async function installed() { // { names: Map(lower-case file name → bytes), shas: Set(upper-case sha256) }; .part files never count
     if (disk && Date.now() - disk.at < 30e3 && disk.dir === forgeDir()) return disk;
-    const names = new Set(), shas = new Set();
+    const names = new Map(), shas = new Set();
     const walk = (dir, depth) => {
       let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const e of list) {
         if (e.isDirectory()) { if (depth < 3) walk(path.join(dir, e.name), depth + 1); continue; }
         const ext = path.extname(e.name).toLowerCase();
-        if (MODEL_EXTS.includes(ext) || ext === '.zip') names.add(e.name.toLowerCase());
+        if (MODEL_EXTS.includes(ext) || ext === '.zip') { let size = 0; try { size = fs.statSync(path.join(dir, e.name)).size; } catch {} names.set(e.name.toLowerCase(), size); }
         else if (ext === '.json') try { const j = JSON.parse(fs.readFileSync(path.join(dir, e.name), 'utf8')); if (j?.civitai?.sha256) shas.add(String(j.civitai.sha256).toUpperCase()); } catch {}
       }
     };
@@ -174,18 +182,18 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
     return disk = { at: Date.now(), dir, names, shas };
   }
   // The page's kept models, marked again (after a delete or a download the flags it kept may be stale)
-  const remark = (m, have) => { for (const v of m.versions || []) for (const f of v.files || []) f.installed = have.names.has((safeName(f.name, m.type) || '').toLowerCase()) || !!(f.sha256 && have.shas.has(String(f.sha256).toUpperCase())); m.installed = (m.versions || []).some(v => (v.files || []).some(f => f.installed)); return m; };
+  const remark = (m, have) => { for (const v of m.versions || []) for (const f of v.files || []) f.installed = onDisk(have, f, m.type); m.installed = (m.versions || []).some(v => (v.files || []).some(f => f.installed)); return m; };
 
   // Only what the page shows, with mature pictures left out unless asked for, and each file marked if it's on disk.
   const slimImg = i => ({ url: i.url, type: i.type, nsfwLevel: i.nsfwLevel, w: i.width, h: i.height });
   function slim(m, mature, have) {
-    const isIn = f => have.names.has((safeName(f.name, m.type) || '').toLowerCase()) || (f.hashes?.SHA256 && have.shas.has(f.hashes.SHA256.toUpperCase()));
     const versions = (m.modelVersions || []).map(v => ({
       id: v.id, name: v.name, baseModel: v.baseModel, publishedAt: v.publishedAt, trainedWords: v.trainedWords || [], description: v.description || '',
       downloads: v.stats?.downloadCount || 0,
+      paid: v.paidAccess?.permanent ? 'paid' : v.paidAccess ? 'early' : '', paidUntil: (!v.paidAccess?.permanent && v.paidAccess?.endsAt) || null, // CivitAI: Buzz needed; early access turns free at paidUntil
       images: (v.images || []).filter(i => mature || !isMature(i)).map(slimImg),
       files: (v.files || []).filter(f => safeName(f.name, m.type)).map(f => ({ id: f.id, name: f.name, sizeKB: f.sizeKB, type: f.type, primary: !!f.primary,
-        format: f.metadata?.format, fp: f.metadata?.fp, size: f.metadata?.size, sha256: f.hashes?.SHA256 || '', installed: !!isIn(f),
+        format: f.metadata?.format, fp: f.metadata?.fp, size: f.metadata?.size, sha256: f.hashes?.SHA256 || '', installed: onDisk(have, f, m.type),
         scan: f.virusScanResult === 'Danger' || f.pickleScanResult === 'Danger' ? 'danger' : '' })),
     }));
     return { id: m.id, name: m.name, type: m.type, nsfw: !!m.nsfw, creator: m.creator?.username || '', tags: m.tags || [], description: m.description || '',
@@ -230,7 +238,8 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       out = fs.createWriteStream(j.part, { flags: 'wx' }); // fails if a .part of that name exists already (never touch it)
       await new Promise((ok, bad) => { out.once('open', ok); out.once('error', bad); }); mine = true;
       const res = await get(j.url, getKey()); j.res = res;
-      if (res.statusCode === 401 || res.statusCode === 403) throw new Error('CivitAI wants an API key for this download: add yours in Settings');
+      if (res.statusCode === 401 || res.statusCode === 403) throw new Error(j.v.paidAccess ? 'CivitAI says no: this version costs Buzz there (early access or paid). Buy it on CivitAI with the account whose API key is in Settings, then try again'
+        : 'CivitAI wants an API key for this download: add yours in Settings');
       if (res.statusCode >= 400) throw new Error(`CivitAI ${res.statusCode}`);
       if (/text\/html|application\/json/.test(res.headers['content-type'] || '')) throw new Error('CivitAI sent a page instead of the file (log in or add an API key in Settings)');
       const expect = +res.headers['content-length'] || 0; j.total = expect || j.total;
@@ -319,7 +328,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
   }
 
   // ---------- routes under /studio/civitai/ ----------
-  const PARAMS = { query: 1, types: 1, baseModels: 1, sort: 1, period: 1, cursor: 1 };
+  const PARAMS = { query: 1, types: 1, baseModels: 1, sort: 1, period: 1, cursor: 1, checkpointType: 1 };
   route.busy = () => !!busy; // server.mjs: no rename while files are being read
   route.forget = () => { disk = null; }; // server.mjs: a model file was deleted or renamed, so the disk scan is stale
   return route;
@@ -344,8 +353,9 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       const q = new URLSearchParams({ limit: '24' }), mature = url.searchParams.get('mature') === '1';
       for (const [k, val] of url.searchParams) if (PARAMS[k] && val) for (const v of k === 'types' ? val.split(',') : [val]) q.append(k, v.trim().slice(0, 200)); // CivitAI wants types repeated
       q.set('nsfw', String(mature));
+      const avail = url.searchParams.get('avail'); if (avail === 'early') q.set('earlyAccess', 'true'); // CivitAI filters early access itself; "free" it can't, so that is done here
       const [r, have] = await Promise.all([cached(`${API}models?${q}`), installed()]);
-      return { items: (r.items || []).filter(m => mature || !m.nsfw).map(m => slim(m, mature, have)), next: r.metadata?.nextCursor || null };
+      return { items: (r.items || []).filter(m => (mature || !m.nsfw) && !(avail === 'free' && m.hasActivePaidAccess)).map(m => slim(m, mature, have)), next: r.metadata?.nextCursor || null };
     }
     if (/^version\/\d+$/.test(p)) { // the example settings of a version's preview pictures
       const v = await cached(`${API}model-versions/${p.split('/')[1]}`), mature = url.searchParams.get('mature') === '1';

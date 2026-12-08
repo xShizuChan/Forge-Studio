@@ -211,7 +211,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
   const view = j => ({ id: j.id, name: j.name, model: j.model, folder: j.folder, note: j.note, state: j.state, got: j.got, total: j.total, speed: j.speed, error: j.error, file: j.file });
   function pump() { for (const j of jobs.values()) if (j.state === 'waiting' && running() < MAX) run(j); }
 
-  async function start({ versionId, fileId, mature }) {
+  async function start({ versionId, fileId, mature, saveAs }) {
     versionId = Number(versionId); fileId = Number(fileId);
     if (!(versionId > 0) || !(fileId > 0)) throw new Error('Pick a file');
     // Ask CivitAI again rather than trusting the page: the type, file name, size and hash come from CivitAI itself.
@@ -221,7 +221,9 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
     const sub = f.type === 'VAE' ? 'VAE' : FOLDERS[v.model?.type];
     if (!sub) throw new Error(`Studio can't put a ${v.model?.type || 'file of this type'} into Forge`);
     const wild = sub === 'wildcards';
-    const name = safeName(f.name, v.model?.type); if (!name) throw new Error(wild ? 'That is not a wildcard file (.txt, .yaml, .zip…)' : 'That file is not a model file (.safetensors, .ckpt…)');
+    const ext = path.extname(f.name), stem = saveAs ? String(saveAs).trim().replace(new RegExp(ext.replace(/\./g, '\\.') + '$', 'i'), '') : '';
+    if (saveAs && !stem.trim()) throw Object.assign(new Error('Give the file a name'), { code: 400 });
+    const name = safeName(stem ? stem + ext : f.name, v.model?.type); if (!name) throw new Error(wild ? 'That is not a wildcard file (.txt, .yaml, .zip…)' : 'That file is not a model file (.safetensors, .ckpt…)');
     const dir = dirOf(sub), dest = path.join(dir, name);
     if (!inside(forgeDir(), dir) || !inside(dir, dest)) throw new Error('Bad file name');
     if (wild && !fs.existsSync(path.dirname(dir))) throw new Error('Install the Dynamic Prompts extension in Forge first');

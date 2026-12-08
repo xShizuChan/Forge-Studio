@@ -214,7 +214,7 @@ function setup() {
     const job = jobs.find(j => j.name === fl.name && ['waiting', 'downloading'].includes(j.state));
     return `<div class="cvfile"><span><b>${esc(fl.name)}</b><span class="hint">${esc(what)}${what ? ' · ' : ''}${fmtSize(fl.sizeKB)}${fl.primary ? ' · main file' : ''}</span>${v.paid && !fl.installed ? `<span class="hint pay">${esc(payNote(v))}</span>` : ''}</span>` +
       (fl.installed ? `<span class="ok">${icon('check')}Installed</span>` : job ? `<span class="hint">${job.state === 'waiting' ? 'Waiting…' : 'Downloading…'}</span>`
-        : why ? `<span class="hint">${esc(why)}</span>` : `<button class="primary sm" data-dl="${fl.id}">${icon('save')}Download</button>`) + '</div>';
+        : why ? `<span class="hint">${esc(why)}</span>` : `<button class="primary sm" data-dl="${fl.id}">${icon('save')}Download</button><button class="ghost sm" data-saveas="${fl.id}" title="Download it under a name you pick">Save as…</button>`) + '</div>';
   }
   // example settings from the version's first picture that has them
   async function example(v) {
@@ -241,16 +241,27 @@ function setup() {
     if (t.closest('#cvdAddWords')) { const p = $('#prompt'); p.selectionStart = p.selectionEnd = p.value.length; insertAt(p, (p.value.trim() && !/[,\s]$/.test(p.value) ? ', ' : '') + words); return landed('#prompt', 'Trigger words added to the prompt'); } // the model stays open: a green toast
     if (t.closest('#cvdUsePrompt')) { const m = $('#cvdEx')._meta; window.Undo?.mark('Used a CivitAI example prompt'); writeForm({ prompt: m.prompt, ...(m.negativePrompt !== undefined && { negative: m.negativePrompt }) }); $('#cvDlg').close(); show('create'); return landed('#prompt', 'Prompt loaded'); }
     const dl = t.closest('[data-dl]'); if (dl) download(open, v, v.files.find(x => x.id === +dl.dataset.dl), dl);
+    const sa = t.closest('[data-saveas]'); if (sa) { const fl = v.files.find(x => x.id === +sa.dataset.saveas); askName(open, v, fl, `Save ${fl.name} in Forge as: (the ending stays as it is)`).then(n => { if (n) download(open, v, fl, sa, n); }); }
   });
   addEventListener('keydown', e => { if ($('#cvDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest('input, select, textarea')) { const n = open.versions[ver].images.length; if (n > 1) { pic = (pic + (e.key === 'ArrowLeft' ? -1 : 1) + n) % n; drawPic(); } } });
 
   // ---------- downloads ----------
   let jobs = [], polling = null, announced = new Set();
-  async function download(m, v, fl, btn) {
-    if (fl.sizeKB > 1048576 && !await ask(`${fl.name} is ${fmtSize(fl.sizeKB)}. Download it into Forge's ${m.folder || 'VAE'} folder?`, { title: 'Big download', ok: 'Download' })) return;
+  // A name to suggest when the file's own name won't do (many are just "Checkpoint.safetensors"): the model's name, the version's when there are several
+  const suggestName = (m, v, fl) => `${m.name}${m.versions.length > 1 ? ' ' + v.name : ''}`.replace(/[<>:"|?*\\/]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) + (fl.name.match(/\.[^.]+$/)?.[0] || '');
+  async function askName(m, v, fl, message) {
+    const n = await ask(message, { title: 'Save as', input: true, value: suggestName(m, v, fl), ok: 'Download', max: 150 });
+    return n && n.trim() ? n.trim() : null;
+  }
+  async function download(m, v, fl, btn, saveAs = '') {
+    if (!saveAs && fl.sizeKB > 1048576 && !await ask(`${fl.name} is ${fmtSize(fl.sizeKB)}. Download it into Forge's ${m.folder || 'VAE'} folder?`, { title: 'Big download', ok: 'Download' })) return;
     btn.disabled = true;
-    try { await api('/studio/civitai/download', { method: 'POST', body: { versionId: v.id, fileId: fl.id, mature: f.mature } }); toast(`Downloading ${fl.name}`); trayHidden = false; tray(false); poll(); }
-    catch (e) { btn.disabled = false; toast(e.message, 'bad'); }
+    try { await api('/studio/civitai/download', { method: 'POST', body: { versionId: v.id, fileId: fl.id, mature: f.mature, saveAs } }); toast(`Downloading ${saveAs || fl.name}`); trayHidden = false; tray(false); poll(); }
+    catch (e) {
+      btn.disabled = false;
+      if (e.status === 409) { const n = await askName(m, v, fl, `${e.message}. Save this one under another name? The ending stays as it is.`); if (n) return download(m, v, fl, btn, n); return; }
+      toast(e.message, 'bad');
+    }
   }
   let trayHidden = false;
   $('#cvTrayHide').onclick = () => { trayHidden = true; tray(false); };
@@ -281,7 +292,7 @@ function setup() {
       `<div class="cvbar"><i style="width:${j.state === 'done' ? 100 : pct.toFixed(1)}%"></i></div>` +
       `<span class="hint">${{ waiting: 'Waiting for a free slot…', downloading: `${fmtSize(j.got / 1024)}${j.total ? ` of ${fmtSize(j.total / 1024)}` : ''}${j.speed ? ` · ${fmtSize(j.speed / 1024)}/s` : ''}`,
         done: `Installed in ${esc(j.folder)}${j.note ? ' · ' + esc(j.note) : ''}`, failed: esc(j.error || 'Failed'), canceled: 'Canceled' }[j.state]}</span></div>`); }).join('');
-    if ($('#cvDlg').open) for (const b of $$('#cvdBody [data-dl]')) b.disabled = jobs.some(j => j.name === open.versions[ver].files.find(x => x.id === +b.dataset.dl)?.name && ['waiting', 'downloading'].includes(j.state));
+    if ($('#cvDlg').open) for (const b of $$('#cvdBody [data-dl], #cvdBody [data-saveas]')) b.disabled = jobs.some(j => j.name === open.versions[ver].files.find(x => x.id === +(b.dataset.dl || b.dataset.saveas))?.name && ['waiting', 'downloading'].includes(j.state));
   }
   $('#cvJobs').onclick = async e => { const b = e.target.closest('[data-cancel]'); if (!b) return; await api('/studio/civitai/cancel', { method: 'POST', body: { id: +b.dataset.cancel } }).catch(err => toast(err.message, 'bad')); poll(); };
 

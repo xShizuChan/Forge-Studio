@@ -37,6 +37,10 @@ export function onDisk(have, f, type) {
   const want = (f.sizeKB || 0) * 1024, got = have.names.get(n) || 0;
   return !want || !got || Math.abs(got - want) <= Math.max(want * 0.01, 2048);
 }
+// CivitAI's license flags, in one shape: allowCommercialUse comes as an array or as "{Image,RentCivit}".
+export const license = m => { const c = Array.isArray(m.allowCommercialUse) ? m.allowCommercialUse : String(m.allowCommercialUse || '').replace(/[{}]/g, '').split(',').map(s => s.trim()).filter(Boolean);
+  return { credit: !m.allowNoCredit, merge: !!m.allowDerivatives, sameLicense: !m.allowDifferentLicense, images: c.includes('Image'), sell: c.some(x => ['Rent', 'RentCivit', 'Sell'].includes(x)) }; };
+export const LICENSE_FILTERS = { images: l => l.images, sell: l => l.sell, nocredit: l => !l.credit, merge: l => l.merge }; // what the License select offers
 export function safeName(name, type) {
   let n = String(name || '').split(/[\\/]/).pop().normalize('NFC').replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim();
   const ext = path.extname(n).toLowerCase();
@@ -196,7 +200,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
         format: f.metadata?.format, fp: f.metadata?.fp, size: f.metadata?.size, sha256: f.hashes?.SHA256 || '', installed: onDisk(have, f, m.type),
         scan: f.virusScanResult === 'Danger' || f.pickleScanResult === 'Danger' ? 'danger' : '' })),
     }));
-    return { id: m.id, name: m.name, type: m.type, nsfw: !!m.nsfw, creator: m.creator?.username || '', tags: m.tags || [], description: m.description || '',
+    return { id: m.id, name: m.name, type: m.type, nsfw: !!m.nsfw, creator: m.creator?.username || '', tags: m.tags || [], description: m.description || '', license: license(m),
       stats: { downloads: m.stats?.downloadCount || 0, likes: m.stats?.thumbsUpCount || 0, comments: m.stats?.commentCount || 0 },
       folder: FOLDERS[m.type] || null, installed: versions.some(v => v.files.some(f => f.installed)), versions };
   }
@@ -353,9 +357,17 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       const q = new URLSearchParams({ limit: '24' }), mature = url.searchParams.get('mature') === '1';
       for (const [k, val] of url.searchParams) if (PARAMS[k] && val) for (const v of k === 'types' ? val.split(',') : [val]) q.append(k, v.trim().slice(0, 200)); // CivitAI wants types repeated
       q.set('nsfw', String(mature));
-      const avail = url.searchParams.get('avail'); if (avail === 'early') q.set('earlyAccess', 'true'); // CivitAI filters early access itself; "free" it can't, so that is done here
-      const [r, have] = await Promise.all([cached(`${API}models?${q}`), installed()]);
-      return { items: (r.items || []).filter(m => (mature || !m.nsfw) && !(avail === 'free' && m.hasActivePaidAccess)).map(m => slim(m, mature, have)), next: r.metadata?.nextCursor || null };
+      const avail = url.searchParams.get('avail'); if (avail === 'early') q.set('earlyAccess', 'true'); // CivitAI filters early access itself; "free" and the license it can't, so those are done here
+      const lic = LICENSE_FILTERS[url.searchParams.get('lic')] || null;
+      const keep = m => (mature || !m.nsfw) && !(avail === 'free' && m.hasActivePaidAccess) && (!lic || lic(license(m)));
+      const have = await installed(), items = []; let next = null;
+      for (let i = 0; i < 4; i++) { // a filter done here can thin a page out: fetch the next page(s) too until there is something to show
+        const r = await cached(`${API}models?${q}`);
+        items.push(...(r.items || []).filter(keep).map(m => slim(m, mature, have))); next = r.metadata?.nextCursor || null;
+        if (!next || items.length >= 12 || (avail !== 'free' && !lic)) break;
+        q.set('cursor', next);
+      }
+      return { items, next };
     }
     if (/^version\/\d+$/.test(p)) { // the example settings of a version's preview pictures
       const v = await cached(`${API}model-versions/${p.split('/')[1]}`), mature = url.searchParams.get('mature') === '1';

@@ -30,12 +30,12 @@ function setup() {
   const FAV_BASES = ['Illustrious', 'NoobAI', 'Pony', 'SDXL 1.0', 'Anima', 'Krea 2', 'Flux.2 Klein 9B', 'Flux.2 Klein 4B', 'Flux.2 D', 'Flux.1 D', 'ZImageTurbo', 'Qwen',
     'Wan Video 2.2 T2V-A14B', 'Wan Video 2.2 I2V-A14B', 'Wan Video 14B t2v', 'SD 1.5'];
   const TYPE_LABEL = { Checkpoint: 'Checkpoint', LORA: 'LoRA', LoCon: 'LoCon', DoRA: 'DoRA', TextualInversion: 'Embedding', VAE: 'VAE', Controlnet: 'ControlNet', Upscaler: 'Upscaler', Wildcards: 'Wildcards' };
-  let f = { query: '', type: '', bases: [], sort: 'Highest Rated', period: 'AllTime', mature: false, avail: '', ckpt: '' };
+  let f = { query: '', type: '', bases: [], sort: 'Highest Rated', period: 'AllTime', mature: false, avail: '', ckpt: '', lic: '' };
   try { f = { ...f, ...JSON.parse(store.get('civitai') || '{}') }; } catch {}
   if (!Array.isArray(f.bases)) f.bases = []; if (f.base) { f.bases = [f.base]; delete f.base; } // one base model, from before several could be selected
   let items = [], next = null, loading = false, seq = 0, started = false, open = null, ver = 0, pic = 0, allBases = [];
   // The loaded models and the open one (its version and picture) are kept for this browser tab (sessionStorage), so a reload comes back to the same place.
-  const SNAP = 'cvSnap', key = () => JSON.stringify([f.query, f.type, f.sort, f.period, f.mature, f.bases, f.avail, f.ckpt]);
+  const SNAP = 'cvSnap', key = () => JSON.stringify([f.query, f.type, f.sort, f.period, f.mature, f.bases, f.avail, f.ckpt, f.lic]);
   const snap = () => { try { sessionStorage.setItem(SNAP, JSON.stringify({ key: key(), items, next, open: open?.id ?? null, ver, pic })); } catch {} }; // too big for the browser: no snapshot, no harm
   const revealed = new Set(); // mature pictures clicked open (by url)
   const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
@@ -50,7 +50,7 @@ function setup() {
   // ---------- filters ----------
   const fill = () => {
     $('#cvQuery').value = f.query; $('#cvType').value = f.type; $('#cvSort').value = f.sort; $('#cvPeriod').value = f.period;
-    $('#cvAvail').value = f.avail; $('#cvCkpt').value = f.ckpt; $('#cvCkpt').hidden = f.type !== 'Checkpoint';
+    $('#cvAvail').value = f.avail; $('#cvCkpt').value = f.ckpt; $('#cvLic').value = f.lic; $('#cvCkpt').hidden = f.type !== 'Checkpoint';
     $$('#cvNsfw button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'all') === f.mature));
     $('#cvBlurRow').hidden = !f.mature; $('#cvBlur').checked = blurOn();
     $('#cvNsfw').title = f.mature && !blurOn() ? 'NSFW: mature pictures are shown as they are' : 'SFW: no mature pictures. NSFW: everything, blurred until you click';
@@ -76,7 +76,7 @@ function setup() {
   const changed = () => { store.set('civitai', JSON.stringify(f)); load(true); };
   let typing; $('#cvQuery').oninput = e => { clearTimeout(typing); typing = setTimeout(() => { f.query = e.target.value.trim(); changed(); }, 450); };
   $('#cvQuery').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(typing); f.query = e.target.value.trim(); changed(); } };
-  for (const [id, k] of [['#cvType', 'type'], ['#cvSort', 'sort'], ['#cvPeriod', 'period'], ['#cvAvail', 'avail'], ['#cvCkpt', 'ckpt']]) $(id).onchange = e => { f[k] = e.target.value; if (k === 'type') fill(); changed(); };
+  for (const [id, k] of [['#cvType', 'type'], ['#cvSort', 'sort'], ['#cvPeriod', 'period'], ['#cvAvail', 'avail'], ['#cvCkpt', 'ckpt'], ['#cvLic', 'lic']]) $(id).onchange = e => { f[k] = e.target.value; if (k === 'type') fill(); changed(); };
   let baseWait; // checking several in a row: one search once you stop
   $('#cvBaseList').onchange = e => {
     const b = e.target.value; f.bases = e.target.checked ? [...new Set([...f.bases, b])] : f.bases.filter(x => x !== b);
@@ -105,7 +105,7 @@ function setup() {
     const q = new URLSearchParams({ sort: f.sort, period: f.period, mature: f.mature ? '1' : '0' });
     if (f.query) q.set('query', f.query); if (f.type) q.set('types', f.type); if (!reset && next) q.set('cursor', next);
     for (const b of f.bases) q.append('baseModels', b); // server.mjs passes each one on to CivitAI
-    if (f.avail) q.set('avail', f.avail); if (f.ckpt && f.type === 'Checkpoint') q.set('checkpointType', f.ckpt);
+    if (f.avail) q.set('avail', f.avail); if (f.lic) q.set('lic', f.lic); if (f.ckpt && f.type === 'Checkpoint') q.set('checkpointType', f.ckpt);
     try {
       const r = await api('/studio/civitai/models?' + q);
       if (my !== seq) return; // a newer search started meanwhile
@@ -188,8 +188,9 @@ function setup() {
     body.innerHTML =
       stageHtml(v) +
       (imgs.length > 1 ? `<div class="strip cvstrip">${imgs.map((x, i) => `<button class="thumb${i === pic ? ' on' : ''}" data-goto="${i}" aria-label="Picture ${i + 1}">${x.type === 'video' ? `<span class="cvnone">▶</span>` : `<img loading="lazy" class="${hidden(x) ? 'blur' : ''}" src="${esc(thumb(x.url, 160))}" alt="">`}</button>`).join('')}</div>` : '') +
-      `<div class="cvmeta"><span class="tag">${esc(v.baseModel || '?')}</span>${v.paid ? `<span class="tag pay" title="${esc(payNote(v))}">${v.paid === 'paid' ? 'Paid' : 'Early access'}</span>` : ''}<span class="hint">${icon('save')}${fmtN(m.stats.downloads)} downloads · ${icon('heart')}${fmtN(m.stats.likes)}</span>${m.tags.slice(0, 8).map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` +
-      (m.versions.length > 1 ? `<span class="lbl">Version</span><select id="cvdVer">${m.versions.map((x, i) => `<option value="${i}"${i === ver ? ' selected' : ''}>${esc(x.name)} · ${esc(x.baseModel)}${x.files.some(f => f.installed) ? ' · installed' : ''}${x.paid === 'paid' ? ' · paid' : x.paid ? ' · early access' : ''}</option>`).join('')}</select>` : '') +
+      `<div class="cvmeta"><span class="tag">${esc(v.baseModel || '?')}</span>${v.paid ? `<span class="tag pay" title="${esc(payNote(v))}">${v.paid === 'paid' ? 'Paid' : 'Early access'}</span>` : ''}<span class="hint">${icon('save')}${fmtN(m.stats.downloads)} downloads · ${icon('heart')}${fmtN(m.stats.likes)}${v.publishedAt ? ' · published ' + day(v.publishedAt) : ''}</span>${m.tags.slice(0, 8).map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` +
+      (m.license ? `<p class="hint cvlic" title="What the maker allows, as set on CivitAI">License: ${licenseWords(m.license)}</p>` : '') +
+      (m.versions.length > 1 ? `<span class="lbl">Version</span><select id="cvdVer">${m.versions.map((x, i) => `<option value="${i}"${i === ver ? ' selected' : ''}>${esc(x.name)} · ${esc(x.baseModel)}${x.publishedAt ? ' · ' + day(x.publishedAt) : ''}${x.files.some(f => f.installed) ? ' · installed' : ''}${x.paid === 'paid' ? ' · paid' : x.paid ? ' · early access' : ''}</option>`).join('')}</select>` : '') +
       (words.length ? `<div class="fieldhead"><span>Trigger words</span><button class="mini" id="cvdAddWords">+ Add to prompt</button><button class="mini" id="cvdCopyWords">${icon('copy')}Copy</button></div><div class="chips">${words.map(w => `<button class="chip" data-word="${esc(w)}" title="Copy">${esc(w)}</button>`).join('')}</div>` : '') +
       `<div class="fieldhead"><span>Files</span><span class="hint">${m.folder ? `go to Forge's ${esc(m.folder)} folder` : ''}</span></div>` +
       `<div class="cvfiles">${v.files.map(fl => fileRow(m, v, fl)).join('') || '<p class="hint">No downloadable model file in this version.</p>'}</div>` +
@@ -201,6 +202,9 @@ function setup() {
     window.Zoom?.attach(body.querySelector('.cvstage'));
     preload(v); example(v); if (open) snap();
   }
+  const day = d => new Date(d).toLocaleDateString(undefined, { dateStyle: 'medium' });
+  const licenseWords = l => [l.credit ? 'credit the maker' : 'no credit needed', l.merge ? 'merges allowed' : 'no merges', l.merge && l.sameLicense ? 'merges keep this license' : '',
+    l.images ? 'selling pictures OK' : 'no selling pictures', l.sell ? 'selling or renting the model OK' : 'no selling the model'].filter(Boolean).join(' · ');
   // What a version costs on CivitAI, in words (empty when it is free)
   const payNote = v => v.paid === 'paid' ? 'Paid: needs Buzz on CivitAI. Buy it there first, with the account whose API key is in Settings'
     : v.paid ? `Early access: free on CivitAI from ${v.paidUntil ? new Date(v.paidUntil).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'later'}. Until then it needs Buzz there` : '';

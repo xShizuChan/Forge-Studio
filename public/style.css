@@ -1003,6 +1003,7 @@ button.chip:hover { border-color: var(--accent); background: var(--soft); }
 .cvbody b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cvstats { display: flex; gap: 12px; }
 .cvstats span, .cvmeta .hint { display: inline-flex; align-items: center; gap: 4px; }
+.cvlic { margin: 4px 0 0; font-size: 12px; }
 .cvstats svg, .cvmeta .hint svg { width: 13px; height: 13px; }
 .skel .cvthumb, .skel i { background: var(--field); animation: pulse 1.4s ease-in-out infinite; }
 .skel i { display: block; height: 12px; border-radius: 6px; margin: 4px 0; }

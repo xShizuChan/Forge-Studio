@@ -11,7 +11,7 @@ import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLor
 import { dilate, buildMask, sketchGrow, expandPlan } from './public/inpaint.js';
 import { BUILTIN_POSES, POSE_CATS, ADULT_CAT, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
 import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize, tagsToPrompt } from './public/pnginfo.js';
-import { allowedUrl, safeName, inside, sdVersion, isMature, newerOf, checkUpdates, onDisk } from './civitai.mjs';
+import { allowedUrl, safeName, inside, sdVersion, isMature, newerOf, checkUpdates, onDisk, license, LICENSE_FILTERS } from './civitai.mjs';
 import { allowedUrl as dbUrl, searchFor, slimPost } from './danbooru.mjs';
 import { tagsToText, isMature as dbMature } from './public/danbooru.js';
 import { repoFrom } from './extinstall.mjs';
@@ -190,6 +190,13 @@ assert.deepEqual(await pngChunks(Buffer.from('not a png')), {});
   assert.ok(!onDisk(have, { name: 'Checkpoint.safetensors', sizeKB: 6938000 }, 'Checkpoint')); // same name, another file
   assert.ok(onDisk(have, { name: 'Checkpoint.safetensors', sizeKB: 6938000, sha256: 'abc' }, 'Checkpoint')); // the hash wins
   assert.ok(onDisk(have, { name: 'Mika.safetensors', sizeKB: 123 }, 'LORA') && !onDisk(have, { name: 'Nope.safetensors', sizeKB: 1 }, 'LORA')); // size unknown on disk: name is enough
+}
+{ // License flags: array (live API) and "{a,b}" string (docs) read the same; the filters pick on them
+  const a = license({ allowCommercialUse: ['Image', 'RentCivit'], allowNoCredit: false, allowDerivatives: true, allowDifferentLicense: false }), b = license({ allowCommercialUse: '{Image,RentCivit}', allowDerivatives: true });
+  assert.deepEqual(a, { credit: true, merge: true, sameLicense: true, images: true, sell: true }); assert.deepEqual(b, a);
+  const none = license({ allowCommercialUse: [], allowNoCredit: true, allowDerivatives: false, allowDifferentLicense: true });
+  assert.deepEqual(none, { credit: false, merge: false, sameLicense: false, images: false, sell: false });
+  assert.ok(LICENSE_FILTERS.images(a) && LICENSE_FILTERS.sell(a) && LICENSE_FILTERS.merge(a) && !LICENSE_FILTERS.nocredit(a) && LICENSE_FILTERS.nocredit(none) && !LICENSE_FILTERS.images(none));
 }
 assert.ok(allowedUrl('https://civitai.com/api/download/models/1') && allowedUrl('https://b2.civitai.com/file/x') && allowedUrl('https://civitai-delivery-worker-prod.5ac0637cfd0766c97916cefa3764fbdf.r2.cloudflarestorage.com/x'));
 for (const u of ['http://civitai.com/x', 'https://civitai.com.evil.io/x', 'https://evilcivitai.com/x', 'https://user@civitai.com/x', 'https://x.r2.cloudflarestorage.com/a', 'https://civitai.com:8080/x', 'file:///c:/x'])

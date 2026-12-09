@@ -920,6 +920,7 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 .codrop img { max-height: 30vh; }
 #coSide { display: grid; gap: 6px; margin-top: 6px; }
 #coSize { flex: 1; min-width: 80px; }
+#forever.on { border-color: var(--accent); background: var(--soft); color: var(--accent-ink); }
 [data-brush].on { border-color: var(--accent); background: var(--soft); color: var(--accent-ink); }
 .cowrap { position: relative; display: flex; justify-content: center; overflow: hidden; }
 #coCanvas { max-width: 100%; max-height: calc(100vh - var(--top) - 60px); width: auto; height: auto; cursor: none; touch-action: none; border-radius: 9px;

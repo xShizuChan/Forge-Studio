@@ -16,7 +16,7 @@ Paint a mask over the part to change, and only that part is redrawn. Say in the 
 **Use in → Expand** adds canvas on the sides you choose and fills it in, matching the picture. Good for turning a portrait into a wide picture.
 
 ## Remove background
-**Remove background** cuts the subject out and gives you a picture with a see-through background. Needs the Rembg extension; the button offers to install it. The **Cutout** tab does the same for any picture from your disk and lets you touch the edges up by hand.
+**Remove background** cuts the subject out and gives you a picture with a see-through background. Needs the Rembg extension; the button offers to install it. The **Background remover** tab does the same for any picture from your disk and lets you touch the edges up by hand.
 
 ## PNG info
 Any picture made with Studio or Forge carries its settings inside. Drop it on **PNG info** and load them back.

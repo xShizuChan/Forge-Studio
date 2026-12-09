@@ -61,10 +61,10 @@
     <button data-view="create" data-tint="create" class="on">Create</button>
     <button data-view="gallery" data-tint="gallery">Gallery</button>
     <button data-view="learn" data-tint="learn" title="Short lessons: how to make pictures with Studio, with buttons that set things up for you">Learn</button>
-    <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="PNG Info, Cutout and Merge"><span>Tools</span><svg class="i"><use href="#i-down"/></svg></button>
+    <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="PNG Info, Background remover and Merge"><span>Tools</span><svg class="i"><use href="#i-down"/></svg></button>
       <div class="card navpop" popover aria-label="Tools">
         <button data-view="pnginfo" data-tint="pnginfo" title="Read the settings stored in a picture">PNG Info</button>
-        <button data-view="cutout" data-tint="cutout" title="Remove the background from any picture, then touch it up by hand">Cutout</button>
+        <button data-view="cutout" data-tint="cutout" title="Remove the background from any picture, then touch it up by hand">Background remover</button>
         <button data-view="merge" data-tint="merge" title="Mix two checkpoints into a new one">Merge</button>
       </div></div>
     <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="Models, pictures and extensions from the internet"><span>Find</span><svg class="i"><use href="#i-down"/></svg></button>
@@ -235,6 +235,7 @@
         <button id="queueAdd" class="ghost" title="Add to the queue with the settings as they are now: it starts after the jobs before it">+ Queue</button>
         <label class="count" title="How many images to make">×<input type="number" id="count" min="1" max="100" value="1" aria-label="How many images"></label>
         <button id="stop" class="ghost danger" disabled>Stop</button>
+        <button id="forever" class="ghost sm" aria-pressed="false" title="Keeps making pictures with the prompt and settings as they are at each start, until you press this again or Stop. A right-click on Generate does the same.">Forever</button>
         <button id="queueBtn" class="ghost sm" popovertarget="queuePop" data-tint="queue" hidden>Queue</button>
         <span class="row tight undobtns" data-tint="history"><button class="icon ghost" id="undo" disabled><svg class="i"><use href="#i-undo"/></svg></button><button class="icon ghost" id="redo" disabled><svg class="i"><use href="#i-redo"/></svg></button></span>
         <button class="ghost sm phoneonly" id="sheetLib" title="Presets and saved prompts">Library</button>
@@ -1373,7 +1374,7 @@
     <p class="hint">The first time, Forge downloads that model (about 170 MB) unless it already has it.</p>
     <div id="cutInstall" hidden><p class="note">This Forge has no background remover. The Rembg extension adds it.</p><button class="primary sm extInstall" type="button" data-ext="rembg">Install Rembg</button></div>
     <button class="primary" id="cutGo">Remove background</button>
-    <button class="ghost sm" id="cutHand" title="Opens the Cutout tab with this picture: remove the background there and touch it up with a brush">Touch up by hand…</button>
+    <button class="ghost sm" id="cutHand" title="Opens the Background remover tab with this picture: remove the background there and touch it up with a brush">Touch up by hand…</button>
   </div>
 </dialog>
 

@@ -1112,7 +1112,7 @@ let curJob = '', tImg = 0, curWhat = 'Image';
 // A job keeps the finished request, built at the click: the start image, mask, last frame and ControlNet images are in it,
 // so the form can change freely while it waits. Page memory only (one request can hold tens of MB of pictures), hence the cap.
 // Job: { id, kind, url, body: { payload, preset, mode, vmode }, count, per, seed, what, vjob, label, thumb, form, done, onDone? }
-let queue = [], running = null, qPaused = false, qid = 0;
+let queue = [], running = null, qPaused = false, qid = 0, forever = false; // forever: Generate forever (the Forever button, or a right-click on Generate)
 const Q_MAX = 30;
 let tests = []; // LoRA weight tests waiting for their pictures (testWeights): { name, cells: [{ w, job, entry }] }
 // over: fields to use instead of the form's (4 variations); n: rounds instead of the × box; src: a one-off start image (Vary).
@@ -1153,8 +1153,14 @@ function queueJob(job) {
   if (running !== job) toast(`Added to the queue, ${queue.length} waiting${!forgeUp ? ': it starts when Forge is back' : qPaused ? ' (paused: press Resume in Queue)' : ''}`);
 }
 function pump() {
-  if (running || qPaused || !forgeUp || !queue.length) return syncDock();
-  run(queue.shift());
+  if (running || qPaused || !forgeUp) return syncDock();
+  if (queue.length) return run(queue.shift());
+  if (forever) { const job = shot(); if (job) return run(job); forever = false; } // forever: the form as it is now, each round; no prompt ends it
+  syncDock();
+}
+function setForever(on) {
+  forever = on; toast(on ? 'Generate forever: pictures keep coming until you press Forever again or Stop' : 'Generate forever is off: the running job finishes');
+  pump();
 }
 // Generate: straight away when nothing runs (even while waiting jobs are paused), else into the queue.
 function start(job) {
@@ -1224,7 +1230,8 @@ function syncDock() {
   const g = $('#generate'), n = queue.length, qb = $('#queueBtn');
   g.disabled = !forgeUp;
   g.title = !forgeUp ? 'Forge is not connected. + Queue keeps the job until it is back.' : running ? 'Adds to the queue: it starts when the running job is done' : '';
-  $('#archSave').disabled = !!running; $('#stop').disabled = !running;
+  $('#archSave').disabled = !!running; $('#stop').disabled = !running && !forever;
+  $('#forever').classList.toggle('on', forever); $('#forever').setAttribute('aria-pressed', forever);
   qb.hidden = !n && !running; qb.textContent = `Queue (${n})${qPaused && n ? ' · paused' : ''}`;
   if ($('#queuePop').matches(':popover-open')) { drawQueue(); placePop($('#queuePop'), qb, true); }
   window.Cards?.tick(); // cards.js: a sheet whose cells are all done is put together; one with a lost cell is dropped
@@ -1466,9 +1473,11 @@ async function progress() {
   } catch {}
 }
 $('#generate').onclick = generate;
+$('#generate').oncontextmenu = e => { e.preventDefault(); setForever(!forever); };
+$('#forever').onclick = () => setForever(!forever);
 // Stop: the running job ends; waiting jobs pause until Resume (nothing starts by surprise).
 $('#stop').onclick = () => {
-  stopReq = true; qPaused = queue.length > 0;
+  stopReq = true; qPaused = queue.length > 0; forever = false;
   api('/sdapi/v1/interrupt', { method: 'POST' }).catch(() => {});
   toast(qPaused ? `Stopped. ${plural(queue.length, 'job')} waiting: Resume or Clear them in Queue` : 'Stopping…'); syncDock();
 };

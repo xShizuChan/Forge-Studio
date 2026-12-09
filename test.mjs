@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk } from './server.mjs';
-import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, renameFiles, sameFile } from './models.mjs';
+import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, planMerge, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
@@ -718,6 +718,15 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.equal(planDelete(cats, M, 'Stable-diffusion/sub/illu.safetensors').sides.length, 1); // its preview
   code(() => planDelete(cats, M, 'Lora/nope.safetensors'), 404);
   code(() => plan('Lora/nope.safetensors', 'x'), 404); code(() => plan('../x.safetensors', 'x'), 404);
+  // merging: the request becomes paths from the scan and a new name in Stable-diffusion
+  const mg = o => planMerge(cats, M, { a: 'Stable-diffusion/anima.safetensors', b: 'Stable-diffusion/sub/illu.safetensors', method: 'sum', m: 0.3, name: '', ...o });
+  const g = mg({});
+  assert.deepEqual([path.basename(g.a), path.basename(g.b), g.c, g.name, g.out], ['anima.safetensors', 'illu.safetensors', '', '0.7(anima) + 0.3(illu)', path.join(M, 'Stable-diffusion', '0.7(anima) + 0.3(illu).safetensors')]);
+  const gd = mg({ method: 'diff', c: 'Stable-diffusion/anima.safetensors', m: '1' }); assert.deepEqual([gd.name, path.basename(gd.c), gd.m], ['anima + 1(illu - anima)', 'anima.safetensors', 1]);
+  assert.equal(mg({ name: ' mine ' }).name, 'mine');
+  code(() => mg({ name: 'ANIMA' }), 409); // that checkpoint is there already (whatever the case)
+  code(() => mg({ b: '' }), 400); code(() => mg({ method: 'diff' }), 400); code(() => mg({ m: 2 }), 400); code(() => mg({ m: 'x' }), 400); code(() => mg({ method: 'avg' }), 400);
+  code(() => mg({ a: 'Lora/Mika Test.safetensors' }), 404); code(() => mg({ b: '../anima.safetensors' }), 404); code(() => mg({ name: 'a/b' }), 400); code(() => mg({ name: 'x'.repeat(151) }), 400);
   code(() => plan('Lora/Mika Test.safetensors', 'Mika Test'), 400); code(() => plan('Lora/Mika Test.safetensors', 'a/b'), 400);
   code(() => planRename({ x: { kind: 'lora', rel: 'Lora/a.safetensors' } }, 'C:\\' + 'd'.repeat(100), 'Lora/a.safetensors', 'b'.repeat(150), () => ['a.safetensors', 'a.civitai.info']), 400); // path too long
   // the files: case only, a sidecar target that turns up meanwhile (all goes back), then for real

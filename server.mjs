@@ -12,12 +12,12 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { setup as civitaiSetup } from './civitai.mjs';
 import { route as danbooru } from './danbooru.mjs';
-import { scan as scanModels, planRename, planDelete, renameFiles } from './models.mjs';
+import { scan as scanModels, planRename, planDelete, planMerge, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
 import { whoIn } from './public/cards.js';
 import { pngChunks } from './public/pnginfo.js';
 import { loadTags, searchTags, tagQuery } from './tags.mjs';
-import { makeForge, extraProblem, pageOpen, closeDue } from './forge-proc.mjs';
+import { makeForge, extraProblem, pageOpen, closeDue, forgePython, parseUserBat } from './forge-proc.mjs';
 import { installState, installExtension, installFromIndex, extensionIndex } from './extinstall.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -163,7 +163,7 @@ function backupOp({ op, name }) {
   if (!f || !fs.existsSync(f)) no('That backup is not there any more', 404);
   if (incog) no('Switch incognito off first, then restore', 409);
   if (making()) no('Wait until the picture is finished, then restore', 409);
-  if (renaming) no('A model file is being renamed: try again in a moment', 409);
+  if (renaming) no(busyMsg(), 409);
   let b; try { b = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { no('That backup can’t be read', 400); }
   const next = restoreData(data, b); // checked before anything is written
   backupNow(backupTime()); // what is there now, so the restore can be undone
@@ -282,7 +282,7 @@ async function cutout({ file, time, model, priv: asked }) {
   if (!src || src.kind === 'video' || !fs.existsSync(file)) throw Object.assign(new Error('not in gallery'), { code: 404 });
   if (!REMBG_MODELS.includes(model)) throw Object.assign(new Error('Pick a background remover model first'), { code: 400 });
   const priv = !!incog || asked === true || !!src.incog, img = fs.readFileSync(file);
-  if (renaming) throw Object.assign(new Error('A model file is being renamed: try again in a moment'), { code: 409 });
+  if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409 });
   upscaling++;
   let res; try { res = await forge('POST', '/rembg', { input_image: img.toString('base64'), model }); }
   catch (e) { throw /^Forge 404/.test(e.message) ? Object.assign(new Error('This Forge has no background remover: install the Rembg extension (▾ next to Remove background), then restart Forge'), { code: 424 }) : e; }
@@ -432,7 +432,7 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
   if (video) await ensureGuard().catch(() => {}); // learn Forge's real video folder before the first clip changes it
   const tmp = video && path.join(dir, `forge-${Date.now()}`);
   payload.override_settings = { ...payload.override_settings, ...overridesFor(mode, tmp) };
-  if (renaming) throw Object.assign(new Error('A model file is being renamed: try again in a moment'), { code: 409 }); // checked after the request's body arrived
+  if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409 }); // checked after the request's body arrived
   generating++;
   try {
     const res = splitImages(await forge('POST', `/sdapi/v1/${route}`, payload, true));
@@ -485,7 +485,7 @@ async function upscale({ file, time, scale, upscaler, priv: asked }) {
   const img = fs.readFileSync(file), [w, h] = pngSize(img) || [src.w, src.h];
   if (w * h * scale * scale > 67e6) throw Object.assign(new Error(`That would be ${Math.round(w * scale)} × ${Math.round(h * scale)}: too big (67 megapixels at most)`), { code: 400 });
   const priv = !!incog || asked === true || !!src.incog;
-  if (renaming) throw Object.assign(new Error('A model file is being renamed: try again in a moment'), { code: 409 }); // checked after the request's body arrived
+  if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409 }); // checked after the request's body arrived
   upscaling++;
   let res; try { res = await forge('POST', '/sdapi/v1/extra-single-image', { image: img.toString('base64'), resize_mode: 0, upscaling_resize: scale, upscaler_1: upscaler }); } finally { upscaling--; }
   return derived(src, res, priv, 'up', { upscaled: { by: scale, with: upscaler } });
@@ -866,7 +866,7 @@ async function modelPreview({ file, time, rel, replace }) {
   const en = entryOf(file, time);
   if (!en || en.kind === 'video' || !fs.existsSync(file)) no('not in gallery', 404);
   if (incog || en.incog) no('Model previews are off while incognito: the picture would be kept', 409);
-  if (renaming) no('A model file is being renamed: try again in a moment', 409);
+  if (renaming) no(busyMsg(), 409);
   if (fs.statSync(file).size > BG_MAX) no('That picture is too big: 15 MB at most', 413);
   const buf = fs.readFileSync(file);
   if (imageType(buf) !== 'png') no('Only a PNG picture can be a preview', 400);
@@ -916,7 +916,7 @@ async function renameModel({ rel, name }) {
   if (incog) no('Renaming files is off while incognito (the new names would be kept)');
   if (making()) no('Wait until the picture is finished, then rename');
   if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
-  if (renaming) no('Another file is being renamed: try again in a moment');
+  if (renaming) no(busyMsg());
   if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
   renaming = true; // before any await: one rename at a time, and no generation starts meanwhile
   try {
@@ -988,7 +988,7 @@ async function deleteModel({ rel }) {
   if (process.platform !== 'win32') no('The Recycle Bin is only there on Windows', 501);
   if (making()) no('Wait until the picture is finished, then delete');
   if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
-  if (renaming) no('Another file is being renamed or deleted: try again in a moment');
+  if (renaming) no(busyMsg());
   if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
   renaming = true; // one file at a time, and no generation starts meanwhile
   try {
@@ -1116,6 +1116,51 @@ const forPage = () => { const { civitaiKey, ...settings } = data.settings; retur
 // ---------- Forge's folder (Settings → Forge, the welcome guide): settings.forgeDir, set only through POST /studio/forge-dir ----------
 // What is wrong with a folder the user typed ('' = nothing). A local path first (no file call at all for \\server\…), then
 // the folder must exist and hold Forge's own start files. exists: for tests.
+// ---------- Merge tab: two or three checkpoints into a new one, done by tools\merge.py under Forge's own Python ----------
+// One merge at a time. While it runs, renaming is set: the files being read are not renamed or deleted, and no picture starts
+// (the merge needs the memory). The result is written as .part and renamed when done, so a stopped merge leaves nothing behind.
+let merge = null; // { p (null once ended), text, pct, name, out, done (the new file), error, stopped }
+function busyMsg() { return merge?.p ? 'Checkpoints are being merged: wait until that is done' : 'A model file is being renamed or deleted: try again in a moment'; }
+const mergeState = () => merge ? { busy: !!merge.p, text: merge.text, pct: merge.pct, name: merge.name, done: merge.done, error: merge.error } : { busy: false };
+function startMerge(body) {
+  const no = (msg, code = 409) => { throw Object.assign(new Error(msg), { code }); };
+  if (merge?.p) no('A merge is running already');
+  if (making()) no('Wait until the picture is finished, then merge');
+  if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
+  if (renaming) no(busyMsg());
+  if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
+  const dir = forgeDir(), models = path.join(dir, 'models');
+  const plan = planMerge(scanModels(models, path.join(ROOT, 'model-cache.json'), extraModelDirs()), models, body);
+  let u; try { u = parseUserBat(fs.readFileSync(path.join(dir, 'webui-user.bat'), 'utf8')); } catch { u = parseUserBat(''); }
+  const { py } = forgePython(u, dir, process.env);
+  if (!py) no('Forge’s Python was not found: start Forge once from Studio so it sets itself up');
+  const args = [path.join(ROOT, 'tools', 'merge.py'), '--a', plan.a, '--b', plan.b, '--method', plan.method, '--m', String(plan.m), '--out', plan.out,
+    ...(plan.c ? ['--c', plan.c] : []), ...(body.meta === false ? ['--no-meta'] : [])];
+  const p = spawn(py, args, { cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' } });
+  renaming = true;
+  const me = merge = { p, text: 'Starting', pct: 0, name: plan.name, out: plan.out, done: null, error: '', stopped: false };
+  let buf = '', err = '';
+  const finish = async why => {
+    if (me.p !== p) return; me.p = null; renaming = false;
+    if (me.stopped) { me.error = 'Stopped'; me.done = null; }
+    else if (why || !me.done) { me.error = me.error || why || 'The merge stopped before it finished'; me.done = null; }
+    if (!me.done) { const rm = () => { try { fs.rmSync(plan.out + '.part', { force: true }); } catch {} }; rm(); setTimeout(rm, 1500); return; }
+    me.text = 'Done'; me.pct = 100;
+    if (await forgeUp()) forge('POST', '/sdapi/v1/refresh-checkpoints').catch(() => {});
+  };
+  p.stdout.on('data', d => {
+    buf += d; const lines = buf.split('\n'); buf = lines.pop();
+    for (const l of lines) { let j; try { j = JSON.parse(l); } catch { continue; } if (j.text) me.text = j.text; if (j.pct != null) me.pct = j.pct; if (j.error) me.error = j.error; if (j.done) me.done = j.done; }
+  });
+  p.stderr.on('data', d => { err = (err + d).slice(-4000); });
+  p.on('error', e => finish(e.message));
+  p.on('exit', code => finish(code ? err.trim().split('\n').pop() || `Forge’s Python stopped with code ${code}` : ''));
+}
+// Stop: the whole process tree (a venv's python.exe may run the real Python as its child), then finish() tidies up
+function stopMerge() {
+  if (merge?.p) { merge.stopped = true; if (process.platform === 'win32') spawn('taskkill', ['/pid', String(merge.p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => merge?.p?.kill()); else merge.p.kill(); }
+  return mergeState();
+}
 export function forgeDirProblem(dir, exists = fs.existsSync) {
   if (!localPath(dir)) return 'Type the whole path of a folder on this PC, like C:\\Forge (network folders can’t be used)';
   const d = path.win32.resolve(dir);
@@ -1678,6 +1723,11 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());
     // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path
     if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs()));
+    if (url.pathname === '/studio/merge' && req.method === 'GET') return send(res, 200, mergeState()); // the Merge tab asks every second while one runs
+    if (url.pathname === '/studio/merge' && req.method === 'POST') { // { a, b, c, method, m, name, meta } starts one; { op: 'stop' } ends it
+      const b = JSON.parse(await readBody(req)); if (b.op === 'stop') return send(res, 200, stopMerge());
+      startMerge(b); return send(res, 200, mergeState());
+    }
     if (url.pathname === '/studio/rename-model' && req.method === 'POST') return send(res, 200, await renameModel(JSON.parse(await readBody(req)))); // { rel, name }: rel is looked up in a fresh scan
     if (url.pathname === '/studio/delete-model' && req.method === 'POST') return send(res, 200, await deleteModel(JSON.parse(await readBody(req)))); // { rel }: the file and its sidecars to the Recycle Bin
     if (url.pathname === '/studio/model-preview' && req.method === 'POST') return send(res, 200, await modelPreview(JSON.parse(await readBody(req))));

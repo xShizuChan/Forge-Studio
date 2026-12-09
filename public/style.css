@@ -43,7 +43,7 @@
 /* Color-coded: quiet surfaces, and one hue per kind of thing (--c-*). Whatever carries data-tint="name" or data-sec="name"
    takes that hue as its accent, so its header, switch, focus ring and selected items all show it. Legend: theme popover. */
 [data-palette="coded"] { --h: 285; --cs: .5;
-  --c-create: 350; --c-gallery: 300; --c-pnginfo: 190; --c-cutout: 160; --c-civitai: 245; --c-danbooru: 215; --c-extbrowse: 30; --c-learn: 140; --c-settings: 75;          /* the tabs */
+  --c-create: 350; --c-gallery: 300; --c-pnginfo: 190; --c-cutout: 160; --c-merge: 110; --c-civitai: 245; --c-danbooru: 215; --c-extbrowse: 30; --c-learn: 140; --c-settings: 75;          /* the tabs */
   --c-txt2img: 270; --c-img2img: 152; --c-inpaint: 57; --c-video: 222; --c-prompt: 350; --c-negative: 25; /* modes, prompt, negative */
   --c-model: 304; --c-sampling: 247; --c-size: 190; --c-seed: 76; --c-hires: 323; --c-refiner: 266;  /* settings sections */
   --c-adetailer: 19; --c-detaildaemon: 133; --c-controlnet: 209; --c-couple: 342; --c-dynprompts: 95; --c-script: 228;
@@ -123,6 +123,7 @@
 [data-palette="coded"] [data-tint="extbrowse"] { --h: var(--c-extbrowse); }
 [data-palette="coded"] [data-tint="learn"] { --h: var(--c-learn); }
 [data-palette="coded"] [data-tint="cutout"] { --h: var(--c-cutout); }
+[data-palette="coded"] [data-tint="merge"] { --h: var(--c-merge); }
 [data-palette="coded"] [data-tint="settings"] { --h: var(--c-settings); }
 [data-palette="coded"] [data-tint="txt2img"] { --h: var(--c-txt2img); }
 [data-palette="coded"] :is([data-tint="img2img"], [data-tint="i2i"], [data-sec="i2i"]) { --h: var(--c-img2img); }
@@ -924,6 +925,13 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 #coCanvas { max-width: 100%; max-height: calc(100vh - var(--top) - 60px); width: auto; height: auto; cursor: none; touch-action: none; border-radius: 9px;
   background: repeating-conic-gradient(#cfcfcf 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
 #coRing { position: absolute; pointer-events: none; border: 1.5px solid #fff; outline: 1px solid #000; border-radius: 50%; transform: translate(-50%, -50%); }
+/* ---------- Merge (merge.js) ---------- */
+.mg { display: grid; gap: 4px; }
+.mg .row { margin-top: 10px; }
+.mgbar { height: 6px; border-radius: 3px; background: var(--field); border: 1px solid var(--line); overflow: hidden; margin-top: 10px; }
+.mgbar i { display: block; height: 100%; width: 0; background: var(--busy); transition: width .4s; }
+#mgProg.bad .mgbar i { background: var(--bad); }
+#mgProg.bad .hint { color: var(--bad); }
 /* ---------- PNG Info (pnginfo.js) ---------- */
 .pi { display: grid; grid-template-columns: minmax(280px, 5fr) minmax(0, 7fr); gap: 16px; align-items: start; }
 .pileft { position: sticky; top: var(--top); display: grid; gap: 4px; }

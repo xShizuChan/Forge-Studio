@@ -61,10 +61,11 @@
     <button data-view="create" data-tint="create" class="on">Create</button>
     <button data-view="gallery" data-tint="gallery">Gallery</button>
     <button data-view="learn" data-tint="learn" title="Short lessons: how to make pictures with Studio, with buttons that set things up for you">Learn</button>
-    <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="PNG Info and Cutout"><span>Tools</span><svg class="i"><use href="#i-down"/></svg></button>
+    <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="PNG Info, Cutout and Merge"><span>Tools</span><svg class="i"><use href="#i-down"/></svg></button>
       <div class="card navpop" popover aria-label="Tools">
         <button data-view="pnginfo" data-tint="pnginfo" title="Read the settings stored in a picture">PNG Info</button>
         <button data-view="cutout" data-tint="cutout" title="Remove the background from any picture, then touch it up by hand">Cutout</button>
+        <button data-view="merge" data-tint="merge" title="Mix two checkpoints into a new one">Merge</button>
       </div></div>
     <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="Models, pictures and extensions from the internet"><span>Find</span><svg class="i"><use href="#i-down"/></svg></button>
       <div class="card navpop" popover aria-label="Find">
@@ -674,6 +675,24 @@
       </div>
       <div class="card cobox"><div class="empty what" id="coEmpty"><svg class="i"><use href="#i-eraser"/></svg><b>What you get</b><span>The subject on a see-through background, saved as a PNG. Remove background cuts it out (Forge's Rembg); then Erase cleans up what is left and Restore brings parts back.</span></div>
         <div class="cowrap"><canvas id="coCanvas" hidden></canvas><div id="coRing" hidden></div></div></div>
+    </div>
+  </section>
+
+  <!-- MERGE (merge.js): two or three checkpoints into a new one, as Forge's Checkpoint Merger -->
+  <section id="merge" class="view" data-tint="merge">
+    <div class="card narrow mg">
+      <h2>Merge checkpoints</h2>
+      <p class="hint">Mixes two checkpoints into a new file in Forge’s Stable-diffusion folder; the originals stay as they are. Both should be the same kind of model (two SDXL models, say): the merge stops if they are not. Forge’s own Python does the work, so Forge can be off, and nothing leaves this PC. Two 6 GB models take a few minutes and need about that much free memory; nothing else can be made meanwhile.</p>
+      <div class="seg" id="mgMethodSeg"><button data-v="sum" class="on" aria-pressed="true" title="A × (1 − M) + B × M">Weighted sum</button><button data-v="diff" aria-pressed="false" title="A + (B − C) × M">Add difference</button></div>
+      <p class="hint" id="mgFormula"></p>
+      <label class="lbl" for="mgA">Checkpoint A</label><select id="mgA"></select>
+      <label class="lbl" for="mgB">Checkpoint B</label><select id="mgB"></select>
+      <div id="mgCRow" hidden><label class="lbl" for="mgC">Checkpoint C</label><select id="mgC"></select></div>
+      <label class="lbl" for="mgM">Multiplier (M): <output id="mgMv">0.50</output></label><input type="range" id="mgM" min="0" max="1" step="0.05" value="0.5">
+      <label class="lbl" for="mgName">Name of the new checkpoint</label><input id="mgName" maxlength="150" spellcheck="false" autocomplete="off">
+      <label class="switchrow"><span><b>Keep the models’ info</b><span class="hint">Copies the information stored inside A, B and C into the new file, with a note of how it was merged.</span></span><input type="checkbox" class="switch" id="mgMeta" checked></label>
+      <div class="row"><button class="primary" id="mgGo">Merge</button><button class="ghost danger" id="mgStop" hidden>Stop</button></div>
+      <div id="mgProg" hidden><div class="mgbar"><i id="mgBar"></i></div><p class="hint" id="mgText"></p></div>
     </div>
   </section>
 
@@ -1391,6 +1410,7 @@
 <script type="module" src="poses.js"></script>
 <script type="module" src="pnginfo.js"></script>
 <script type="module" src="cutout.js"></script>
+<script type="module" src="merge.js"></script>
 <script type="module" src="civitai.js"></script>
 <script type="module" src="video.js"></script>
 <script type="module" src="undo.js"></script>

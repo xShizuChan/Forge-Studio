@@ -2628,13 +2628,13 @@ function revealSec(id) {
 // Each tab keeps its scroll place while Studio is open (also over a reload: sessionStorage), so coming back lands where you left.
 let viewScroll = {}; try { viewScroll = JSON.parse(sessionStorage.getItem('viewScroll') || '{}'); } catch {}
 function show(v) {
-  if (!['create', 'gallery', 'settings', 'pnginfo', 'cutout', 'civitai', 'danbooru', 'extbrowse', 'learn'].includes(v)) v = 'create';
+  if (!['create', 'gallery', 'settings', 'pnginfo', 'cutout', 'merge', 'civitai', 'danbooru', 'extbrowse', 'learn'].includes(v)) v = 'create';
   const was = $('.view.on')?.id; if (was && was !== v) { viewScroll[was] = scrollY; try { sessionStorage.setItem('viewScroll', JSON.stringify(viewScroll)); } catch {} }
   setDrawer('');
   $$('header [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   for (const g of $$('.navgroup')) { const a = g.querySelector('[data-view].on'), m = g.querySelector('.navmenu'); m.classList.toggle('on', !!a); m.firstElementChild.textContent = a ? a.textContent : m.dataset.label; }
   $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
-  if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown(); if (v === 'danbooru') window.Danbooru?.shown(); if (v === 'extbrowse') window.ExtBrowse?.shown(); if (v === 'learn') window.Learn?.shown();
+  if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown(); if (v === 'danbooru') window.Danbooru?.shown(); if (v === 'extbrowse') window.ExtBrowse?.shown(); if (v === 'learn') window.Learn?.shown(); if (v === 'merge') window.Merge?.shown();
   store.set('view', v);
   requestAnimationFrame(() => scrollTo(0, viewScroll[v] || 0));
 }

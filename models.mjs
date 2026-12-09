@@ -197,6 +197,28 @@ export function planDelete(cats, modelsDir, rel, list = fs.readdirSync) {
   const twin = names.some(n => lower(n) !== lower(base) && EXT.test(n) && lower(n.replace(EXT, '')) === lower(stem));
   return { kind: c.kind, file, sides: twin ? [] : sidecars(names, stem).map(n => path.join(dir, n)) };
 }
+// Merge (the Merge tab): a, b, c are checkpoints' rel from a fresh scan(); method 'sum' (A·(1−M) + B·M) or 'diff' (A + (B − C)·M);
+// name: the new file's stem (empty: Forge's own wording of the recipe). → { a, b, c (paths), method, m, name, out }. The new file goes
+// into Forge's Stable-diffusion folder, never over another checkpoint there.
+export function planMerge(cats, modelsDir, { a, b, c, method, m, name } = {}, list = fs.readdirSync) {
+  const pick = (rel, letter) => {
+    if (!rel) no(`Pick checkpoint ${letter} first`, 400);
+    const x = typeof rel === 'string' && Object.values(cats).find(y => y.rel === rel && y.kind === 'ckpt');
+    if (!x) no(`Checkpoint ${letter} is not in Forge’s folders any more. Press Read again.`, 404);
+    return { file: path.win32.isAbsolute(x.rel) ? path.win32.resolve(x.rel) : path.join(modelsDir, ...x.rel.split('/')), stem: path.posix.basename(x.rel).replace(EXT, '') };
+  };
+  if (!['sum', 'diff'].includes(method)) no('Pick how to merge', 400);
+  m = Number(m); if (!(m >= 0 && m <= 1)) no('The multiplier goes from 0 to 1', 400);
+  const A = pick(a, 'A'), B = pick(b, 'B'), C = method === 'diff' ? pick(c, 'C') : null, r2 = x => Math.round(x * 100) / 100;
+  name = typeof name === 'string' ? name.trim() : '';
+  if (!name) name = method === 'sum' ? `${r2(1 - m)}(${A.stem}) + ${r2(m)}(${B.stem})` : `${A.stem} + ${r2(m)}(${B.stem} - ${C.stem})`;
+  const why = nameProblem(name); if (why) no(why, 400);
+  const dir = path.join(modelsDir, 'Stable-diffusion'), out = path.join(dir, name + '.safetensors'), lower = s => s.toLowerCase();
+  if (out.length > 259) no('That name makes the path too long for Windows: pick a shorter one', 400);
+  let names = []; try { names = list(dir); } catch {}
+  if (names.some(n => EXT.test(n) && lower(n.replace(EXT, '')) === lower(name))) no(`There is already a checkpoint called ${name}: pick another name`, 409);
+  return { a: A.file, b: B.file, c: C ? C.file : '', method, m, name, out };
+}
 // One file under both names (a case-only rename)? Asked of the file system: JS's toLowerCase is not NTFS's (the Kelvin sign K
 // lower-cases to k, NTFS keeps them apart). An unknown file id (0, as on some drives) counts as two files.
 export function sameFile(a, b) {

@@ -5,7 +5,7 @@
 // never magnified. Attaching twice to the same stage is fine: the buttons are made once per element. The magnifier is drawn
 // straight from the picture, so it works in fullscreen too, and on a canvas while you paint. fitRect() is pure (test.mjs).
 // Zooming in (zoom: true): a click on the picture doubles it around that spot, the wheel over it goes in or out, dragging moves it;
-// out stops at the picture's own size, in goes far enough to see single pixels. Esc (or a click at the deepest zoom) puts it back.
+// out stops at the picture's own size, in goes far enough to see single pixels and stays there. Esc puts it back.
 // click: false keeps the click for something else (the Cutout canvas paints: there the right mouse button drags). A new picture in
 // the same stage starts at its own size again. A CSS transform on the picture itself, so the magnifier and the brush keep working.
 // A module loaded after app.js; uses its helpers ($, $$, icon).
@@ -93,7 +93,7 @@ function panzoom(stage, src, click) {
     if (!cur()) return;
     const { cx, cy, fit, nw } = geo(); if (!fit) return;
     const max = 24 * nw / fit[2], nz = zoomStep(z, f, max);
-    if (nz === z) { if (f > 1 && z > 1) reset(); return; } // a click at the deepest zoom: back to the picture's size
+    if (nz === z) return; // at the deepest zoom it stays: scroll or Esc to go back
     tx = keepPoint(x - cx, tx, z, nz, fit[2] / 2); ty = keepPoint(y - cy, ty, z, nz, fit[3] / 2); z = nz;
     if (z === 1) tx = ty = 0;
     apply();

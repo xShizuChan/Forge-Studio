@@ -26,7 +26,7 @@ let gFilter = 'all', lbIndex = -1, lbItems = [];
 // Gallery: the album on show ('' = all pictures); Select mode and the picked entry objects (Save moves a file: read h.file when acting)
 let gAlbum = '', gSelMode = false, gSel = new Set(), gAnchor = null, selNote = '';
 let gF = { model: '', lora: '', mode: '', shape: '', date: '', char: '', outfit: '', expr: '' }; // the Filters row (galfilter.js): '' = any
-let shown = null, stripItems = [], justSaved = ''; // preview: the entry on show, the recent strip, the last file the Save button wrote
+let shown = null, stripItems = [], justSaved = '', pinned = false; // preview: the entry on show, the recent strip, the last file the Save button wrote; pinned: picked from the strip while a job runs, so the live preview leaves it alone
 // Mode: txt2img, img2img, inpaint or video. Per browser (not in presets). <html data-mode> switches the layout (style.css).
 const MODES = { txt2img: 'Text → Image', img2img: 'Image → Image', inpaint: 'Inpaint', video: 'Video' };
 let mode = MODES[store.get('mode')] ? store.get('mode') : 'txt2img';
@@ -1170,7 +1170,7 @@ function start(job) {
 }
 const generate = () => start(shot());
 async function run(job) {
-  running = job; busy = true; stopReq = false; addRecentPrompt(job.form, job.body.priv);
+  running = job; busy = true; stopReq = false; pinned = false; addRecentPrompt(job.form, job.body.priv);
   const p = job.body.payload; // what needed Forge's lists: VAE / text encoder paths, and Video's speed LoRA and Wan LoRAs (none for an upscale)
   if (job.form?.modules && p?.override_settings) p.override_settings.forge_additional_modules = modPaths(job.form.modules);
   if (job.early && job.body.mode === 'video') p.prompt = window.Video.prompt(job.form);
@@ -1469,7 +1469,7 @@ async function progress() {
     const left = (v && v.eta(ms)) ?? (p.eta_relative && (!v || st.sampling_step > 0) ? Math.round(p.eta_relative) : 0); // Forge's guess is wild while models load
     $('#bar').style.width = pct + '%'; document.body.style.setProperty('--p', pct / 100); document.title = `${pct}% · Forge Studio`; // --p: the Generate button's fill and the line under the picture
     status(`${curWhat} ${curJob} · ${v ? v.what() + ' · ' : ''}step ${st.sampling_step ?? 0}/${st.sampling_steps ?? '?'}${left ? ` · ~${dur(left * 1000)} left` : ''} · ${dur(ms)}`);
-    if (p.current_image) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
+    if (p.current_image && !pinned) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
   } catch {}
 }
 $('#generate').onclick = generate;
@@ -1509,7 +1509,7 @@ const unsaved = () => D.history.filter(h => h.saved === false); // auto-save off
 // Closing or reloading the tab with unsaved pictures or queued work: the browser asks first (in its own words).
 addEventListener('beforeunload', e => { if (unsaved().length || running || queue.length) { e.preventDefault(); e.returnValue = ''; } });
 function showResult(en) {
-  shown = en; stripItems = [en, ...stripItems.filter(x => x !== en)].slice(0, 30);
+  if (!pinned) shown = en; stripItems = [en, ...stripItems.filter(x => x !== en)].slice(0, 30);
   drawImages();
 }
 // A new picture that looks broken (corrupt.js: black, rainbow noise, glitter): Forge's model got damaged in memory. At most once
@@ -1617,11 +1617,11 @@ document.addEventListener('click', e => {
 $('#pvSaveAll').onclick = saveAll;
 $('#previewImg').onclick = $('#previewVid').onclick = () => { if (shown) openLb(shown, D.history); };
 $('#previewImg').onerror = e => { e.target.removeAttribute('src'); $('#previewEmpty').hidden = false; };
-$('#strip').onclick = e => { const b = e.target.closest('.thumb'); if (b) { shown = stripItems[+b.dataset.i]; drawPreview(); } };
+$('#strip').onclick = e => { const b = e.target.closest('.thumb'); if (b) { shown = stripItems[+b.dataset.i]; pinned = busy; drawPreview(); } };
 // ← / → (buttons on the picture, or the arrow keys on Create): step through the recent strip; the strip runs newest to oldest, left to right.
 function stepPreview(d) {
   const i = stripItems.indexOf(shown) + d; if (i < 0 || i >= stripItems.length) return;
-  shown = stripItems[i]; drawPreview(); $('#strip [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  shown = stripItems[i]; pinned = busy; drawPreview(); $('#strip [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 $('#pvPrev').onclick = () => stepPreview(-1);
 $('#pvNext').onclick = () => stepPreview(1);

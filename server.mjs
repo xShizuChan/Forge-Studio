@@ -1481,7 +1481,7 @@ const readBody = req => new Promise((ok, bad) => {
 });
 // What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
 // folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
-const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs'];
+const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'manga'];
 const SERVER_ONLY = ['civitaiKey', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
 // guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
 // Explorer on a folder or file (an argument made here, never text from the page).

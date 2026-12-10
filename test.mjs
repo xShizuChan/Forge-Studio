@@ -7,6 +7,7 @@ import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndex
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, planMerge, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
+import { layout, leaves, mirror, relayout, TEMPLATES, atFor, sizeFor, cover, panelPrompt, panelNegative, wrap, crc32, zip } from './public/manga.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
 import { dilate, buildMask, sketchGrow, expandPlan } from './public/inpaint.js';
 import { BUILTIN_POSES, POSE_CATS, ADULT_CAT, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
@@ -1109,4 +1110,35 @@ console.log('ok');
   assert.deepEqual(appendTags('1girl', ['1Girl']), { text: '1girl', added: 0 });
   assert.deepEqual(appendTags('a cat', []), { text: 'a cat', added: 0 });
   console.log('zoom ok');
+}
+{ // manga.js: page layout, reading order, mirror, panel sizes, prompts, text wrapping, the .zip
+  const box = p => p.poly.reduce((b, [x, y]) => ({ x0: Math.min(b.x0, Math.round(x)), y0: Math.min(b.y0, Math.round(y)), x1: Math.max(b.x1, Math.round(x)), y1: Math.max(b.y1, Math.round(y)) }), { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 });
+  const four = TEMPLATES.four.make(), { panels, gaps } = layout(four, 1414, 40, 20);
+  assert.equal(panels.length, 4); assert.equal(gaps.length, 3);
+  assert.deepEqual(box(panels[0]), { x0: 40, y0: 40, x1: 490, y1: 697 }); // inside the margin, a 20-wide gap at the middle of each side
+  assert.deepEqual(box(panels[3]), { x0: 510, y0: 717, x1: 960, y1: 1374 });
+  const order = leaves(four, false).map(l => l.id), m = mirror(four);
+  assert.deepEqual(leaves(m, true).map(l => l.id), order); // right to left: the same panels in the same order...
+  assert.equal(box(layout(m, 1414, 40, 20).panels.find(p => p.leaf.id === order[0])).x0, 510); // ...the first one now at the top right
+  assert.equal(atFor(gaps[0].node, gaps[0].poly, 500, 40 + 1334 * .25), .25); // a dragged gap
+  assert.equal(atFor(gaps[0].node, gaps[0].poly, 500, 0), .05); // kept inside the page
+  for (const [k, t] of Object.entries(TEMPLATES)) { const r = t.make(), n = leaves(r).length; assert.equal(layout(r, 1414, 40, 18).panels.length, n, k); assert.equal(layout(mirror(r), 3000, 40, 18).panels.length, n, k); }
+  const ls = leaves(four, false); ls[0].text = 'one'; ls[3].pic = { file: 'x.png' };
+  const re = relayout(four, TEMPLATES.two.make, false); // a new layout keeps the panels in reading order
+  assert.equal(leaves(re.root, false).length, 2); assert.equal(leaves(re.root, false)[0].text, 'one'); assert.equal(re.lost.length, 2); assert.equal(re.lost[1].pic.file, 'x.png');
+  assert.deepEqual(sizeFor(1, 1024, 1024), [1024, 1024]); assert.deepEqual(sizeFor(2, 1024, 1024), [1472, 704]); assert.deepEqual(sizeFor(10, 512, 512), [896, 320]); // 3:1 at most
+  assert.deepEqual(cover(1000, 500, { x: 0, y: 0, w: 100, h: 100 }), { x: -50, y: 0, w: 200, h: 100 });
+  assert.deepEqual(cover(1000, 500, { x: 0, y: 0, w: 100, h: 100 }, 1, -1), { x: 0, y: 0, w: 200, h: 100 }); // its left edge shows
+  const card = { id: 'c1', name: 'Mia', trigger: 'mia', negative: 'extra fingers', types: { sdxl: { lora: 'mia_v1', weight: 0.8 } }, outfits: [{ name: 'School', text: 'school uniform' }], expressions: [{ name: 'Smile', text: 'smile' }] };
+  const bk = { style: 'monochrome, greyscale', negative: 'color' }, lf = { who: [{ id: 'c1', outfit: 0, expr: 0 }], frame: 'upper body', angle: '', text: 'waving' };
+  assert.equal(panelPrompt(bk, lf, [card], 'sdxl'), 'monochrome, greyscale, <lora:mia_v1:0.8>, mia, school uniform, smile, upper body, waving');
+  assert.equal(panelNegative(bk, lf, [card], 'sdxl', 'lowres'), 'lowres, color, extra fingers');
+  assert.equal(panelPrompt(bk, { ...lf, who: [{ id: 'gone' }] }, [card], 'sdxl'), 'monochrome, greyscale, upper body, waving'); // a deleted card is left out
+  const ten = { measureText: s => ({ width: s.length * 10 }) };
+  assert.deepEqual(wrap(ten, 'aa bb cc', 50), ['aa bb', 'cc']); assert.deepEqual(wrap(ten, 'abcdefgh', 30), ['abc', 'def', 'gh']); assert.deepEqual(wrap(ten, 'a\n\nb', 50), ['a', '', 'b']);
+  assert.equal(crc32(new TextEncoder().encode('hello')), 0x3610a686);
+  const z = zip([{ name: 'a.txt', data: new TextEncoder().encode('hi') }]), dv = new DataView(z.buffer), end = z.length - 22;
+  assert.equal(dv.getUint32(0, true), 0x04034b50); assert.equal(new TextDecoder().decode(z.slice(30, 37)), 'a.txthi');
+  assert.equal(dv.getUint32(end, true), 0x06054b50); assert.equal(dv.getUint16(end + 10, true), 1); assert.equal(dv.getUint32(end + 16, true), 37); // one file; its directory entry after it
+  console.log('manga ok');
 }

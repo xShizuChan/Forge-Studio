@@ -2732,6 +2732,11 @@ function setMode(m, quiet) {
   const was = mode, swap = !quiet && MODES[m] && m !== was;
   if (swap) window.Undo?.flush();
   mode = MODES[m] ? m : 'txt2img'; store.set('mode', mode); document.documentElement.dataset.mode = mode;
+  if (swap) { // each mode keeps its own prompt and negative (store 'modePrompts'); a mode's first visit starts from the ones on screen
+    let all; try { all = JSON.parse(store.get('modePrompts')) || {}; } catch { all = {}; }
+    const f = readForm(); all[was] = { prompt: f.prompt, negative: f.negative }; store.set('modePrompts', JSON.stringify(all));
+    if (all[mode]) writeForm(all[mode]);
+  }
   $$('#modes button').forEach(b => { b.classList.toggle('on', b.dataset.mode === mode); b.setAttribute('aria-selected', b.dataset.mode === mode); });
   if (!quiet && was !== mode && (was === 'video' || mode === 'video')) window.Video?.switched(was, mode); // Wan settings in, image settings back
   window.Video?.attr(); window.Inpaint?.fit(); extModeChanged(); syncUI();

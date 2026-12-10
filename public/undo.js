@@ -3,8 +3,8 @@
 // folds the switch into the current step with Undo.rebase). Not the start image or the mask either: the inpaint editor and
 // the skeleton editor keep their own undo. A burst of typing is one step (a snapshot ~700 ms after the last change);
 // applying a preset, model type defaults, PNG Info settings and a pose are each their own step (Undo.mark before the
-// change). A step made in another mode puts its values into the fields of the mode you are in, except the model settings
-// Video swaps for its own (Video.SWAP). A module loaded after app.js; uses its helpers ($, readForm, writeForm, mode, MODES).
+// change). A step made in another mode puts its values into the fields of the mode you are in, except the prompt and
+// negative (each mode keeps its own, app.js setMode) and the model settings Video swaps for its own (Video.SWAP). A module loaded after app.js; uses its helpers ($, readForm, writeForm, mode, MODES).
 // makeHistory touches no DOM (test.mjs).
 
 // Snapshots are strings (JSON); a step that changes nothing is not added. cap: how many steps back.
@@ -60,9 +60,11 @@ function setup() {
     r.title = h.redoLabel && !pending ? `Redo: ${h.redoLabel}  (Ctrl+Y)` : 'Nothing to redo';
     u.setAttribute('aria-label', u.title); r.setAttribute('aria-label', r.title);
   }
-  const same = (a, b) => { // the same form? The mode alone is no difference; across Video's border its swapped model settings aren't either
+  // The fields a step from mode a leaves alone in mode b: each mode's own prompts, and across Video's border its swapped model settings
+  const apart = (a, b) => [...(a !== b ? ['prompt', 'negative'] : []), ...((a === 'video') !== (b === 'video') ? window.Video?.SWAP || [] : [])];
+  const same = (a, b) => { // the same form? The mode alone is no difference, nor the fields that stay apart
     const x = JSON.parse(a), y = JSON.parse(b);
-    if ((x.mode === 'video') !== (y.mode === 'video')) for (const k of window.Video?.SWAP || []) { delete x.form[k]; delete y.form[k]; }
+    for (const k of apart(x.mode, y.mode)) { delete x.form[k]; delete y.form[k]; }
     return JSON.stringify(x.form) === JSON.stringify(y.form);
   };
   function commit() {
@@ -79,7 +81,7 @@ function setup() {
   function apply(s) {
     if (!s) return;
     const { mode: m, form } = JSON.parse(s);
-    if ((m === 'video') !== (mode === 'video')) for (const k of window.Video?.SWAP || []) delete form[k]; // the other side's model settings stay out
+    for (const k of apart(m, mode)) delete form[k]; // the other mode's prompts and (across Video's border) model settings stay out
     applying = true;
     try { writeForm(form); } finally { applying = false; }
     clearTimeout(timer); timer = 0; label = ''; draw();

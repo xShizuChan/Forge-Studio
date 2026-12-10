@@ -1400,7 +1400,7 @@
 <div class="card libmenu tagpop" id="dbTagPop" popover data-tint="danbooru" aria-label="Tag suggestions"></div>
 
 <!-- CivitAI downloads: a popover, so it also shows above the details drawer -->
-<div class="card cvtray" id="cvTray" popover="manual" data-tint="civitai"><div class="cardhead"><h2>Downloads</h2><button class="mini" id="cvTrayHide">Hide</button></div><div id="cvJobs"></div></div>
+<div class="card cvtray" id="cvTray" popover="manual" data-tint="civitai"><div class="cardhead"><h2 id="cvTrayTitle">Downloads</h2><span class="row tight"><button class="mini" id="cvTrayClear" title="Clear the finished, failed and canceled ones from the list (running downloads go on)" hidden>Clear finished</button><button class="mini" id="cvTrayFold" aria-expanded="true" title="Fold the list down to one line; Expand brings it back">Collapse</button><button class="mini" id="cvTrayHide" title="Close this box (it comes back with the next download)">Hide</button></span></div><div id="cvJobs"></div></div>
 
 <div id="toasts" popover="manual" role="status" aria-live="polite"></div>
 

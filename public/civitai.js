@@ -129,10 +129,10 @@ function setup() {
   }
   function draw() {
     if (!items.length) { $('#cvGrid').innerHTML = `<div class="empty">${icon('search')}<b>Nothing found</b><span>Try other words, or another type or base model.</span></div>`; return; }
-    $('#cvGrid').innerHTML = items.map((m, i) => { const v = m.versions[0] || {}, img = preview(m); return (
+    $('#cvGrid').innerHTML = items.map((m, i) => { const v = m.versions[0] || {}, img = preview(m), bs = baseList(m); return (
       `<article class="cvcard${m.installed ? ' have' : ''}" data-i="${i}">` +
       `<button class="cvthumb" data-open="${i}" aria-label="${esc(m.name)}">${media(img)}${img && hidden(img) ? `<span class="cvmature">Mature · click to show</span>` : ''}` +
-      `<span class="cvbadges"><span class="tag">${esc(TYPE_LABEL[m.type] || m.type)}</span>${v.baseModel ? `<span class="tag">${esc(v.baseModel)}</span>` : ''}${v.paid ? `<span class="tag pay">${v.paid === 'paid' ? 'Paid' : 'Early access'}</span>` : ''}</span>` +
+      `<span class="cvbadges"><span class="tag">${esc(TYPE_LABEL[m.type] || m.type)}</span>${bs.length > 1 ? `<span class="tag" title="One file for each: ${esc(bs.join(', '))}">${bs.length} base models</span>` : v.baseModel ? `<span class="tag">${esc(v.baseModel)}</span>` : ''}${v.paid ? `<span class="tag pay">${v.paid === 'paid' ? 'Paid' : 'Early access'}</span>` : ''}</span>` +
       (m.installed ? `<span class="cvhave">${icon('check')}Installed</span>` : '') + '</button>' +
       `<div class="cvbody"><b title="${esc(m.name)}">${esc(m.name)}</b><span class="hint">${m.creator ? 'by ' + esc(m.creator) : ''}</span>` +
       `<span class="cvstats hint"><span title="Downloads">${icon('save')}${fmtN(m.stats.downloads)}</span><span title="Likes">${icon('heart')}${fmtN(m.stats.likes)}</span></span></div></article>`); }).join('');
@@ -182,6 +182,7 @@ function setup() {
     const a = t.offsetLeft - strip.offsetLeft, b = a + t.offsetWidth;
     if (a < strip.scrollLeft) strip.scrollLeft = a - 8; else if (b > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = b - strip.clientWidth + 8;
   }
+  const baseList = m => [...new Set(m.versions.map(x => x.baseModel).filter(Boolean))]; // the base models a page has versions for
   function drawPic() { // another picture of the same version: only the stage and the strip change, the rest of the panel stays put
     const v = open.versions[ver], body = $('#cvdBody'), stage = body.querySelector('.cvstage'); if (!stage) return drawModel();
     stage.outerHTML = stageHtml(v); window.Zoom?.attach(body.querySelector('.cvstage'));
@@ -196,7 +197,8 @@ function setup() {
       (imgs.length > 1 ? `<div class="strip cvstrip">${imgs.map((x, i) => `<button class="thumb${i === pic ? ' on' : ''}" data-goto="${i}" aria-label="Picture ${i + 1}">${x.type === 'video' ? `<span class="cvnone">▶</span>` : `<img loading="lazy" class="${hidden(x) ? 'blur' : ''}" src="${esc(thumb(x.url, 160))}" alt="">`}</button>`).join('')}</div>` : '') +
       `<div class="cvmeta"><span class="tag">${esc(v.baseModel || '?')}</span>${v.paid ? `<span class="tag pay" title="${esc(payNote(v))}">${v.paid === 'paid' ? 'Paid' : 'Early access'}</span>` : ''}<span class="hint">${icon('save')}${fmtN(m.stats.downloads)} downloads · ${icon('heart')}${fmtN(m.stats.likes)}${v.publishedAt ? ' · published ' + day(v.publishedAt) : ''}</span>${m.tags.slice(0, 8).map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` +
       (m.license ? `<p class="hint cvlic" title="What the maker allows, as set on CivitAI">License: ${licenseWords(m.license)}</p>` : '') +
-      (m.versions.length > 1 ? `<span class="lbl">Version</span><select id="cvdVer">${m.versions.map((x, i) => `<option value="${i}"${i === ver ? ' selected' : ''}>${esc(x.name)} · ${esc(x.baseModel)}${x.publishedAt ? ' · ' + day(x.publishedAt) : ''}${x.files.some(f => f.installed) ? ' · installed' : ''}${x.paid === 'paid' ? ' · paid' : x.paid ? ' · early access' : ''}</option>`).join('')}</select>` : '') +
+      (m.versions.length > 1 ? `<span class="lbl">Version</span><select id="cvdVer">${m.versions.map((x, i) => `<option value="${i}"${i === ver ? ' selected' : ''}>${esc(x.name)} · ${esc(x.baseModel)}${x.publishedAt ? ' · ' + day(x.publishedAt) : ''}${x.files.some(f => f.installed) ? ' · installed' : ''}${x.paid === 'paid' ? ' · paid' : x.paid ? ' · early access' : ''}</option>`).join('')}</select>` +
+        (baseList(m).length > 1 ? `<p class="hint">This page has one file per base model (${esc(baseList(m).join(', '))}). Pick the version for the kind of model you use: a file made for one kind does not work with another.</p>` : '') : '') +
       (words.length ? `<div class="fieldhead"><span>Trigger words</span><button class="mini" id="cvdAddWords">+ Add to prompt</button><button class="mini" id="cvdCopyWords">${icon('copy')}Copy</button></div><div class="chips">${words.map(w => `<button class="chip" data-word="${esc(w)}" title="Copy">${esc(w)}</button>`).join('')}</div>` : '') +
       `<div class="fieldhead"><span>Files</span><span class="hint">${m.folder ? `go to Forge's ${esc(m.folder)} folder` : ''}</span></div>` +
       `<div class="cvfiles">${v.files.map(fl => fileRow(m, v, fl)).join('') || '<p class="hint">No downloadable model file in this version.</p>'}</div>` +
@@ -269,8 +271,14 @@ function setup() {
       toast(e.message, 'bad');
     }
   }
-  let trayHidden = false;
+  let trayHidden = false, trayFolded = false; // folded: one line with the total, Expand opens it again
   $('#cvTrayHide').onclick = () => { trayHidden = true; tray(false); };
+  $('#cvTrayFold').onclick = () => { trayFolded = !trayFolded; drawTray(); };
+  const running = j => ['waiting', 'downloading'].includes(j.state);
+  $('#cvTrayClear').onclick = async () => { // finished rows only: a running download is never canceled from here
+    await Promise.all(jobs.filter(j => !running(j)).map(j => api('/studio/civitai/cancel', { method: 'POST', body: { id: j.id } }).catch(() => {})));
+    poll();
+  };
   function tray(show) { // re-opened so it sits above an open dialog
     const t = $('#cvTray'), on = t.matches(':popover-open');
     try { if (on && (!show || $('dialog[open]'))) t.hidePopover(); if (show && (!on || $('dialog[open]'))) t.showPopover(); } catch {}
@@ -293,6 +301,11 @@ function setup() {
   }
   function drawTray() {
     const want = !trayHidden && jobs.length > 0; if (want !== $('#cvTray').matches(':popover-open')) tray(want);
+    const act = jobs.filter(running), got = act.reduce((s, j) => s + (j.got || 0), 0), all = act.reduce((s, j) => s + (j.total || 0), 0);
+    $('#cvTray').classList.toggle('folded', trayFolded);
+    $('#cvTrayFold').textContent = trayFolded ? 'Expand' : 'Collapse'; $('#cvTrayFold').setAttribute('aria-expanded', !trayFolded);
+    $('#cvTrayClear').hidden = !jobs.some(j => !running(j));
+    $('#cvTrayTitle').textContent = !trayFolded ? 'Downloads' : act.length ? `Downloads · ${act.length} running${all ? ` · ${Math.floor(got / all * 100)}%` : ''}` : `Downloads · ${jobs.length} finished`;
     $('#cvJobs').innerHTML = jobs.map(j => { const pct = j.total ? Math.min(100, j.got / j.total * 100) : 0, active = ['waiting', 'downloading'].includes(j.state); return (
       `<div class="cvjob ${j.state}"><div class="row between"><b title="${esc(j.name)}">${esc(j.name)}</b><button class="icon ghost sm" data-cancel="${j.id}" title="${active ? 'Cancel and delete the part downloaded' : 'Clear from the list'}" aria-label="${active ? 'Cancel' : 'Clear'}">${icon('x')}</button></div>` +
       `<div class="cvbar"><i style="width:${j.state === 'done' ? 100 : pct.toFixed(1)}%"></i></div>` +

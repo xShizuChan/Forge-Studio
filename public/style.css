@@ -1018,6 +1018,8 @@ button.chip:hover { border-color: var(--accent); background: var(--soft); }
 .skel i { display: block; height: 12px; border-radius: 6px; margin: 4px 0; }
 .skel i + i { width: 60%; }
 .cvfoot { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 18px 0 8px; min-height: 40px; }
+.cvtray.folded #cvJobs { display: none; }
+.cvtray .cardhead h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cvtray { position: fixed; inset: auto 16px 16px auto; margin: 0; color: var(--text); width: min(360px, calc(100vw - 32px)); max-height: 50vh; overflow: auto; box-shadow: var(--pop); }
 .cvjob { padding: 8px 0; border-top: 1px solid var(--line); }
 .cvjob .row { margin: 0; flex-wrap: nowrap; }

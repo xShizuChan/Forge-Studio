@@ -98,6 +98,31 @@ function toast(msg, kind = '', info) {
 // "That went in": a green check message at the thing that just received something (the prompt box, the start image…), which glows
 // for a moment; both fade away. from: in a text box, the new text from that index is selected for the moment. When the target is
 // not on screen (another tab, under a dialog), the message goes to the top as a green toast instead. landed('#prompt', '5 tags added')
+// A short note pinned above a spot on screen (r: its rect), gone after ms. tip: the accent-colored kind, below a spot the header would cover.
+function noteAt(r, msg, ic, tip = false, ms = 2600) {
+  const n = document.createElement('div'); n.className = 'landnote' + (tip ? ' tip' : ''); n.innerHTML = icon(ic); n.append(msg);
+  const top = r.top - 36 >= 64 ? r.top - 36 : tip ? r.bottom + 8 : r.top + 8; // above it; else below it (a tip) or inside its top edge
+  Object.assign(n.style, { top: top + 'px', left: Math.max(8, Math.min(r.left + 8, innerWidth - 320)) + 'px' });
+  document.body.append(n);
+  setTimeout(() => { n.classList.add('out'); setTimeout(() => n.remove(), 400); }, ms);
+}
+const pulse = el => { el.classList.remove('spot'); void el.offsetWidth; el.classList.add('spot'); el.addEventListener('animationend', () => el.classList.remove('spot'), { once: true }); };
+// First look: a button that only shows up now and then pulses twice, with a short note, the first time it is on screen. Once per
+// browser (store 'seen.<key>'); one at a time, the next one waits for the next redraw. Inside an open dialog: the pulse only.
+const FIRST = { pvFinish: ['finish', 'Finish makes this draft again in full, same seed'], lbFinish: ['finish', ''],
+  pvLive: ['live', 'Back to live shows the picture being made'], queueBtn: ['queue', 'Queue: the jobs waiting their turn (Q)'],
+  pvSaveAll: ['saveall', 'Save all keeps every unsaved picture in your folder'], pvGrid: ['grid', 'Save as grid puts the unsaved pictures side by side in one file'] };
+function firstLook(...ids) {
+  for (const id of ids) {
+    const el = $('#' + id), [key, msg] = FIRST[id];
+    if (!el || el.hidden || store.get('seen.' + key)) continue;
+    const r = el.getBoundingClientRect(), dlg = $('dialog[open]');
+    if (!r.width || r.bottom < 64 || r.top > innerHeight || (dlg && !dlg.contains(el))) continue; // not on screen now: next time
+    store.set('seen.' + key, '1'); pulse(el);
+    if (!dlg && msg) noteAt(r, msg, 'spark', true, 4500);
+    return;
+  }
+}
 function landed(sel, msg, { from } = {}) {
   const el = $(sel);
   if (!el || $('dialog[open]') || !el.getClientRects().length) return toast(msg, 'good');
@@ -107,11 +132,7 @@ function landed(sel, msg, { from } = {}) {
     el.classList.remove('landed'); void el.offsetWidth; el.classList.add('landed');
     el.addEventListener('animationend', () => el.classList.remove('landed'), { once: true });
     if (from != null && el.tagName === 'TEXTAREA' && el.value.length > from) { el.focus({ preventScroll: true }); el.setSelectionRange(from, el.value.length); }
-    const n = document.createElement('div'); n.className = 'landnote'; n.innerHTML = icon('check'); n.append(msg);
-    const top = r.top - 36 >= 64 ? r.top - 36 : r.top + 8; // above it; inside its top edge when the header would cover that
-    Object.assign(n.style, { top: top + 'px', left: Math.max(8, Math.min(r.left + 8, innerWidth - 320)) + 'px' });
-    document.body.append(n);
-    setTimeout(() => { n.classList.add('out'); setTimeout(() => n.remove(), 400); }, 2600);
+    noteAt(r, msg, 'check');
   }));
 }
 const status = msg => { $('#progText').textContent = msg; };
@@ -1232,7 +1253,7 @@ function syncDock() {
   g.title = !forgeUp ? 'Forge is not connected. + Queue keeps the job until it is back.' : running ? 'Adds to the queue: it starts when the running job is done' : '';
   $('#archSave').disabled = !!running; $('#stop').disabled = !running && !forever;
   $('#forever').classList.toggle('on', forever); $('#forever').setAttribute('aria-pressed', forever);
-  qb.hidden = !n && !running; qb.textContent = `Queue (${n})${qPaused && n ? ' · paused' : ''}`;
+  qb.hidden = !n && !running; qb.textContent = `Queue (${n})${qPaused && n ? ' · paused' : ''}`; if (n) firstLook('queueBtn');
   if ($('#queuePop').matches(':popover-open')) { drawQueue(); placePop($('#queuePop'), qb, true); }
   window.Cards?.tick(); // cards.js: a sheet whose cells are all done is put together; one with a lost cell is dropped
   tickTests(); // a LoRA weight test that is done opens in Compare
@@ -1403,7 +1424,7 @@ async function fix(h, what, then) {
 const canFinish = h => !!h?.draft && !isVid(h) && !h.grid;
 function finishJob(h) {
   const ck = { ...noMode(BASE), ...h.draft }.checkpoint;
-  if (listed && !lists.models.some(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === ck)) { toast(`This draft's checkpoint is not installed any more: ${ck}`, 'bad'); return null; }
+  if (ck && listed && !lists.models.some(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === ck)) { toast(`This draft's checkpoint is not installed any more: ${ck}`, 'bad'); return null; }
   const r = window.PngInfo.formOf(h.infotext || '').form;
   const job = withMode('txt2img', () => snapshot({ ...noMode(BASE), ...h.draft, prompt: h.prompt, negative: h.negative ?? '', seed: h.seed,
     subseed: r.subseed ?? -1, subseedStrength: r.subseedStrength ?? 0, styles: [], batch: 1, script: '' }, 1));
@@ -1456,7 +1477,10 @@ function tickTests() {
 }
 addEventListener('close', () => setTimeout(tickTests), true);
 $('#draft').checked = store.get('draft') === '1';
-$('#draft').onchange = e => store.set('draft', e.target.checked ? '1' : '0');
+$('#draft').onchange = e => {
+  store.set('draft', e.target.checked ? '1' : '0');
+  const f = readForm(); if (e.target.checked && !f.hr && !f.ad) noteAt(e.target.closest('label').getBoundingClientRect(), 'Draft skips Hires fix and ADetailer for a quick look: switch one of them on, or Draft has nothing to skip', 'spark', true, 6000);
+};
 $('#pvVary').onclick = () => variations(shown);
 $('#pvUp').onclick = () => upscaleJob(shown);
 $('#lbVary').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); variations(h); };
@@ -1539,17 +1563,17 @@ function drawPreview() {
   if (en && img.dataset.file !== en.file) { img.dataset.file = en.file; img.src = stillUrl(en); $('#previewEmpty').hidden = true; }
   if (isVid(en) && vid.dataset.file !== en.file) { vid.dataset.file = en.file; vid.poster = stillUrl(en); vid.src = imgUrl(en.file, en.time); }
   img.classList.toggle('cut', !!en?.cutout); img.hidden = isVid(en); vid.hidden = !isVid(en); if (!isVid(en) && vid.dataset.file) { vid.dataset.file = ''; vid.removeAttribute('src'); vid.load(); }
-  $('#previewBadge').hidden = !uns && !en?.incog; $('#previewBadge').textContent = en?.incog ? 'Incognito' : 'Unsaved'; $('#previewBadge').classList.toggle('incog', !!en?.incog);
+  $('#previewBadge').hidden = !uns && !en?.incog && !en?.draft; $('#previewBadge').textContent = [en?.draft && 'Draft', en?.incog ? 'Incognito' : uns && 'Unsaved'].filter(Boolean).join(' · '); $('#previewBadge').classList.toggle('incog', !!en?.incog);
   $('#pvSave').hidden = !uns; $('#pvFull').hidden = !en; $('#pvSend').hidden = !en; $('#pvVaryRow').hidden = $('#pvFixRow').hidden = !canRedo(en); $('#pvVary').hidden = !canVary(en); $('#pvFinish').hidden = !canFinish(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en); $('#pvSend [data-send="expand"]').hidden = isVid(en); upLabel();
   $('#pvSaveAll').hidden = n < (uns ? 2 : 1); $('#pvSaveAll').textContent = `Save all unsaved (${n})`;
   const ng = unsaved().filter(h => !isVid(h)).length; $('#pvGrid').hidden = ng < 2; $('#pvGrid').textContent = `Save as grid (${ng})`;
   $('#pvClearUnsaved').hidden = !n; $('#pvClearUnsaved').textContent = `Delete unsaved (${n})…`;
-  liveBtn();
+  liveBtn(); requestAnimationFrame(() => firstLook('pvLive', 'pvFinish', 'pvSaveAll', 'pvGrid'));
   const at = stripItems.indexOf(en); $('#pvPrev').hidden = at < 1; $('#pvNext').hidden = at < 0 || at >= stripItems.length - 1;
   $('#previewInfo').textContent = !en ? '' : uns ? (en.incog ? 'Incognito: not saved. Deleted when Studio closes.' : 'Not saved yet. It disappears when Studio closes.')
     : [(en.file === justSaved ? 'Saved ✓ ' : '') + fileName(en.file), en.draft && 'Draft', `seed ${en.seed}`, isVid(en) && `${en.frames} frames, ${(en.frames - 1) / en.fps} s`, en.secs && `made in ${dur(en.secs * 1000)}`].filter(Boolean).join(' · ');
   $('#strip').innerHTML = stripItems.map((h, i) =>
-    `<button class="thumb${h.cutout ? ' cut' : ''}${h.saved === false ? ' unsaved' : ''}${h.incog ? ' incog' : ''}${isVid(h) ? ' vid' : ''}" data-i="${i}"${h === en ? ' aria-current="true"' : ''} title="${isVid(h) ? 'Video · ' : ''}Seed ${esc(h.seed)}${h.incog ? ' · incognito' : h.saved === false ? ' · not saved yet' : ''}"><img loading="lazy" src="${stillUrl(h)}" alt="Recent ${isVid(h) ? 'video' : 'image'}"></button>`).join('');
+    `<button class="thumb${h.cutout ? ' cut' : ''}${h.saved === false ? ' unsaved' : ''}${h.draft ? ' draft' : ''}${h.incog ? ' incog' : ''}${isVid(h) ? ' vid' : ''}" data-i="${i}"${h === en ? ' aria-current="true"' : ''} title="${isVid(h) ? 'Video · ' : ''}Seed ${esc(h.seed)}${h.incog ? ' · incognito' : h.saved === false ? ' · not saved yet' : ''}"><img loading="lazy" src="${stillUrl(h)}" alt="Recent ${isVid(h) ? 'video' : 'image'}"></button>`).join('');
   window.Poses?.drawPreview(); // poses.js: the "Redraw in …" button of the two-step pose route
 }
 // Redraw every place that shows gallery entries (after a new image, a save, a favorite…).
@@ -2037,7 +2061,7 @@ function drawLb() {
       : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
   window.Video?.drawExports(h);
   $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);
-  $('#lbSave').hidden = !uns; $('#lbAll').classList.toggle('primary', !uns); $('#lbAll').classList.toggle('ghost', uns); $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); upLabel();
+  $('#lbSave').hidden = !uns; $('#lbAll').classList.toggle('primary', !uns); $('#lbAll').classList.toggle('ghost', uns); $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); requestAnimationFrame(() => firstLook('lbFinish')); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); upLabel();
   $('#lbUnsaved').textContent = !h.incog ? 'Not saved yet. It disappears when Studio closes.' : uns ? 'Incognito: not saved. Deleted when Studio closes.' : 'Incognito: the file stays in your folder; the gallery forgets it when Studio closes.';
   $('#lbPrompt').textContent = h.prompt; $('#lbInfo').textContent = h.infotext || h.prompt;
   $('#lbFile').textContent = uns ? '' : (h.file === justSaved ? 'Saved ✓ ' : '') + fileName(h.file); $('#lbFile').title = uns ? '' : h.file;

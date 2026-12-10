@@ -495,6 +495,7 @@ span.row { margin-top: 0; }
 img.cut, .thumb.cut img { background: repeating-conic-gradient(#cfcfcf 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
 .thumb[aria-current] { box-shadow: 0 0 0 2px var(--accent); }
 .thumb.vid::before { content: ""; position: absolute; right: 5px; top: 5px; width: 0; height: 0; border: 6px solid transparent; border-left: 9px solid #fff; border-right: 0; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .7)); }
+.thumb.draft::before { content: "draft"; position: absolute; inset: 0 0 auto 0; font-size: 10px; font-weight: 600; line-height: 14px; background: var(--cta); color: var(--cta-text); }
 .thumb.unsaved::after { content: "unsaved"; position: absolute; inset: auto 0 0 0; font-size: 10px; font-weight: 600; line-height: 14px; background: var(--warn-bg); color: var(--warn-text); }
 .thumb.incog::after { content: "incognito"; position: absolute; inset: auto 0 0 0; font-size: 10px; font-weight: 600; line-height: 14px; background: var(--incog); color: #fff; }
 
@@ -1138,7 +1139,11 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
 .landnote svg.i { width: 14px; height: 14px; flex: none; } .landnote.out { opacity: 0; transform: translateY(-6px); }
 .landed { animation: landed 1.6s var(--ease); }
 @keyframes landed { 15% { box-shadow: 0 0 0 4px var(--ok), 0 0 28px var(--ok); } 100% { box-shadow: 0 0 0 0 transparent; } }
-@media (prefers-reduced-motion: reduce) { .landed { animation: none; } .landnote { animation: none; } }
+.landnote.tip { background: var(--cta); color: var(--cta-text); max-width: 340px; }
+/* firstLook(): a button seen for the first time pulses twice */
+.spot { animation: spot 1.1s var(--ease) 2; }
+@keyframes spot { 35% { box-shadow: 0 0 0 4px var(--accent), 0 0 22px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .landed, .spot { animation: none; } .landnote { animation: none; } }
 .toast.more { pointer-events: auto; cursor: pointer; } /* an explained error: pressing it opens the details (the box itself lets clicks through) */
 .erradvice { margin: 0; padding-left: 20px; line-height: 1.5; }
 #errRaw { max-height: 40vh; overflow: auto; }

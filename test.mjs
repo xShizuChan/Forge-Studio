@@ -853,6 +853,9 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(r.settings, { civitaiKey: 'k', forgeDir: 'C:\\F', background: { kind: 'color' }, saveFolder: 'C:\\Now', autoSave: false }); // network folder: the current one stays
   assert.equal(restoreData(cur, { ...b, settings: { saveFolder: 'D:\\Old\\[date]' } }).settings.saveFolder, 'D:\\Old\\[date]');
   for (const bad of [[], null, { ...b, presets: null }, { ...b, presets: undefined }, { ...b, presets: {} }, { ...b, settings: [] }]) assert.throws(() => restoreData(cur, bad), { code: 400 });
+  const books = [{ id: 'k', name: 'Book', pages: [] }]; // manga books come back; a backup from before Manga leaves today's
+  assert.deepEqual(restoreData({ ...cur, manga: [] }, { ...b, manga: books }).manga, books);
+  assert.deepEqual(restoreData({ ...cur, manga: books }, b).manga, books);
 }
 // Fix face / hands: the result gets the source's settings text; a picture that came back unchanged is found
 {

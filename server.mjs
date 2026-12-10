@@ -142,7 +142,7 @@ export function restoreData(cur, b, folderOk = saveFolderOk) {
   const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
   if (!plain(b) || !plain(b.settings) || !Array.isArray(b.presets) || !Array.isArray(b.prompts)) throw Object.assign(new Error('That backup can’t be read'), { code: 400 });
   const out = { ...cur }, { civitaiKeySet, ...s } = b.settings;
-  for (const k of ['presets', 'prompts', 'characters', 'poses', 'folders', 'modelTags', 'typeExtras', 'loraPrefs']) if (b[k] !== undefined) out[k] = b[k];
+  for (const k of ['presets', 'prompts', 'characters', 'poses', 'folders', 'modelTags', 'typeExtras', 'loraPrefs', 'manga']) if (b[k] !== undefined) out[k] = b[k];
   for (const x of [...SERVER_ONLY, 'background']) { delete s[x]; if (cur.settings[x] !== undefined) s[x] = cur.settings[x]; }
   if (!folderOk(s.saveFolder)) s.saveFolder = cur.settings.saveFolder;
   out.settings = s;

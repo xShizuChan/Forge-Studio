@@ -307,10 +307,10 @@ function setup() {
     $('#cvTrayClear').hidden = !jobs.some(j => !running(j));
     $('#cvTrayTitle').textContent = !trayFolded ? 'Downloads' : act.length ? `Downloads · ${act.length} running${all ? ` · ${Math.floor(got / all * 100)}%` : ''}` : `Downloads · ${jobs.length} finished`;
     $('#cvJobs').innerHTML = jobs.map(j => { const pct = j.total ? Math.min(100, j.got / j.total * 100) : 0, active = ['waiting', 'downloading'].includes(j.state); return (
-      `<div class="cvjob ${j.state}"><div class="row between"><b title="${esc(j.name)}">${esc(j.name)}</b><button class="icon ghost sm" data-cancel="${j.id}" title="${active ? 'Cancel and delete the part downloaded' : 'Clear from the list'}" aria-label="${active ? 'Cancel' : 'Clear'}">${icon('x')}</button></div>` +
+      `<div class="cvjob ${j.state}"><div class="row between"><b title="${esc(j.name)}">${esc(j.name)}</b>${active ? `<button class="ghost sm danger" data-cancel="${j.id}" title="Stop this download and delete the part downloaded so far">Cancel</button>` : `<button class="icon ghost sm" data-cancel="${j.id}" title="Clear from the list" aria-label="Clear">${icon('x')}</button>`}</div>` +
       `<div class="cvbar"><i style="width:${j.state === 'done' ? 100 : pct.toFixed(1)}%"></i></div>` +
       `<span class="hint">${{ waiting: 'Waiting for a free slot…', downloading: `${fmtSize(j.got / 1024)}${j.total ? ` of ${fmtSize(j.total / 1024)}` : ''}${j.speed ? ` · ${fmtSize(j.speed / 1024)}/s` : ''}`,
-        done: `Installed in ${esc(j.folder)}${j.note ? ' · ' + esc(j.note) : ''}`, failed: esc(j.error || 'Failed'), canceled: 'Canceled' }[j.state]}</span></div>`); }).join('');
+        done: `Installed in ${esc(j.folder)}${j.note ? ' · ' + esc(j.note) : ''}`, failed: esc(j.error || 'Failed'), canceled: 'Stopped: nothing was kept. × clears it from the list' }[j.state]}</span></div>`); }).join('');
     if ($('#cvDlg').open) for (const b of $$('#cvdBody [data-dl], #cvdBody [data-saveas]')) b.disabled = jobs.some(j => j.name === open.versions[ver].files.find(x => x.id === +(b.dataset.dl || b.dataset.saveas))?.name && ['waiting', 'downloading'].includes(j.state));
   }
   $('#cvJobs').onclick = async e => { const b = e.target.closest('[data-cancel]'); if (!b) return; await api('/studio/civitai/cancel', { method: 'POST', body: { id: +b.dataset.cancel } }).catch(err => toast(err.message, 'bad')); poll(); };

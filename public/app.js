@@ -2682,6 +2682,24 @@ function show(v) {
 addEventListener('resize', () => { for (const p of $$('.navpop:popover-open, .forgepop:popover-open, .libmenu:not(.tagpop):popover-open')) try { p.hidePopover(); } catch {} });
 addEventListener('pagehide', () => { const v = $('.view.on')?.id; if (v) { viewScroll[v] = scrollY; try { sessionStorage.setItem('viewScroll', JSON.stringify(viewScroll)); } catch {} } });
 $$('header [data-view]').forEach(b => b.onclick = () => { show(b.dataset.view); b.closest('[popover]')?.hidePopover(); });
+// The number next to a slider (.slval, in the slider's label): a double-click turns it into a box to type in. Enter or clicking away
+// sets the slider, which keeps it within its own min and max and step; Esc leaves it. data-scale: shown ×scale (a % of 0–0.9).
+document.addEventListener('dblclick', e => {
+  const out = e.target.closest('.slval'), l = out?.closest('label'), r = l && (l.querySelector('input[type=range]') || l.control); // an <output> counts as a label's control
+  if (!r || r.type !== 'range' || r.disabled || out.querySelector('input')) return;
+  const k = +(out.dataset.scale || 1), box = document.createElement('input'), old = out.textContent;
+  Object.assign(box, { type: 'number', className: 'slbox', value: +(r.value * k).toFixed(4), min: r.min * k, max: r.max * k, step: (+r.step || 1) * k });
+  box.setAttribute('aria-label', 'Type a number');
+  out.textContent = ''; out.append(box); box.focus(); box.select();
+  let done = false;
+  const end = set => {
+    if (done) return; done = true; const v = box.value.trim(); box.remove(); out.textContent = old;
+    if (set && v !== '' && isFinite(v)) { r.value = v / k; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); }
+  };
+  box.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(ev.key === 'Enter'); } };
+  box.onblur = () => end(true);
+});
+for (const o of $$('.slval')) o.title ||= 'Double-click to type a number';
 // The Tools and Find menus, Use in / Vary under a picture, and the Forge pill's menu: under their button, or over it when the
 // window has no room below (placePop). right: lined up with the button's right edge.
 function menuAt(btn, pop, right) {

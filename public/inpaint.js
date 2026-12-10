@@ -203,7 +203,7 @@ function setup() {
     view.dataset.tool = t; showCursor();
   }
   function setBrush(v) { brush = Math.round(Math.min(600, Math.max(2, v))); store.set('ipSize', brush); $('#ipSize').value = brush; $('#ipSizeVal').textContent = brush; showCursor(); }
-  const setOpacity = v => { store.set('ipOpacity', v); $('#ipOpacity').value = v; cvM.style.opacity = v / 100; };
+  const setOpacity = v => { store.set('ipOpacity', v); $('#ipOpacity').value = v; $('#ipOpacityVal').textContent = v + '%'; cvM.style.opacity = v / 100; };
   $('#ipToolSeg').onclick = e => { const b = e.target.closest('[data-tool]'); if (b) setTool(b.dataset.tool); };
   $('#ipSize').oninput = e => setBrush(+e.target.value);
   $('#ipOpacity').oninput = e => setOpacity(+e.target.value);

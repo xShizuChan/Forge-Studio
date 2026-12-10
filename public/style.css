@@ -545,6 +545,8 @@ img.cut, .thumb.cut img { background: repeating-conic-gradient(#cfcfcf 0 25%, #f
 .iptools .row { margin: 0; flex-wrap: wrap; }
 .iprange { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .iprange input { width: 96px; }
+.slval { cursor: text; font-variant-numeric: tabular-nums; }
+.slval .slbox { width: 64px; height: 24px; padding: 0 6px; font-size: 12px; }
 #ipSizeVal { min-width: 2.5em; font-variant-numeric: tabular-nums; }
 #ipZoom { min-width: 3.5em; font-variant-numeric: tabular-nums; }
 .ipview { position: relative; overflow: hidden; border-radius: 12px; touch-action: none; user-select: none; height: min(70vh, 780px);

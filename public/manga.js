@@ -193,20 +193,25 @@ function setup() {
   }
 
   // ---------- saving and undo ----------
-  let saveT = 0;
+  let saveT = 0, saving = 0;
   function save() { clearTimeout(saveT); saveT = setTimeout(flush, 700); thumbs(); }
-  function flush() { if (!saveT) return; clearTimeout(saveT); saveT = 0; persist('manga').catch(e => toast('Could not save your manga: ' + e.message, 'bad')); }
+  function flush() { if (!saveT) return; clearTimeout(saveT); saveT = 0; saving++; persist('manga').catch(e => toast('Could not save your manga: ' + e.message, 'bad')).finally(() => saving--); }
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   addEventListener('pagehide', flush);
+  // Closing or reloading right after a change: the browser asks first, so the save has time to finish (it may not outlive the page)
+  addEventListener('beforeunload', e => { if (saveT || saving) { flush(); e.preventDefault(); e.returnValue = ''; } });
   const stack = b => hist.get(b.id) || hist.set(b.id, { back: [], fwd: [] }).get(b.id);
-  function mark(b = book()) { if (!b) return; const h = stack(b); h.back.push(JSON.stringify(b)); if (h.back.length > 80) h.back.shift(); h.fwd.length = 0; syncUndo(); }
+  function mark(b = book()) { if (!b) return; const h = stack(b); h.back.push({ t: Date.now(), s: JSON.stringify(b) }); if (h.back.length > 80) h.back.shift(); h.fwd.length = 0; syncUndo(); }
   let markAt = 0;
   const markSoon = () => { if (Date.now() - markAt > 900) mark(); markAt = Date.now(); }; // a burst of wheel turns or key presses is one step
   function undo(redo = false) {
     const b = book(); if (!b) return;
     const h = stack(b), from = redo ? h.fwd : h.back, to = redo ? h.back : h.fwd;
     if (!from.length) return toast(redo ? 'Nothing to redo' : 'Nothing to undo');
-    to.push(JSON.stringify(b)); const s = JSON.parse(from.pop());
+    const st = from.pop(), s = JSON.parse(st.s); to.push({ t: Date.now(), s: JSON.stringify(b) });
+    // Undo is for your own changes: a picture Forge drew after that step stays in its panel
+    const fresh = new Map(b.pages.flatMap(pg => leaves(pg.root)).filter(l => l.pic?.landed > st.t).map(l => [l.id, l.pic]));
+    if (fresh.size) for (const pg of s.pages) for (const l of leaves(pg.root)) if (fresh.has(l.id)) l.pic = fresh.get(l.id);
     for (const k of Object.keys(b)) delete b[k];
     Object.assign(b, s); save(); renderAll();
   }
@@ -215,30 +220,36 @@ function setup() {
   // ---------- pictures ----------
   function picOf(pc) {
     let r = pics.get(pc.file);
+    if (r?.bad && Date.now() - r.badAt > 1e4) r = null; // missing: look again now and then (Studio may have been restarting)
     if (!r) {
       const img = new Image(); r = { img, ok: false, bad: false };
-      r.p = new Promise(done => { img.onload = () => { r.ok = true; done(); }; img.onerror = () => { r.bad = true; done(); }; }).then(() => { picGen++; later(); thumbs(); });
+      r.p = new Promise(done => { img.onload = () => { r.ok = true; done(); }; img.onerror = () => { r.bad = true; r.badAt = Date.now(); done(); }; }).then(() => { picGen++; later(); thumbs(); });
       img.src = imgUrl(pc.file, pc.time); pics.set(pc.file, r);
     }
     return r;
   }
+  const prune = () => { // only the open book's pictures stay loaded
+    const keep = new Set((book()?.pages || []).flatMap(pg => leaves(pg.root)).filter(l => l.pic).map(l => l.pic.file));
+    for (const f of pics.keys()) if (!keep.has(f)) pics.delete(f);
+  };
   // Jobs for a panel still waiting or running (app.js's queue): the panel shows it, and Draw all skips it.
   const busyCount = id => [running, ...queue].filter(j => j?.manga?.leaf === id).reduce((s, j) => s + Math.max(0, j.count - j.done), 0);
   let incogTold = false;
-  async function place(ids, en) {
+  async function place(ids, en, job = false) {
     if (en.saved === false && !en.incog && !await saveImage(en, true)) return; // a panel keeps its picture: it must not be dropped as unsaved
     const b = books().find(x => x.id === ids.book), pg = b?.pages.find(p => p.id === ids.page), lf = pg && findNode(pg.root, ids.leaf);
     if (!lf || lf.split) return toast('That panel is gone: the picture is in the Gallery');
     const old = lf.pic && D.history.find(h => h.file === lf.pic.file), tk = takes.get(lf.id) || [];
     if (old && !tk.includes(old)) takes.set(lf.id, [old, ...tk]); // the one it had stays a click away
-    mark(b); lf.pic = { file: en.file, time: en.time, x: 0, y: 0, s: 1 };
+    if (!job) mark(b); // a picture from Forge is not an undo step (see undo)
+    lf.pic = { file: en.file, time: en.time, x: 0, y: 0, s: 1, ...(job && { landed: Date.now() }) };
     if (en.incog && !incogTold) { incogTold = true; toast('Incognito: this picture is not saved, so the panel is empty again after Studio restarts'); }
     save(); if (b === book() && pg === page(b)) { draw(); if (sel?.id === lf.id) { syncPic(); syncTakes(); } }
   }
   async function got(ids, entries, first) {
     const ens = entries.filter(en => en.file && !en.error && !isVid(en)); if (!ens.length) return;
     takes.set(ids.leaf, [...(takes.get(ids.leaf) || []), ...ens]);
-    if (first) await place(ids, ens[0]); else if (sel?.id === ids.leaf) syncTakes();
+    if (first) await place(ids, ens[0], true); else if (sel?.id === ids.leaf) syncTakes();
   }
   const imgOf = url => new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('the picture could not be read')); im.src = url; });
   async function fromFile(file, ids) {
@@ -480,6 +491,9 @@ function setup() {
     save(); draw();
   }, { passive: false });
   cv.addEventListener('dragover', e => e.preventDefault());
+  // A picture dropped beside the page: the browser would open it in place of Studio
+  view.addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+  view.addEventListener('drop', e => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); toast('Drop a picture file on a panel'); } });
   cv.addEventListener('drop', e => {
     e.preventDefault(); const p = at(e), b = book(), pg = page(b), pn = layOf(b, pg).panels.find(q => inside(q.poly, p.x, p.y));
     const file = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
@@ -555,15 +569,18 @@ function setup() {
     if (!lf.text.trim() && !lf.who.length) { if (!bulk) { toast('Say what happens in this panel, or pick who is in it'); $('#mkText')?.focus(); } return false; }
     if (!prompt) { toast('This panel has no words for the picture yet'); return false; }
     const p = layOf(b, pg).panels.find(q => q.leaf === lf); if (!p) return false;
+    if (bulk && queue.length >= Q_MAX) return 'full';
     const box = bbox(p.poly), f = readForm(), [width, height] = sizeFor(box.w / box.h, f.width, f.height);
-    const job = withMode('txt2img', () => snapshot({ prompt, negative: panelNegative(b, lf, cards, arch, f.negative), width, height, seed: -1, batch: 1, script: '' }, n));
+    // Create's model and settings, but not its extras: its ControlNet picture, regions, transparency, styles, variation seed and the
+    // own prompts of hires fix and ADetailer would land in every panel (they use the panel's prompt when empty)
+    const own = { styles: [], hrPrompt: '', hrNegative: '', cn: false, fc: false, ld: false, subseed: -1, subseedStrength: 0 };
+    for (const k of Object.keys(f)) if (/^ad\d+(Prompt|Neg)$/.test(k)) own[k] = '';
+    const job = withMode('txt2img', () => snapshot({ ...own, prompt, negative: panelNegative(b, lf, cards, arch, f.negative), width, height, seed: -1, batch: 1, script: '' }, n));
     if (!job) return false;
     const ids = { book: b.id, page: pg.id, leaf: lf.id };
     Object.assign(job, { kind: 'manga', manga: ids, onDone: (ens, j) => got(ids, ens, j.done === 0), // kind: not 'gen', so Create's "Then" steps leave it alone
       label: `Manga · ${b.name} · page ${b.pages.indexOf(pg) + 1} · panel ${leaves(pg.root, rtl(b)).indexOf(lf) + 1}${n > 1 ? ` × ${n}` : ''}` });
-    if (!bulk) start(job);
-    else if (queue.length >= Q_MAX) return false;
-    else queue.push(job);
+    if (bulk) queue.push(job); else start(job);
     later(); syncBusy();
     return true;
   }
@@ -571,8 +588,11 @@ function setup() {
     const b = book(), all = leaves(page(b).root, rtl(b)), todo = all.filter(l => !l.pic && !busyCount(l.id) && (l.text.trim() || l.who.length));
     if (!todo.length) return toast(all.some(l => !l.pic) ? 'Set up the empty panels first: click one, then say what happens or pick who is in it' : 'Every panel has a picture');
     if (mode === 'video') return toast('Create is set to Video: switch it to Text → Image to draw panels', 'bad');
-    const n = todo.filter(l => drawPanel(l, 1, true)).length;
-    if (n) { pump(); toast(`${plural(n, 'panel')} added to the queue${n < todo.length ? ` (the queue is full: ${todo.length - n} left out)` : ''}`); }
+    let n = 0, full = 0;
+    for (const l of todo) { const r = drawPanel(l, 1, true); if (r === true) n++; else if (r === 'full') full++; }
+    if (n) pump();
+    const off = todo.length - n - full, more = (full ? ` · the queue is full: ${full} left out` : '') + (off ? ` · ${off} could not be drawn` : '');
+    toast(n ? `${plural(n, 'panel')} added to the queue${more}` : full ? `The queue is full (${Q_MAX} waiting): press Draw all again when some are done` : 'No panel could be drawn', n ? '' : 'bad');
   }
   let lastBusy = '';
   setInterval(() => { // the queue moved on: the panels' "Drawing…" and the inspector follow
@@ -635,20 +655,22 @@ function setup() {
     for (const k of ['margin', 'gap', 'border']) syncField('mk_' + k, b[k]);
   }
   $('#mkPaper').innerHTML = Object.entries(SIZES).map(([k, s]) => `<option value="${k}">${esc(s.name)}</option>`).join('');
-  $('#mkBook').onchange = e => { flush(); curBook = e.target.value; curPage = ''; sel = null; renderAll(); };
+  $('#mkBook').onchange = e => { flush(); curBook = e.target.value; curPage = ''; sel = null; prune(); renderAll(); };
   $('#mkNew').onclick = async () => {
     const name = (await ask('What is it called?', { title: 'New manga', input: true, value: `My manga ${books().length + 1}`, ok: 'Make it', max: 80 }))?.trim(); if (!name) return;
     const b = newBook(name); books().push(b); curBook = b.id; curPage = ''; sel = null; save(); renderAll();
   };
   $('#mkRename').onclick = async () => {
-    const b = book(), name = (await ask('A new name for this manga', { title: 'Rename', input: true, value: b.name, ok: 'Rename', max: 80 }))?.trim(); if (!name || name === b.name) return;
-    mark(); b.name = name; save(); renderBooks();
+    const id = book().id, name = (await ask('A new name for this manga', { title: 'Rename', input: true, value: book().name, ok: 'Rename', max: 80 }))?.trim();
+    const b = books().find(x => x.id === id); if (!name || !b || name === b.name) return; // looked up again: the data may have been reloaded meanwhile
+    mark(b); b.name = name; save(); renderBooks();
   };
   $('#mkDelBook').onclick = async () => {
-    const b = book();
-    if (!await ask(`“${b.name}” and its ${plural(b.pages.length, 'page')} will be deleted. The pictures stay in the gallery.`, { title: 'Delete this manga?', ok: 'Delete', danger: true })) return;
-    books().splice(books().indexOf(b), 1); hist.delete(b.id); curBook = books()[0]?.id || ''; curPage = ''; sel = null; save(); renderAll();
-    toast(`“${b.name}” deleted`);
+    const { id, name, pages } = book();
+    if (!await ask(`“${name}” and its ${plural(pages.length, 'page')} will be deleted. The pictures stay in the gallery.`, { title: 'Delete this manga?', ok: 'Delete', danger: true })) return;
+    const i = books().findIndex(x => x.id === id); if (i < 0) return; // looked up again: the data may have been reloaded meanwhile
+    books().splice(i, 1); hist.delete(id); curBook = books()[0]?.id || ''; curPage = ''; sel = null; prune(); save(); renderAll();
+    toast(`“${name}” deleted`);
   };
   $('#mkPages').onclick = e => { const btn = e.target.closest('[data-id]'); if (!btn) return; curPage = btn.dataset.id; sel = null; renderPages(); renderInsp(); fit(); };
   $('#mkPageAdd').onclick = () => { const b = book(), pg = newPage(b); mark(); b.pages.splice(b.pages.indexOf(page(b)) + 1, 0, pg); curPage = pg.id; sel = null; save(); renderPages(); renderInsp(); fit(); };
@@ -660,10 +682,11 @@ function setup() {
   const movePage = d => { const b = book(), i = b.pages.indexOf(page(b)), j = i + d; if (j < 0 || j >= b.pages.length) return; mark(); [b.pages[i], b.pages[j]] = [b.pages[j], b.pages[i]]; save(); renderPages(); renderInsp(); };
   $('#mkPageUp').onclick = () => movePage(-1); $('#mkPageDown').onclick = () => movePage(1);
   $('#mkPageDel').onclick = async () => {
-    const b = book(), pg = page(b), i = b.pages.indexOf(pg); if (b.pages.length < 2) return;
-    const used = pg.bubbles.length || leaves(pg.root).some(l => l.pic || l.text.trim() || l.who.length);
+    const b0 = book(), pg0 = page(b0); if (b0.pages.length < 2) return;
+    const used = pg0.bubbles.length || leaves(pg0.root).some(l => l.pic || l.text.trim() || l.who.length);
     if (used && !await ask('This page and its bubbles will be deleted. Its pictures stay in the gallery, and Undo brings the page back.', { title: 'Delete this page?', ok: 'Delete', danger: true })) return;
-    mark(); b.pages.splice(i, 1); curPage = b.pages[Math.min(i, b.pages.length - 1)].id; sel = null; save(); renderPages(); renderInsp(); fit();
+    const b = books().find(x => x.id === b0.id), i = b ? b.pages.findIndex(x => x.id === pg0.id) : -1; if (i < 0 || b.pages.length < 2) return; // looked up again
+    mark(b); b.pages.splice(i, 1); curPage = b.pages[Math.min(i, b.pages.length - 1)].id; sel = null; save(); renderPages(); renderInsp(); fit();
   };
   let setMarked = false; // typing in a box or sliding is one undo step
   $('#mkSet').addEventListener('input', e => {
@@ -691,26 +714,30 @@ function setup() {
   async function rendered(b, pg) {
     await Promise.all(leaves(pg.root).filter(l => l.pic).map(l => picOf(l.pic).p)); // every picture loaded (or known missing)
     const k = (SIZES[b.size] || SIZES.manga).out / W, c = document.createElement('canvas');
-    c.width = Math.round(W * k); c.height = Math.round(pageH(b) * k); paint(c.getContext('2d'), b, pg, k); return c;
+    c.width = Math.round(W * k); c.height = Math.round(pageH(b) * k); paint(c.getContext('2d'), b, pg, k);
+    c.missing = leaves(pg.root).filter(l => l.pic && !picOf(l.pic).ok).length; return c;
   }
   function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 15000); }
   $('#mkExport').addEventListener('click', async e => {
     const what = e.target.closest('[data-ex]')?.dataset.ex, b = book(); if (!what || !b) return;
     const list = what === 'gallery' || what === 'png' ? [page(b)] : b.pages, num = pg => b.pages.indexOf(pg) + 1;
     if (list.length > 1) toast(`Making ${plural(list.length, 'page')}…`);
+    let missing = 0; const make = async pg => { const c = await rendered(b, pg); missing += c.missing; return c; };
     try {
-      if (what === 'png') return download(await blobOf(await rendered(b, list[0])), `${fname(b.name)} - page ${String(num(list[0])).padStart(2, '0')}.png`);
-      if (what === 'zip') {
+      if (what === 'png') download(await blobOf(await make(list[0])), `${fname(b.name)} - page ${String(num(list[0])).padStart(2, '0')}.png`);
+      else if (what === 'zip') {
         const files = [];
-        for (const pg of list) files.push({ name: `${fname(b.name)} - page ${String(num(pg)).padStart(2, '0')}.png`, data: new Uint8Array(await (await blobOf(await rendered(b, pg))).arrayBuffer()) });
-        return download(new Blob([zip(files)], { type: 'application/zip' }), fname(b.name) + '.zip');
+        for (const pg of list) files.push({ name: `${fname(b.name)} - page ${String(num(pg)).padStart(2, '0')}.png`, data: new Uint8Array(await (await blobOf(await make(pg))).arrayBuffer()) });
+        download(new Blob([zip(files)], { type: 'application/zip' }), fname(b.name) + '.zip');
+      } else {
+        let last = null;
+        for (const pg of list) {
+          last = await api('/studio/sheet', { method: 'POST', body: { png: (await make(pg)).toDataURL('image/png'), title: `${b.name} · page ${num(pg)}`, priv: incog } });
+          D.history.unshift(last); if (last.saved === false && !last.incog) await saveImage(last, true);
+        }
+        toast(last.incog ? `${plural(list.length, 'page')} in the gallery (incognito: not saved)` : `${plural(list.length, 'page')} saved to the gallery ✓`);
       }
-      let last = null;
-      for (const pg of list) {
-        last = await api('/studio/sheet', { method: 'POST', body: { png: (await rendered(b, pg)).toDataURL('image/png'), title: `${b.name} · page ${num(pg)}`, priv: incog } });
-        D.history.unshift(last); if (last.saved === false && !last.incog) await saveImage(last, true);
-      }
-      toast(last.incog ? `${plural(list.length, 'page')} in the gallery (incognito: not saved)` : `${plural(list.length, 'page')} saved to the gallery ✓`);
+      if (missing) toast(`${plural(missing, 'panel')} came out empty: the picture could not be loaded (deleted from the gallery?)`, 'bad');
     } catch (err) { toast('Could not export: ' + err.message, 'bad'); }
   });
 
@@ -751,7 +778,7 @@ function setup() {
       <div class="row"><button type="button" class="ghost sm" data-act="gallery">From the gallery…</button><button type="button" class="ghost sm" data-act="file">From a file…</button></div>
       <div id="mkPicBox"></div>
       <details class="mkpeek"><summary>What Forge is asked</summary><p class="hint" id="mkPeek"></p></details>
-      <p class="hint">Drawn with Create's model and settings, at ${w} × ${h} (this panel's shape).</p>`;
+      <p class="hint">Drawn with Create's model and settings (not its ControlNet, styles or regions), at ${w} × ${h} (this panel's shape).</p>`;
   }
   const gapInsp = s => `<h2>Gap between panels</h2><p class="hint">Drag it on the page to move it.</p>
     <label class="lbl" for="mkTilt">Slant <output class="slval">${(s.tilt || 0).toFixed(2)}</output></label><input type="range" id="mkTilt" data-g="tilt" min="-0.5" max="0.5" step="0.01" value="${s.tilt || 0}">
@@ -812,8 +839,8 @@ function setup() {
     marked = false; const t = e.target, it = selected(); if (!it) return;
     if (t.dataset.w === 'id') renderInsp(); // the outfit and face lists are that character's
     if (t.dataset.x === 'font' && t.value === '') {
-      const name = cleanFont(await ask('The name of a font installed on this PC, as Windows lists it.', { title: 'Other font', input: true, value: '', ok: 'Use it', max: 60 }));
-      if (name) { mark(); it.obj.font = name; save(); draw(); if (!fontOk(name)) toast(`“${name}” is not on this PC: the text uses a stand-in until it is installed`, 'bad'); }
+      const name = cleanFont(await ask('The name of a font installed on this PC, as Windows lists it.', { title: 'Other font', input: true, value: '', ok: 'Use it', max: 60 })), now = selected(); // looked up again
+      if (name && now?.obj.id === it.obj.id) { mark(); now.obj.font = name; save(); draw(); if (!fontOk(name)) toast(`“${name}” is not on this PC: the text uses a stand-in until it is installed`, 'bad'); }
       renderInsp();
     }
   });

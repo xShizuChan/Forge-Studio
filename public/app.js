@@ -1170,7 +1170,7 @@ function start(job) {
 }
 const generate = () => start(shot());
 async function run(job) {
-  running = job; busy = true; stopReq = false; pinned = false; addRecentPrompt(job.form, job.body.priv);
+  running = job; busy = true; stopReq = false; pinned = false; liveBtn(); addRecentPrompt(job.form, job.body.priv);
   const p = job.body.payload; // what needed Forge's lists: VAE / text encoder paths, and Video's speed LoRA and Wan LoRAs (none for an upscale)
   if (job.form?.modules && p?.override_settings) p.override_settings.forge_additional_modules = modPaths(job.form.modules);
   if (job.early && job.body.mode === 'video') p.prompt = window.Video.prompt(job.form);
@@ -1206,7 +1206,7 @@ async function run(job) {
     // the waiting ones pause so nothing starts by surprise.
     if (x.offline && !stopReq) queue.unshift(job); else qPaused = queue.length > 0; // stopped or skipped: not again
   } finally {
-    clearInterval(poll); running = null; busy = false; curJob = '';
+    clearInterval(poll); running = null; busy = false; curJob = ''; liveBtn();
     $('#bar').style.width = '0'; document.body.style.setProperty('--p', 0); document.body.classList.remove('busy');
     document.title = 'Forge Studio'; status(msg); if (!queue.length) announce(msg); // chime once, when the queue runs empty
     pump();
@@ -1544,6 +1544,7 @@ function drawPreview() {
   $('#pvSaveAll').hidden = n < (uns ? 2 : 1); $('#pvSaveAll').textContent = `Save all unsaved (${n})`;
   const ng = unsaved().filter(h => !isVid(h)).length; $('#pvGrid').hidden = ng < 2; $('#pvGrid').textContent = `Save as grid (${ng})`;
   $('#pvClearUnsaved').hidden = !n; $('#pvClearUnsaved').textContent = `Delete unsaved (${n})…`;
+  liveBtn();
   const at = stripItems.indexOf(en); $('#pvPrev').hidden = at < 1; $('#pvNext').hidden = at < 0 || at >= stripItems.length - 1;
   $('#previewInfo').textContent = !en ? '' : uns ? (en.incog ? 'Incognito: not saved. Deleted when Studio closes.' : 'Not saved yet. It disappears when Studio closes.')
     : [(en.file === justSaved ? 'Saved ✓ ' : '') + fileName(en.file), en.draft && 'Draft', `seed ${en.seed}`, isVid(en) && `${en.frames} frames, ${(en.frames - 1) / en.fps} s`, en.secs && `made in ${dur(en.secs * 1000)}`].filter(Boolean).join(' · ');
@@ -1617,6 +1618,9 @@ document.addEventListener('click', e => {
 $('#pvSaveAll').onclick = saveAll;
 $('#previewImg').onclick = $('#previewVid').onclick = () => { if (shown) openLb(shown, D.history); };
 $('#previewImg').onerror = e => { e.target.removeAttribute('src'); $('#previewEmpty').hidden = false; };
+// Back to live: shown while an older picture is pinned during a job; the newest picture at once, the live preview at the next poll
+function liveBtn() { $('#pvLive').hidden = !(pinned && busy); }
+$('#pvLive').onclick = () => { pinned = false; if (stripItems[0]) shown = stripItems[0]; drawPreview(); progress(); };
 $('#strip').onclick = e => { const b = e.target.closest('.thumb'); if (b) { shown = stripItems[+b.dataset.i]; pinned = busy; drawPreview(); } };
 // ← / → (buttons on the picture, or the arrow keys on Create): step through the recent strip; the strip runs newest to oldest, left to right.
 function stepPreview(d) {

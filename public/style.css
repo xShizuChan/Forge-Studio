@@ -885,6 +885,10 @@ select.netcat:hover, select.netcat:focus { background: rgba(20, 8, 14, .82); box
 .lbfull { top: 12px; right: 12px; translate: none; width: 34px; height: 34px; opacity: 0; transition: opacity .15s; }
 .lbstage:hover .lbfull, .frame:hover .lbfull, .lbfull:focus-visible { opacity: 1; }
 .frame .lbfull { position: absolute; background: rgba(0, 0, 0, .35); }
+.pvlive { position: absolute; top: 12px; left: 50%; translate: -50% 0; z-index: 1; display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border: 0; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--cta); color: var(--cta-text); box-shadow: var(--pop); }
+.pvlive::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pvblink 1.2s ease-in-out infinite; }
+@keyframes pvblink { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pvlive::before { animation: none; } }
 .cullbar { position: absolute; bottom: 16px; left: 12px; right: 12px; width: fit-content; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 16px; background: var(--card); box-shadow: var(--pop); }
 .cullbar b { font-size: 13px; padding: 0 6px; }
 .cullbar[hidden], .cullmark[hidden] { display: none; }

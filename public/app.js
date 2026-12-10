@@ -841,12 +841,16 @@ function libMenu(kind, btn) {
   placePop(pop, btn);
   pop.querySelector('button')?.focus();
 }
-// A popover next to its button, kept on screen: below it (above: over it), on the other side when there is no room.
-function placePop(pop, btn, above = false) {
+// A popover next to its button, kept on screen: below it (above: over it), on the other side when there is no room; when neither
+// side has room, on the roomier one, cut to fit and scrolling (short or zoomed windows). left: its left edge at the button's.
+function placePop(pop, btn, above = false, left = false) {
+  pop.style.maxHeight = pop.style.overflowY = '';
   const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
-  const fitsDown = r.bottom + 4 + h <= innerHeight - 8, fitsUp = r.top - 4 - h >= 8;
-  pop.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
-  pop.style.top = ((above ? fitsUp || !fitsDown : !fitsDown) ? Math.max(8, r.top - 4 - h) : r.bottom + 4) + 'px';
+  const down = innerHeight - 8 - r.bottom - 4, up = r.top - 4 - 8, pref = above ? up : down, other = above ? down : up;
+  const onUp = above !== (h > pref && (h <= other || other > pref)), room = Math.max(0, onUp ? up : down);
+  if (h > room) Object.assign(pop.style, { maxHeight: room + 'px', overflowY: 'auto' });
+  pop.style.left = Math.max(8, Math.min(left ? r.left : r.right - w, innerWidth - w - 8)) + 'px';
+  pop.style.top = (onUp ? r.top - 4 - Math.min(h, room) : r.bottom + 4) + 'px';
 }
 $('#libMenu').onclick = e => {
   const b = e.target.closest('button'); if (!b || !menuFor) return;
@@ -2675,14 +2679,14 @@ function show(v) {
   store.set('view', v);
   requestAnimationFrame(() => scrollTo(0, viewScroll[v] || 0));
 }
+addEventListener('resize', () => { for (const p of $$('.navpop:popover-open, .forgepop:popover-open, .libmenu:not(.tagpop):popover-open')) try { p.hidePopover(); } catch {} });
 addEventListener('pagehide', () => { const v = $('.view.on')?.id; if (v) { viewScroll[v] = scrollY; try { sessionStorage.setItem('viewScroll', JSON.stringify(viewScroll)); } catch {} } });
 $$('header [data-view]').forEach(b => b.onclick = () => { show(b.dataset.view); b.closest('[popover]')?.hidePopover(); });
-// The Tools and Find menus, and the Forge pill's menu: small popovers placed under their button
+// The Tools and Find menus, Use in / Vary under a picture, and the Forge pill's menu: under their button, or over it when the
+// window has no room below (placePop). right: lined up with the button's right edge.
 function menuAt(btn, pop, right) {
-  const r = btn.getBoundingClientRect(); pop.style.top = r.bottom + 6 + 'px';
-  pop.style.left = (right ? Math.max(8, Math.min(r.right, innerWidth - 8) - (pop.offsetWidth || 240)) : Math.min(r.left, innerWidth - 8 - (pop.offsetWidth || 180))) + 'px';
   pop.togglePopover();
-  requestAnimationFrame(() => { if (pop.matches(':popover-open')) pop.style.left = (right ? Math.max(8, Math.min(r.right, innerWidth - 8) - pop.offsetWidth) : Math.min(r.left, innerWidth - 8 - pop.offsetWidth)) + 'px'; });
+  if (pop.matches(':popover-open')) placePop(pop, btn, false, !right);
 }
 for (const m of $$('.navmenu, .menubtn')) { // the header's Tools and Find, and Use in / Vary under a picture
   m.dataset.label = m.firstElementChild.textContent; const pop = m.nextElementSibling;

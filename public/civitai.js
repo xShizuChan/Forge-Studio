@@ -176,10 +176,16 @@ function setup() {
     const n = v.images.length; if (n < 2) return;
     for (const d of [1, -1]) { const x = v.images[(pic + d + n) % n]; if (x.type === 'video' || hidden(x) || ahead.has(x.url)) continue; ahead.add(x.url); new Image().src = thumb(x.url, 1024); }
   }
+  // The strip scrolls to the picked thumbnail, and nothing else moves (scrollIntoView would drag the whole panel sideways too)
+  function stripTo(strip, t) {
+    if (!strip || !t) return;
+    const a = t.offsetLeft - strip.offsetLeft, b = a + t.offsetWidth;
+    if (a < strip.scrollLeft) strip.scrollLeft = a - 8; else if (b > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = b - strip.clientWidth + 8;
+  }
   function drawPic() { // another picture of the same version: only the stage and the strip change, the rest of the panel stays put
     const v = open.versions[ver], body = $('#cvdBody'), stage = body.querySelector('.cvstage'); if (!stage) return drawModel();
     stage.outerHTML = stageHtml(v); window.Zoom?.attach(body.querySelector('.cvstage'));
-    body.querySelectorAll('.cvstrip .thumb').forEach((b, i) => b.classList.toggle('on', i === pic)); body.querySelector(`.cvstrip .thumb.on`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    body.querySelectorAll('.cvstrip .thumb').forEach((b, i) => b.classList.toggle('on', i === pic)); stripTo(body.querySelector('.cvstrip'), body.querySelector('.cvstrip .thumb.on'));
     preload(v); snap();
   }
   function drawModel() {
@@ -243,7 +249,7 @@ function setup() {
     const dl = t.closest('[data-dl]'); if (dl) download(open, v, v.files.find(x => x.id === +dl.dataset.dl), dl);
     const sa = t.closest('[data-saveas]'); if (sa) { const fl = v.files.find(x => x.id === +sa.dataset.saveas); askName(open, v, fl, `Save ${fl.name} in Forge as: (the ending stays as it is)`).then(n => { if (n) download(open, v, fl, sa, n); }); }
   });
-  addEventListener('keydown', e => { if ($('#cvDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest('input, select, textarea')) { const n = open.versions[ver].images.length; if (n > 1) { pic = (pic + (e.key === 'ArrowLeft' ? -1 : 1) + n) % n; drawPic(); } } });
+  addEventListener('keydown', e => { if ($('#cvDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest('input, select, textarea')) { e.preventDefault(); const n = open.versions[ver].images.length; if (n > 1) { pic = (pic + (e.key === 'ArrowLeft' ? -1 : 1) + n) % n; drawPic(); } } });
 
   // ---------- downloads ----------
   let jobs = [], polling = null, announced = new Set();

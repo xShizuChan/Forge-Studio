@@ -1,6 +1,7 @@
 # Copy a dance, and clip exports
 ~ 5 min
 audio: 18-video-extras.mp3
+video: 18-video-extras.mp4
 Lesson 11 covers the Wan 2.2 video modes. Two more things work with clips.
 
 ## Copy a dance

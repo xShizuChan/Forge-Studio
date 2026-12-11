@@ -1,6 +1,7 @@
 # Making manga and comic pages
 ~ 6 min
 audio: 17-manga.mp3
+video: 17-manga.mp4
 The **Manga** tab (in the **Tools** menu) lays out a page of panels, draws each panel with Forge, and puts speech bubbles and sound effects on top. Your books are kept by Studio; every picture stays in the Gallery too.
 
 ## Start a book

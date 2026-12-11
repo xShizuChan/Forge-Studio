@@ -1,6 +1,7 @@
 # Knowing your models, and borrowing ideas
 ~ 5 min
 audio: 16-models-and-ideas.mp3
+video: 16-models-and-ideas.mp4
 ## Compare checkpoints
 In the Model section, **Compare checkpoints…** makes one picture per checkpoint with the same prompt and seed. Select 2 to 6 checkpoints and **Make pictures**. Forge loads each in turn, so it takes a while. The pictures appear side by side in one window; click one to see it big.
 

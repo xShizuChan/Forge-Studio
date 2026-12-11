@@ -1,6 +1,7 @@
 # Help with writing the prompt
 ~ 4 min
 audio: 15-prompt-help.mp3
+video: 15-prompt-help.mp4
 Four helpers sit around the prompt box. None of them is needed, and all are quick to try.
 
 ## Speak

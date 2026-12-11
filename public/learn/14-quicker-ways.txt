@@ -1,6 +1,7 @@
 # Quicker ways to work
 ~ 5 min
 audio: 14-quicker-ways.mp3
+video: 14-quicker-ways.mp4
 Once the first pictures work, these buttons save you time. Most sit in the bar under the picture, next to **Generate**.
 
 ## Forever

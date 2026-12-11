@@ -1,6 +1,7 @@
 # Remove a background, make stickers and emotes
 ~ 4 min
 audio: 19-background-stickers.mp3
+video: 19-background-stickers.mp4
 ## The Background remover
 The **Background remover** (in the **Tools** menu) cuts the subject out of any picture and leaves a see-through background. Drop, paste (Ctrl+V) or choose a picture, then press **Remove background**. It needs the Rembg extension in Forge; the tab offers **Install Rembg** if it is missing.
 

@@ -1,6 +1,7 @@
 # Finding, sorting and sharing pictures
 ~ 6 min
 audio: 21-find-share.mp3
+video: 21-find-share.mp4
 ## Search inside your pictures
 The Gallery search normally reads prompts. Switch on **Look at my pictures so search finds what is in them** in Settings → Saving & privacy and it also finds what the pictures show: "red dress", "cat". It uses the WD14 Tagger extension in Forge, works while Forge is idle, and keeps the result on this PC. The first time, Forge downloads the tagger's model.
 [go: Open Settings | settings]

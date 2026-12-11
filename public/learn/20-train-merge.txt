@@ -1,6 +1,7 @@
 # Train your own LoRA, and merge checkpoints
 ~ 6 min
 audio: 20-train-merge.mp3
+video: 20-train-merge.mp4
 Both tools are in the **Tools** menu. Both keep your graphics card busy, so nothing else can be made while they run.
 
 ## Train a LoRA

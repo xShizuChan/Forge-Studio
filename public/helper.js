@@ -22,6 +22,8 @@ if (globalThis.document) setup();
 function setup() {
   let st = null, polling = 0, busyAsk = null; // st: GET /studio/ollama; busyAsk: the AbortController of the question being asked
   const SIZE = { '14b': 'about 9 GB', '7b': 'about 5 GB' }, sizeOf = m => SIZE[(/:(\d+b)/.exec(m) || [])[1]] || 'a few GB';
+  const NEED = { '14b': 12, '7b': 6 }, needOf = m => NEED[(/:(\d+b)/.exec(m) || [])[1]] || 0; // GB of graphics card for the offered models
+  const tooBig = m => { const gb = window.gpuGB?.(), n = needOf(m); return gb != null && n && gb < n; };
   const ready = () => !!(st?.up && st.models.length);
   async function refresh(fresh = false) {
     try { st = await api('/studio/ollama' + (fresh ? '?fresh=1' : '')); } catch { st = null; }
@@ -39,7 +41,12 @@ function setup() {
     $('#sAiActs').innerHTML = !st || run ? ''
       : !st.exe ? (st.winget ? '<button class="primary sm" type="button" data-ai="install">Install Ollama…</button>' : '<a class="mini" href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">Get Ollama from ollama.com</a>')
       : !st.up ? '<button class="primary sm" type="button" data-ai="start">Start Ollama</button>'
-      : want.length ? `<select id="sAiPull" aria-label="Model to download">${want.map(m => `<option value="${esc(m)}">${esc(m)} (${sizeOf(m)})</option>`).join('')}</select><button class="${st.models.length ? 'ghost' : 'primary'} sm" type="button" data-ai="pull">${st.models.length ? 'Download another model…' : 'Download a model…'}</button>` : '';
+      : want.length ? `<select id="sAiPull" aria-label="Model to download">${want.map(m => `<option value="${esc(m)}"${tooBig(m) ? ' disabled' : ''}>${esc(m)} (${sizeOf(m)}${tooBig(m) ? `, needs a ${needOf(m)} GB graphics card` : ''})</option>`).join('')}</select><button class="${st.models.length ? 'ghost' : 'primary'} sm" type="button" data-ai="pull"${want.every(tooBig) ? ' disabled' : ''}>${st.models.length ? 'Download another model…' : 'Download a model…'}</button>` : '';
+    const gb = window.gpuGB?.();
+    const small = gb != null && gb < NEED['7b']; // too small for any offered model: nothing to install or download
+    if (small && !st?.models?.length) $$('#sAiActs button, #sAiActs select').forEach(b => b.disabled = true);
+    $('#sAiGpu').textContent = small ? (gb === 0 ? 'No NVIDIA graphics card was found: the helper\'s models need one with 6 GB or more.' : `Your graphics card has ${gb} GB: the helper's models need 6 GB or more.`) : '';
+    if (want.length && !want.every(tooBig)) { const s = $('#sAiPull'); if (s.selectedOptions[0]?.disabled) s.value = want.find(m => !tooBig(m)); }
     $('#sAiModelRow').hidden = !ready();
     if (ready()) $('#sAiModel').innerHTML = st.models.map(m => `<option${m === model ? ' selected' : ''}>${esc(m)}</option>`).join('');
     $('#sAiJob').hidden = !run;
@@ -47,7 +54,12 @@ function setup() {
     if (run) watching = true;
     else if (j?.done && watching) { watching = false; toast(j.error ? (j.kind === 'install' ? 'Ollama was not installed: ' : 'The model was not downloaded: ') + j.error : j.kind === 'install' ? 'Ollama is installed ✓' : 'Model downloaded ✓', j.error ? 'bad' : ''); }
     $('#sAiSurprise').checked = D.settings.surpriseHelper !== false;
+    $('#aiTip').hidden = !st || ready() || run || store.get('aiTipSeen') || !(gb >= NEED['7b']); // only for a card that can run one
   }
+  const tipDone = () => { store.set('aiTipSeen', '1'); $('#aiTip').hidden = true; };
+  $('#aiTipGo').onclick = () => { tipDone(); openSetting('#settings details[data-sec="s-helper"]'); };
+  $('#aiTipNo').onclick = tipDone;
+  document.addEventListener('gpu', draw);
   $('#sAiActs').addEventListener('click', async e => {
     const b = e.target.closest('[data-ai]'); if (!b) return;
     const go = async (path, body) => { b.disabled = true; try { await api('/studio/ollama/' + path, { method: 'POST', body }); watching = path !== 'start'; } catch (err) { toast(err.message, 'bad'); } refresh(true); };
@@ -56,7 +68,7 @@ function setup() {
     } else if (b.dataset.ai === 'start') go('start', {});
     else if (b.dataset.ai === 'pull') {
       const m = $('#sAiPull').value;
-      if (await ask(`Download ${m} with Ollama? It is ${sizeOf(m)} and is kept in Ollama's own folder (.ollama in your user folder).`, { title: 'Download a model?', ok: 'Download' })) go('pull', { model: m });
+      if (await ask(`Download ${m} with Ollama? It is ${sizeOf(m)} and is kept in Ollama's own folder (.ollama in your user folder). While it writes a prompt it uses ${sizeOf(m)} of your graphics card's memory, for a few seconds; then it lets go of it again.`, { title: 'Download a model?', ok: 'Download' })) go('pull', { model: m });
     }
   });
   $('#sAiStop').onclick = () => api('/studio/ollama/stop', { method: 'POST', body: {} }).catch(() => {}).then(() => refresh(true));

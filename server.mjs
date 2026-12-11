@@ -1952,11 +1952,12 @@ export const server = http.createServer(async (req, res) => {
       const { op, value, force } = JSON.parse(await readBody(req));
       if (['stop', 'restart'].includes(op) && !forgeCtl.managed()) return send(res, 409, { error: 'Studio did not start this Forge, so it will not stop it' });
       if (['stop', 'restart'].includes(op) && making() && force !== true) return send(res, 409, BUSY); // maybe another tab's picture: the page asks, then sends force
-      if (['start', 'restart'].includes(op) && forgePulling) return send(res, 409, { error: 'Forge is being updated: it starts again by itself' });
-      if (['start', 'restart'].includes(op) && train.busy()) return send(res, 409, { error: 'A LoRA is being trained and needs the graphics card to itself: start Forge when it is done (a Forge that Studio stopped for it starts again by itself)' });
+      if (['start', 'restart', 'reset-settings'].includes(op) && forgePulling) return send(res, 409, { error: 'Forge is being updated: it starts again by itself' });
+      if (['start', 'restart', 'reset-settings'].includes(op) && train.busy()) return send(res, 409, { error: 'A LoRA is being trained and needs the graphics card to itself: start Forge when it is done (a Forge that Studio stopped for it starts again by itself)' });
       if (op === 'start') await forgeCtl.start();
       else if (op === 'stop') await forgeCtl.stop();
       else if (op === 'restart') await forgeCtl.restart();
+      else if (op === 'reset-settings') { await forgeCtl.resetSettings(); await forgeCtl.start(); } // Forge's "updating from an older version" stop
       else if (op === 'args') { // checked here; it goes into an environment variable for Forge's own argument reader, never a command text
         const why = extraProblem(value); if (why) return send(res, 400, { error: why });
         keep('forgeArgs', value.trim() || undefined); saveData();

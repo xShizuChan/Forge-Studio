@@ -19,6 +19,15 @@ export const trainSteps = (images, repeats, epochs, batch) => Math.ceil(images *
 export const trainProgressText = s => !s.epochs ? 'Starting OneTrainer… (loading the checkpoint and caching the pictures takes a few minutes)'
   : [`Epoch ${Math.min((s.epoch || 0) + 1, s.epochs)} of ${s.epochs}`, s.steps && `step ${s.step || 0} of ${s.steps}`, s.loss != null && `loss ${(+s.loss).toFixed(2)}`].filter(Boolean).join(' · ');
 
+// What the card needs for a LoRA of this kind (OneTrainer's LoRA preset): SDXL family 12 GB, SD 1.5 8 GB. gb: GB, 0 = no NVIDIA card,
+// null = not known (nothing is blocked then). → '' or why not, in plain words.
+export const TRAIN_GB = { xl: 12, sd: 8 };
+export function trainGpuWhy(gb, arch) {
+  if (gb === 0) return 'Training needs an NVIDIA graphics card, and none was found.';
+  const need = TRAIN_GB[arch] || TRAIN_GB.sd;
+  return gb != null && gb < need ? `Training ${arch === 'xl' ? 'an SDXL-family' : 'an SD 1.5'} LoRA needs a graphics card with ${need} GB or more; yours has ${gb} GB.` : '';
+}
+
 if (globalThis.document) setup();
 
 function setup() {
@@ -28,13 +37,16 @@ function setup() {
   const archOf = rel => Object.values(lists.cats || {}).find(c => c.kind === 'ckpt' && c.rel === rel)?.arch;
   const stem = rel => rel.replace(/\\/g, '/').replace(/^Stable-diffusion\//, '').replace(/\.[^.]+$/, '');
   function fillBase() {
-    const l = Object.values(lists.cats || {}).filter(c => c.kind === 'ckpt' && (c.arch === 'xl' || c.arch === 'sd')).map(c => [c.rel, `${stem(c.rel)} (${c.arch === 'xl' ? 'SDXL family' : 'SD 1.5'})`])
+    const l = Object.values(lists.cats || {}).filter(c => c.kind === 'ckpt' && (c.arch === 'xl' || c.arch === 'sd')).map(c => [c.rel, `${stem(c.rel)} (${c.arch === 'xl' ? 'SDXL family' : 'SD 1.5'}${trainGpuWhy(window.gpuGB?.(), c.arch) ? `, needs ${TRAIN_GB[c.arch]} GB` : ''})`])
       .sort((x, y) => x[1].localeCompare(y[1]));
     fill(base, l.length ? [['', 'Pick a checkpoint'], ...l] : [['', 'No SDXL-family or SD 1.5 checkpoint in Forge’s folder']]);
   }
   function sum() {
     const b = st.batch?.[archOf(base.value)] || 0, n = looked?.images;
     $('#trSum').textContent = n && b ? `${plural(n, 'picture')} × ${num($('#trRep'))} repeats × ${num($('#trEpochs'))} epochs ÷ batch ${b} = ${trainSteps(n, num($('#trRep')), num($('#trEpochs')), b)} steps` : '';
+    const gpuWhy = trainGpuWhy(window.gpuGB?.(), archOf(base.value));
+    go.disabled = !!st.busy || !!gpuWhy; go.title = gpuWhy;
+    if (gpuWhy) return void ($('#trWarn').textContent = gpuWhy);
     $('#trWarn').textContent = !looked ? '' : looked.error || (looked.images < 5 ? `${plural(looked.images, 'picture')} in that folder: training needs 5 at least.`
       : looked.bare ? `${plural(looked.bare, 'picture')} ${looked.bare === 1 ? 'has' : 'have'} no text file: ${looked.bare === 1 ? 'it trains' : 'they train'} without a description.` : '');
   }
@@ -85,6 +97,10 @@ function setup() {
     go.disabled = true;
     try {
       const s = await api('/studio/train'); render(s); if (s.busy) return;
+      if (!store.get('trainNoteSeen')) { // once: what training does to the PC while it runs
+        const ok = await dlgResult($('#trNoteDlg')); if (!ok) return;
+        if ($('#trNoteNever').checked) store.set('trainNoteSeen', '1');
+      }
       let forge = '';
       if (s.forge?.up) { // a model on the graphics card next to a training runs out of memory
         $('#trForgeMsg').textContent = s.forge.managed ? 'Training needs the graphics card to itself. Stop Forge while it trains? Studio starts it again afterward. Or unload Forge’s model: Forge stays on, and loads a model again for the next picture.'
@@ -103,8 +119,9 @@ function setup() {
   $('#trOpen').onclick = () => api('/studio/train', { method: 'POST', body: { op: 'reveal' } }).catch(e => toast(e.message, 'bad'));
   $('#trLast').onclick = () => { data.value = st.lastDataset || ''; look(); };
   data.oninput = look;
+  document.addEventListener('gpu', () => { fillBase(); sum(); });
   for (const el of [base, $('#trRep'), $('#trEpochs')]) el.addEventListener('input', sum);
   (window.COMMANDS ||= []).push({ name: 'Train a LoRA', hint: 'Teach a checkpoint a character or a style (OneTrainer)', run: () => show('train') });
   // Shown: the checkpoints are read again (a page that opens on this tab has no lists yet, and a merge or download may have added one)
-  window.Train = { async shown() { lists.cats = await api('/studio/models').catch(() => lists.cats); fillBase(); tick(); } };
+  window.Train = { async shown() { const was = base.value; lists.cats = await api('/studio/models').catch(() => lists.cats); fillBase(); if (was) base.value = was; tick(); } };
 }

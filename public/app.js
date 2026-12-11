@@ -580,7 +580,8 @@ function bannerText(why) { // [text, (unused), Show log button]: starting Forge 
   return {
     starting: ['Forge is starting, about half a minute… The first picture after a start takes longer: the model loads then.'],
     stopping: ['Forge is stopping…'],
-    crashed: [`Forge stopped by itself${code}. Its log may say why.`, true, true],
+    crashed: i.why === 'settings' ? ['Forge was updated and its settings files are from the older version, so it stopped. Fix and start sets those two files aside (kept as backups in Forge’s folder) and starts Forge, which makes fresh ones. Your models, pictures and extensions stay as they are; Forge’s own settings go back to their defaults.', true, true]
+      : [`Forge stopped by itself${code}. Its log may say why.`, true, true],
     off: ['Forge is off.', true],
     'needs-setup': [SETUP_TEXT, true],
     external: ['Forge is starting (it was started outside Studio)… Studio connects by itself.'],
@@ -594,7 +595,7 @@ function setForge(up, why = 'off') {
   el.textContent = { on: 'Forge connected', starting: 'Forge is starting…', studio: 'Studio is not running' }[forgeState] || FORGE_TEXT[forgeInfo.state] || 'Waiting for Forge';
   el.title = el.textContent + ': press to start, stop or restart it, or refresh its models'; $('#forgePopState').textContent = el.textContent;
   const [text, start, log] = bannerText(why); bannerFor = forgeInfo.state;
-  $('#forgeBanner').hidden = up || bannerHid === text || forgeInfo.state === 'off'; $('#forgeBannerText').textContent = text; $('#bannerLog').hidden = !log; // ✕ hides it until Forge's state says something new; "off" is the pill's job
+  $('#forgeBanner').hidden = up || bannerHid === text || forgeInfo.state === 'off'; $('#forgeBannerText').textContent = text; $('#bannerLog').hidden = !log; $('#bannerFix').hidden = up || forgeInfo.state !== 'crashed' || forgeInfo.why !== 'settings'; // ✕ hides it until Forge's state says something new; "off" is the pill's job
   $('#styles').dataset.empty = listed ? STYLES_EMPTY : 'Waiting for Forge…';
   syncDock(); window.PromptTools?.drawChips(); // LoRA chips mark "not installed" only while Forge's list is there
   if (up && !was) pump(); // jobs that waited for Forge start now
@@ -624,7 +625,9 @@ async function watchForge() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { watchForge(); watchGpu(); } });
 // The graphics card meter beside the Forge pill (server.mjs /studio/gpu): its own 3 s timer, only while this tab is on screen, during a job too.
 // No NVIDIA card or program: the server says { none: true } once and the meter stays away for good. Nothing is stored.
-let gpuOff = false;
+let gpuOff = false, gpuGBNow = null;
+window.gpuGB = () => gpuGBNow; // the LoRA trainer and the prompt helper grey out what the card can't run
+const gpuKnown = gb => { if (gb !== gpuGBNow) { gpuGBNow = gb; document.dispatchEvent(new Event('gpu')); } };
 async function watchGpu() {
   clearTimeout(watchGpu.t);
   if (gpuOff || watchGpu.busy) return; // one read at a time; the one running sets the next timer
@@ -633,7 +636,8 @@ async function watchGpu() {
   try {
     if (!document.hidden) {
       const r = await api('/studio/gpu'), g = r.gpu;
-      if (r.none) { gpuOff = true; el.hidden = line.hidden = true; return; }
+      if (r.none) { gpuOff = true; el.hidden = line.hidden = true; gpuKnown(0); return; }
+      if (g) gpuKnown(Math.round(g.total / 1024));
       el.hidden = line.hidden = !g;
       if (g) {
         const used = (g.used / 1024).toFixed(1), total = Math.round(g.total / 1024);
@@ -733,6 +737,7 @@ $('#sForgePage').onclick = () => window.open(forgeInfo.url || 'http://127.0.0.1:
 $('#sForgeReveal').onclick = () => forgeOp('reveal-log');
 const showForgeCard = () => openSetting('#sForge');
 $('#bannerLog').onclick = showForgeCard;
+$('#bannerFix').onclick = async e => { e.target.disabled = true; try { forgeInfo = await api('/studio/forge', { method: 'POST', body: { op: 'reset-settings' } }); toast('Forge’s old settings files were set aside. Forge is starting…'); watchForge(); } catch (err) { toast(err.message, 'bad'); } finally { e.target.disabled = false; } };
 const forgeMenu = () => menuAt($('#forgeStatus'), $('#forgePop'), true);
 $('#forgeStatus').onclick = forgeMenu;
 $('#forgeStatus').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); forgeMenu(); } };

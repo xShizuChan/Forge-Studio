@@ -178,7 +178,7 @@ export function makeForge({ root, dir, url, opts }) {
     try { child = spawn(py, ['launch.py'], { cwd: dir(), windowsHide: true, stdio: ['ignore', fd, fd], env }); } finally { fs.closeSync(fd); }
     const me = child;
     me.on('error', e => { console.error('Could not start Forge:', e.message); if (child === me) { dropPid(); set('crashed', { exit: e.message }); } });
-    me.on('exit', code => { if (child !== me) return; const stopping = st.state === 'stopping'; dropPid(); if (!stopping) set('crashed', { exit: code }); });
+    me.on('exit', code => { if (child !== me) return; const stopping = st.state === 'stopping'; dropPid(); if (!stopping) set('crashed', { exit: code, ...(oldSettings() && { why: 'settings' }) }); });
     if (!child.pid) return;
     pid = child.pid; ext = [];
     last = { pid, port, started: new Date().toISOString(), args: p.args, page: p.page };
@@ -218,6 +218,16 @@ export function makeForge({ root, dir, url, opts }) {
     for (let i = 0; i < 60 && (alive(p) || await portOpen(host, port)); i++) await new Promise(r => setTimeout(r, 500));
     dropPid(); set('off');
   }
+  // Forge after a big update stops at once with "You are updating from an older version… delete both the config.json and
+  // ui-config.json files" (its VERSION_UID check): the log's tail says so.
+  const oldSettings = () => { try { return /You are updating from an older version/.test(fs.readFileSync(LOG, 'utf8').slice(-20000)); } catch { return false; } };
+  // Its own way out: the two files set aside (renamed, kept as backups beside them); Forge makes new ones at its next start.
+  function resetSettings() {
+    if (pid) throw Object.assign(new Error('Forge is running: stop it first'), { code: 409 });
+    const tag = '.before-reset-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.bak', moved = [];
+    for (const f of ['config.json', 'ui-config.json']) { const p = path.join(dir(), f); if (fs.existsSync(p)) { fs.renameSync(p, p + tag); moved.push(f + tag); } }
+    return moved;
+  }
   const stop = serial(stopNow);
   const restart = serial(async () => { await stopNow(); await startIfFree(); });
   return {
@@ -226,7 +236,7 @@ export function makeForge({ root, dir, url, opts }) {
       if (autoStart) await start(); else { scan(); await tick(); } // start(): a Start pressed meanwhile waits for this one
       timer = setInterval(() => tick().catch(e => console.error('Forge watch:', e.message)), 2000); timer.unref();
     },
-    start, stop, restart,
+    start, stop, restart, resetSettings: serial(async () => resetSettings()),
     managed: () => !!pid,
     busy: () => !!job, // a start / stop / restart is under way
     // On the way out (Studio closing): synchronous, so it also works from a signal handler.

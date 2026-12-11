@@ -47,7 +47,7 @@ import { surprise, swapSurprise, OUTFITS, SCENES, LOOKS } from './public/surpris
 import { metaToInfotext, metaParts, picResources, fixLoraNames } from './public/civitai.js';
 import { nsfwNum, slimPic, ttlCache, slimPage } from './civitai.mjs';
 import { PRESETS, trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps, loraNameTaken } from './train.mjs';
-import { trainProgressText } from './public/train.js';
+import { trainProgressText, trainGpuWhy } from './public/train.js';
 import { placeNote, TOURS } from './public/tour.js';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
@@ -1975,3 +1975,7 @@ console.log('ok');
   assert.equal(CV.noLoras('<lora:wan_x:1>, a girl dancing, <LORA:b:0.5>'), 'a girl dancing'); assert.equal(CV.noLoras(''), '');
   console.log('comfy page ok');
 }
+
+// the trainer greys out on a card too small for the kind of LoRA; unknown card: nothing blocked
+assert.equal(trainGpuWhy(null, 'xl'), ''); assert.equal(trainGpuWhy(32, 'xl'), ''); assert.equal(trainGpuWhy(8, 'sd'), '');
+assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.match(trainGpuWhy(6, undefined), /8 GB or more/); assert.match(trainGpuWhy(0, 'sd'), /NVIDIA/);

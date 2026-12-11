@@ -108,7 +108,7 @@
        Update: the update right away. ✕, or Later in the notes, hides it until the next version (store 'updateSeen' / 'forgeUpdateSeen'); Settings still offers the update -->
   <div class="updbar" id="updNote" data-tint="about" role="status" hidden><span id="updNoteText"></span><button class="mini" id="updOpen">What’s new</button><button class="mini primary" id="updGo">Update</button><button class="mini" id="updClose" title="Hide until the next version" aria-label="Hide until the next version"><svg class="i"><use href="#i-x"/></svg></button></div>
   <!-- Shown while Forge (or Studio's own program) is not answering; app.js setForge() fills it -->
-  <div class="note" id="forgeBanner" role="status" hidden><span id="forgeBannerText"></span> <button class="ghost sm" id="bannerLog" hidden>Show log</button><button class="mini" id="bannerClose" title="Hide this message" aria-label="Hide this message"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="note" id="forgeBanner" role="status" hidden><span id="forgeBannerText"></span> <button class="primary sm" id="bannerFix" hidden>Fix and start Forge</button><button class="ghost sm" id="bannerLog" hidden>Show log</button><button class="mini" id="bannerClose" title="Hide this message" aria-label="Hide this message"><svg class="i"><use href="#i-x"/></svg></button></div>
   <!-- CREATE -->
   <section id="create" class="view on" data-tint="create">
     <!-- Sidebar cards carry data-sec + data-title too, so the Customize menu can hide them. -->
@@ -207,7 +207,8 @@
         <!-- one chip per <lora:…> tag in the prompt (prompttools.js): weight and remove change only that tag -->
         <div id="loraChips" class="chips lchips" data-tint="prompt" aria-label="LoRAs in the prompt" hidden></div>
         <p class="note" id="loraWhy" hidden></p><p class="note" id="styleWhy" hidden></p>
-        <div class="note suggest" id="suggestBox" hidden aria-live="polite"></div> <!-- suggest.js: tags that often go with the last ones typed (Settings → Prompt) -->
+        <div class="note suggest" id="suggestBox" hidden aria-live="polite"></div>
+<p class="note" id="aiTip" hidden>Studio can write prompts for you: a few words become a full prompt, with an AI that runs on your own PC. <button class="mini" type="button" id="aiTipGo">Set it up</button><button class="mini" type="button" id="aiTipNo">No thanks</button></p> <!-- helper.js --> <!-- suggest.js: tags that often go with the last ones typed (Settings → Prompt) -->
         <div class="row between">
           <span class="row tight"><button class="ghost sm" id="loraBtn" title="Browse your LoRAs and insert one  ( L )"><svg class="i"><use href="#i-search"/></svg>Add a LoRA…</button>
             <button class="ghost sm" id="poseBtn" title="Pick poses, make a random pose slot, or copy a pose from a picture"><svg class="i"><use href="#i-pose"/></svg>Poses…</button>
@@ -924,7 +925,8 @@
         <summary><h2>Prompt helper (AI on this PC)</h2></summary>
         <p class="hint">Turns a few words into a full prompt, and rewrites a prompt between tags and sentences. It runs on your own PC through Ollama, a free program for AI text models. Nothing is sent to the internet. Without it, Studio works exactly as before.</p>
         <p class="hint" id="sAiState" aria-live="polite"></p>
-        <div class="row" id="sAiActs"></div>
+        <p class="hint">It only uses your graphics card while it writes: it loads the model, answers in a few seconds, and frees the memory again, so Forge keeps it the rest of the time.</p>
+        <div class="row" id="sAiActs"></div><p class="hint bad" id="sAiGpu" aria-live="polite"></p>
         <div id="sAiJob" hidden><div class="cvbar"><i></i></div><div class="row between"><span class="hint" id="sAiJobText"></span><button class="ghost sm danger" type="button" id="sAiStop">Stop</button></div></div>
         <div id="sAiModelRow" hidden><label class="lbl" for="sAiModel">Model the helper uses</label><select id="sAiModel"></select>
           <p class="hint">Every model in Ollama is listed, also ones you added yourself. The suggested ones are uncensored, so they write adult prompts too.</p></div>
@@ -1201,6 +1203,16 @@
     <pre class="block updnotes" id="updNotes"></pre>
     <p class="hint" id="updHow"></p>
     <div class="row"><button class="primary" value="pull" id="updPull">Update now</button><button type="button" class="primary" id="updLink">Open the release page</button><button class="ghost" value="later">Later</button></div>
+  </form>
+</dialog>
+
+<!-- Train a LoRA (train.js): shown before a training until "Don't show this again" is selected -->
+<dialog id="trNoteDlg" class="sheet small ask" aria-labelledby="trNoteTitle" data-tint="train">
+  <form method="dialog" class="sheetbody">
+    <h2 id="trNoteTitle">Training uses your whole graphics card</h2>
+    <p class="hint" id="trNoteMsg">While a LoRA trains (usually 20 to 60 minutes), the graphics card works at full power. Don't play games or make pictures until it's done. Browsing the web and watching videos are fine.</p>
+    <label class="row"><input type="checkbox" id="trNoteNever"> Don't show this again</label>
+    <div class="row"><button class="primary" value="ok">Start training</button><button class="ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 

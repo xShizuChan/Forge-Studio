@@ -1,0 +1,23 @@
+# Quicker ways to work
+~ 5 min
+audio: 14-quicker-ways.mp3
+Once the first pictures work, these buttons save you time. Most sit in the bar under the picture, next to **Generate**.
+
+## Forever
+**Forever** keeps making pictures, one after another, until you press it again or press **Stop**. Each round uses the prompt and settings as they are at that moment, so you can edit the prompt while it runs. A right-click on **Generate** does the same. If a round fails, Forever stops by itself instead of failing over and over.
+
+## Pick from 9
+**Pick from 9** makes nine quick drafts with nine different seeds. A window shows them all: press **Finish this one** under the one you like and it is made again in full, with the same seed. It works in Text → Image.
+
+## Draft and Finish
+The **Draft** switch (next to Auto-save) leaves out Hires fix and ADetailer, so each picture is fast. Under a draft you like, **Finish** makes it again in full. In the Gallery, the **Drafts** filter lists them, and **Select** then **Finish drafts** finishes several at once.
+
+## Then: do the same steps every time
+The **Then** boxes next to Generate run Fix face, Fix hands, Upscale or Remove background on every new picture. They are saved with presets.
+
+## The queue and Start at
+**+ Queue** adds a job with the settings as they are now, so you can change the prompt and add another. The **Queue** button (or the **Q** key) shows the waiting jobs, with **Pause** and **Clear waiting**. In the same window, **Start at** takes a time of day and **Set** holds the jobs until then: good for a long batch overnight. Keep a Studio tab open and the PC awake; Studio cannot wake a sleeping PC. Waiting jobs are kept even if you close the tab.
+
+## Ctrl+K
+**Ctrl+K** opens one search box over everything: tabs, tools, settings and actions like Generate or Open the queue. Type a few letters, press Enter.
+[go: Back to Create | create]

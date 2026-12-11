@@ -1,0 +1,23 @@
+# Making manga and comic pages
+~ 6 min
+audio: 17-manga.mp3
+The **Manga** tab (in the **Tools** menu) lays out a page of panels, draws each panel with Forge, and puts speech bubbles and sound effects on top. Your books are kept by Studio; every picture stays in the Gallery too.
+
+## Start a book
+Press **+ New** at the top left. Under **Book settings**, choose the page size (manga page, comic page, social post or a long webtoon strip), the reading order (**Right to left** for Japanese manga, **Left to right** for comics) and the look: **Screentone**, **Gray** or **Color**. **Style words** are added to the start of every panel's prompt, so the whole book looks alike.
+
+## Lay out a page
+With nothing selected, the right side offers **Panel layout**: Classic five, Four, Six, 4-koma and more. Drag the white gaps between panels to move them. Click a panel and **Split** cuts it in two. **+ Page** adds a page.
+
+## Draw the panels
+Click a panel. In **What happens**, write the moment: `she opens the door, surprised, rain outside`. Pick a **Framing** and a **Camera** angle, then press **Draw it**. **Make 4, pick one** draws four versions to choose from. **Draw all empty panels** fills the whole page one after another. You can also use **From the gallery…** or **From a file…**. Panels use Create's checkpoint and settings.
+
+## The same character in every panel
+Under **Who is in it**, press **+ Character** and pick a Character card. The card's LoRA and looks go into that panel, so she stays herself. Make cards in Create, under **Characters** in the sidebar. On a card, **Make a sheet…** draws a grid of her in different outfits and expressions, so you can see the card before you use it.
+
+## Bubbles and sounds
+Above the page: **Speech**, **Thought**, **Shout**, **Whisper**, **Narration** and **SFX** (big lettering like BAM!). Press one to put it on the page; the right side then lets you type the words and pick a **Font**, size and color. **Use this font for all text** makes the whole book match. Drag the round handle to point a tail at who is talking.
+
+## Export
+**Export** saves the page or all pages to the Gallery, or downloads them as a PNG or one .zip.
+[go: Open Manga | manga]

@@ -18,4 +18,4 @@ Adds fine detail during drawing (or softens, with a negative amount). 0.1 to 0.3
 Lets a second model finish the last part of the drawing. Mostly for the original SDXL base + refiner pair; most people never need it.
 
 ## Draft first
-The **Quick look first** switch skips Hires fix and ADetailer so you see a rough result fast. Press **Finish** on the one you like and it is made again in full.
+The **Draft** switch under Generate skips Hires fix and ADetailer so you see a rough result fast (Text → Image only). Press **Finish** under the one you like and it is made again in full, with the same seed. Drafts are marked in the Gallery, and its **Drafts** filter lists them. Lesson 14 has more quick ways to work.

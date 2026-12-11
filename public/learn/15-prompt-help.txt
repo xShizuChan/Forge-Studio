@@ -1,0 +1,17 @@
+# Help with writing the prompt
+~ 4 min
+audio: 15-prompt-help.mp3
+Four helpers sit around the prompt box. None of them is needed, and all are quick to try.
+
+## Speak
+**Speak** lets you say the prompt out loud. Press it, talk, press it again. Your browser turns the speech into text with an online service (Microsoft in Edge, Google in Chrome), so Studio asks first. Studio itself sends nothing and keeps no recording. The button shows only if your browser supports it.
+
+## Prompt Helper
+**Helper** writes a prompt from a few words ("a girl reading in a rainy cafe") with **Write a prompt**, or rewrites yours as tags or as sentences with **Convert my prompt**. Choose Tags or Sentences at the top. It runs on your own PC through Ollama, a free program for AI text models, and sends nothing to the internet. The button appears once Ollama is installed, running and has a model: Settings → General → Prompt helper sets it up.
+[go: Open Settings | settings]
+
+## Surprise me
+**Surprise me** adds a random pose, outfit, place and mood to the prompt. Press it again and the last surprise is swapped for a new one. Good when you have no idea what to draw. With the Prompt Helper ready, it words the four as one scene.
+
+## Styles
+**Styles…** opens a catalog of looks: artist tags, style words and LoRAs, each shown as a picture made from the same test prompt and seed. Click one to add it to the prompt; click again to take it out. **Add styles…** makes pictures for your own.

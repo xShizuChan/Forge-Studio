@@ -1,0 +1,20 @@
+# Copy a dance, and clip exports
+~ 5 min
+audio: 18-video-extras.mp3
+Lesson 11 covers the Wan 2.2 video modes. Two more things work with clips.
+
+## Copy a dance
+In **Video** mode, **Copy a dance** makes your character copy the moves of a dance video you give it. Here is how it goes.
+- Drop your **character picture** in the start image box.
+- Drop the **dance video** in the Dance video box (MP4, WebM, MOV, MKV or AVI, up to 500 MB).
+- Choose **Seconds to copy**: 3, 5, 8 or 10, counted from the start.
+- Press **Generate**.
+The clip is made at a smaller size (480p) and keeps the dance's own speed and sound.
+
+## One-time set-up
+Copy a dance is made by a second engine, ComfyUI, which Studio sets up for you. The first time, it asks to download it (the size is shown) and checks the download. Studio starts the engine when needed and stops it when done. Only one engine uses the graphics card at a time. Settings → Forge → **Video engine (ComfyUI)** shows its state and can remove it. If your graphics card cannot run it, the button is gray and says why.
+[try: Open Video | {"mode":"video"}]
+[go: Open Settings | settings]
+
+## Export a clip
+Open a finished clip in the Gallery. The **Export** box under it makes a **GIF**, **WebP** or **MP4** next to the original. Choose a size, and frames per second. **32 (smooth)** and **60 (smooth)** make Studio draw the frames in between, so motion flows; it takes longer, and very fast motion can smear. **Ping-pong loop** plays forward, then backward, so a loop has no jump. **Add my watermark** appears when you have saved one in Settings (lesson 21).

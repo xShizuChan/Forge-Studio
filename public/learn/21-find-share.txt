@@ -1,0 +1,24 @@
+# Finding, sorting and sharing pictures
+~ 6 min
+audio: 21-find-share.mp3
+## Search inside your pictures
+The Gallery search normally reads prompts. Switch on **Look at my pictures so search finds what is in them** in Settings → Saving & privacy and it also finds what the pictures show: "red dress", "cat". It uses the WD14 Tagger extension in Forge, works while Forge is idle, and keeps the result on this PC. The first time, Forge downloads the tagger's model.
+[go: Open Settings | settings]
+
+## Find similar
+Open a picture and press **Find similar**: the Gallery shows the pictures most like it. The chip at the top (a ×) goes back to all pictures.
+
+## Duplicates
+**More**, then **Find duplicates…** lists exact copies, and look-alikes that are almost the same picture. Select the ones to go and press **Delete the selected**. Nothing is deleted until you do.
+
+## Cull
+**More**, then **Cull: keep or reject, one by one** shows pictures one at a time. **K** keeps, **X** rejects, **Z** undoes. At the end Studio says exactly what it will do, and nothing changes until you press **Apply**. Rejected saved pictures go to the Recycle Bin.
+[go: Open the Gallery | gallery]
+
+## Sharing
+Open a picture for the sharing buttons.
+- **Post to Discord…** sends it to a channel. First paste a webhook address in Settings → Saving & privacy → Post to Discord (Discord's own Webhooks page makes one). You choose whether the prompt goes too.
+- **Set as wallpaper** puts it behind your Windows desktop icons.
+
+## Your own watermark
+Settings → Saving & privacy → **My watermark** takes text or a PNG logo, with size, opacity and place. It goes only on copies Studio makes: **Export…** from Select, clip exports, and Post to Discord. Pictures in your Gallery stay clean.

@@ -1,0 +1,19 @@
+# Train your own LoRA, and merge checkpoints
+~ 6 min
+audio: 20-train-merge.mp3
+Both tools are in the **Tools** menu. Both keep your graphics card busy, so nothing else can be made while they run.
+
+## Train a LoRA
+A LoRA (lesson 8) can be taught a character or a style from your own pictures. You need about 15 to 40 good pictures of the same thing. The work is done by OneTrainer, a free program Studio does not include. Install it from its own page, open **Train a LoRA**, type its folder and press **Check**.
+
+## 1. Make the dataset
+In the Gallery, press **Select**, pick your pictures, then **LoRA dataset…**. Choose a new empty folder and a **Trigger word**: the word you will type later to call the LoRA. Studio copies the pictures and writes a text file for each saying what is in it (**Describe each picture with WD14 tags** needs the WD14 Tagger extension). In **Leave out these tags**, list things the trigger word should stand for, such as `pink hair, blue eyes`. Press **Export**.
+[go: Open the Gallery | gallery]
+
+## 2. Train
+In **Train a LoRA**, set the **Dataset folder** (or **Use my last dataset export**), pick a **Base checkpoint** (SDXL-family or SD 1.5), name the LoRA and type the same trigger word. The defaults (10 epochs, Medium size, Standard speed, 4 repeats) are a good start. Press **Start**. It takes an hour or more. Keep a Studio tab open: closing Studio ends the training. The new LoRA lands in Forge's Lora folder; **Refresh models and LoRAs** in the Forge menu shows it.
+[go: Open Train a LoRA | train]
+
+## Merge checkpoints
+**Merge** mixes two checkpoints into a new one; the originals stay as they are. Both must be the same kind of model. Pick **Checkpoint A** and **B**, and the **Multiplier**: 0.5 is half and half, 0.2 is mostly A. Name the result and press **Merge**. Forge can be off: it runs on this PC and takes a few minutes. **Add difference** is the advanced method that also needs a Checkpoint C.
+[go: Open Merge | merge]

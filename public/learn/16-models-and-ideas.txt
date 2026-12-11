@@ -1,0 +1,21 @@
+# Knowing your models, and borrowing ideas
+~ 5 min
+audio: 16-models-and-ideas.mp3
+## Compare checkpoints
+In the Model section, **Compare checkpoints…** makes one picture per checkpoint with the same prompt and seed. Select 2 to 6 checkpoints and **Make pictures**. Forge loads each in turn, so it takes a while. The pictures appear side by side in one window; click one to see it big.
+
+## Settings remembered for each checkpoint
+Every checkpoint likes its own sampler, steps and CFG. Studio notes the ones you used and puts them back when you pick that checkpoint again, with a short message. **Forget** under the checkpoint list clears them for that one. Settings → Models has the switch.
+
+## Missing LoRA previews
+In **Add a LoRA…**, **Make missing previews…** makes one picture for each LoRA that has none, so every card shows what it does.
+
+## Pictures on CivitAI
+In the CivitAI tab, switch from **Models** to **Pictures** to browse what people made. Open one and **Use all settings** sends its prompt and settings to Create; **Use the prompt only** sends just the words. **Find these on CivitAI** looks up the models it used.
+[go: Open CivitAI | civitai]
+
+## What a tag means
+On Danbooru, open a picture and rest the pointer on a tag. After a moment a short explanation of the tag appears.
+
+## The graphics card meter
+With an NVIDIA graphics card, a small meter next to the Forge status at the top shows how much graphics memory is in use and its temperature. A nearly full meter is a common reason a very big picture fails.

@@ -1,0 +1,16 @@
+# Remove a background, make stickers and emotes
+~ 4 min
+audio: 19-background-stickers.mp3
+## The Background remover
+The **Background remover** (in the **Tools** menu) cuts the subject out of any picture and leaves a see-through background. Drop, paste (Ctrl+V) or choose a picture, then press **Remove background**. It needs the Rembg extension in Forge; the tab offers **Install Rembg** if it is missing.
+
+## Touch it up
+Cutouts are rarely perfect. **Erase** rubs away what is left; **Restore** paints the original back where too much went. Change the **Brush** size, and use **Undo** or **Start over** if you go wrong. **Save to gallery** keeps it, **Download PNG** gives you a file.
+
+## Emote or sticker
+Open the **Emote or sticker** box once the background is gone. In **Made for**, choose Discord emote, Discord sticker, Twitch emote or Twitch badge. Studio centers the subject in a square of every size that service needs. **Space around** sets the free margin, and **White edge** adds a sticker outline. **Save to gallery** keeps the largest size; **Download** gives one PNG per size.
+The note under the preview says whether each size fits the service's file size limit.
+
+## From Create
+Under any picture, **Remove background** does the same in one press, and the **Then** boxes can do it for every new picture.
+[go: Open Background remover | cutout]

@@ -1,19 +1,21 @@
 # The Gallery, the keyboard and making Studio yours
-~ 4 min
+~ 5 min
 audio: 13-gallery-shortcuts.mp3
 video: 13-gallery-shortcuts.mp4
 ## The Gallery
-Every picture, newest first, grouped by day. Search by prompt word, filter by model, LoRA or mode, keep favorites with the heart, sort into albums. **Right-click** a picture for everything you can do with it: open, favorite, save, use its prompt, send it to Image → Image, show it in its folder, delete. **Select** picks many at once for saving, albums or deleting.
+Every picture, newest first, grouped by day. Search by prompt word (and, once you switch it on, by what is in the picture: lesson 21), narrow it down with **Filters** (model, LoRA, mode, shape, date, character), keep favorites with the heart, sort into albums. **Right-click** a picture for everything you can do with it: open, favorite, save, use its prompt (or its prompt and seed), copy the prompt, send it to Image → Image, Inpaint or Video, show it in its folder, delete. **Select** picks many at once for favorites, albums, compare, export, a LoRA dataset or deleting.
 
 ## Deleting
 Delete sends the file to the Windows Recycle Bin, so a mistake can be undone there. Unsaved pictures are gone for good: they were never on disk.
 
 ## The open picture
-Click a picture to open it big. **Enter** or a double-click goes fullscreen; the arrow keys step through; **Delete** deletes. Under it are the same buttons as in Create: Vary, Fix, Upscale, Use in.
+Click a picture to open it big. **Enter** or a double-click goes fullscreen; the arrow keys step through; **Delete** deletes. Under it are the same buttons as in Create: Vary, Fix, Upscale, Use in. It also has **Find similar**, **Post to Discord…** and **Set as wallpaper** (lesson 21).
 
 ## Keyboard
-- **Ctrl+Enter** generates. **1** to **9** switch tabs in the order they are in. **L** opens the LoRA browser. **/** jumps to the search box on tabs that have one.
-- The **?** button in the top bar lists them all.
+- **Ctrl+Enter** generates. **1** to **9** switch tabs in the order they are in. **L** opens the LoRA browser. **/** jumps to the search box on tabs that have one. **Q** shows the queue.
+- In an open picture, **F** favorites it and **C** copies its prompt.
+- **Ctrl+K** searches every tab, tool, setting and action.
+- The **?** button in the top bar is the Help menu; its **Keyboard shortcuts** lists every key. Pressing the **?** key opens that list too.
 
 ## Making it yours
 - **Arrange** (the grip in the top bar) lets you drag tabs into a new order, move the sections of Create, swap the prompt and the picture, and drag the handles between panels to resize them. Everything is remembered.

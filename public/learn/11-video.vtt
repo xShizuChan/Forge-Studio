@@ -1,0 +1,76 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.950
+The Video mode uses Wan two point two to make short clips.
+
+00:00:05.000 --> 00:00:10.850
+It needs the Wan models installed, and the section tells you which ones are missing.
+
+00:00:10.900 --> 00:00:14.850
+There are four ways to make a clip.
+
+00:00:14.900 --> 00:00:19.350
+Animate image: drop a picture and describe the motion,
+
+00:00:19.400 --> 00:00:21.850
+and the picture comes to life.
+
+00:00:21.900 --> 00:00:25.850
+Under any finished picture, Use in, then Animate, sends it here.
+
+00:00:25.900 --> 00:00:29.550
+Text to video makes a clip from the prompt alone.
+
+00:00:29.600 --> 00:00:36.450
+First plus last frame takes two pictures, and the clip moves from one to the other.
+
+00:00:36.500 --> 00:00:41.150
+And Copy a dance makes your character copy the moves of a dance video.
+
+00:00:41.200 --> 00:00:46.650
+That one has its own set-up, and lesson eighteen covers it.
+
+00:00:46.700 --> 00:00:48.150
+What do you write?
+
+00:00:48.200 --> 00:00:50.550
+Describe the motion, not the scene.
+
+00:00:50.600 --> 00:00:55.950
+She turns her head and smiles, hair moving in the wind, camera slowly pushes in.
+
+00:00:56.000 --> 00:00:58.450
+The picture already holds the scene.
+
+00:00:58.500 --> 00:01:03.150
+The Length slider sets the number of frames.
+
+00:01:03.200 --> 00:01:08.050
+Clips play at sixteen frames per second, and the section shows the seconds.
+
+00:01:08.100 --> 00:01:11.250
+Start short, two or three seconds, while you test.
+
+00:01:11.300 --> 00:01:16.450
+The speed LoRA makes clips in far fewer steps, so keep it on.
+
+00:01:16.500 --> 00:01:19.377
+Press Continue under a finished clip,
+
+00:01:19.427 --> 00:01:23.650
+and its last frame becomes the start of the next clip.
+
+00:01:23.700 --> 00:01:27.550
+So a longer story is several clips in a row.
+
+00:01:27.600 --> 00:01:31.650
+The Gallery keeps clips with the pictures and plays them.
+
+00:01:31.700 --> 00:01:38.349
+Open a clip there and you can export it as a GIF, WebP or MP4, smooth,
+
+00:01:38.399 --> 00:01:40.550
+or as a ping-pong loop.
+
+00:01:40.600 --> 00:01:42.690
+Lesson eighteen shows how.

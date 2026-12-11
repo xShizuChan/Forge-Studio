@@ -60,15 +60,18 @@ function setup() {
       : b.t === 'try' ? `<button class="primary sm" data-try='${esc(JSON.stringify(b.patch))}'>${esc(b.label)}</button>`
       : `<button class="ghost sm" data-go="${esc(b.view)}">${esc(b.label)}</button>`).join('');
     box.innerHTML = `<div class="learnhead"><span class="hint">Lesson ${i + 1} of ${list.length}${L.minutes ? ` · ${esc(L.minutes)}` : ''}</span><h2>${esc(L.title || list[i]?.title || file)}</h2>` +
-      (L.video ? '<video controls preload="none" playsinline class="learnvideo" hidden></video>' : '') +
+      (L.video ? `<video controls preload="none" playsinline class="learnvideo" hidden><track kind="captions" srclang="en" label="English" src="learn/${esc(L.video.replace(/\.\w+$/, '.vtt'))}"></video><button class="mini learncc" hidden aria-pressed="false" title="Show the narration as text on the video">Captions</button>` : '') +
       (L.audio ? `<audio controls preload="none" src="learn/${esc(L.audio)}" class="learnaudio" hidden></audio><button class="mini learnlisten" hidden title="Hides the video and plays just the narration">Listen only</button>` : '') + `</div><div class="learntext">${body}</div>` +
       `<div class="row between learnfoot"><button class="ghost sm" data-step="-1"${i <= 0 ? ' disabled' : ''}>← Previous</button>` +
       `<label class="learndone"><input type="checkbox" id="learnDoneBox"${done.has(file) ? ' checked' : ''}> Done with this one</label>` +
       `<button class="ghost sm" data-step="1"${i >= list.length - 1 ? ' disabled' : ''}>Next →</button></div>`;
     box.scrollTop = 0;
-    const au = box.querySelector('audio'), vd = box.querySelector('video'), listen = box.querySelector('.learnlisten'); let auOk = false;
+    const au = box.querySelector('audio'), vd = box.querySelector('video'), listen = box.querySelector('.learnlisten'), cc = box.querySelector('.learncc'); let auOk = false;
+    // captions: the .vtt next to the lesson (made from the narration); the choice is remembered (store 'learnCC'); the button shows only when the file is there
+    const ccOn = () => { const on = store.get('learnCC') === '1', tr = vd?.textTracks[0]; if (tr) tr.mode = on ? 'showing' : 'hidden'; cc?.setAttribute('aria-pressed', on); cc?.classList.toggle('on', on); };
+    if (cc) { vd.querySelector('track').onerror = () => { cc.hidden = true; }; cc.onclick = () => { store.set('learnCC', store.get('learnCC') === '1' ? '0' : '1'); ccOn(); }; ccOn(); }
     // the audio player shows only when the MP3 is really there, and not while the video (which carries the narration) is on show: then "Listen only" brings it up instead
-    const sync = () => { const v = vd && !vd.hidden; if (au) au.hidden = !auOk || v; if (listen) listen.hidden = !auOk || !v; };
+    const sync = () => { const v = vd && !vd.hidden; if (au) au.hidden = !auOk || v; if (listen) listen.hidden = !auOk || !v; if (cc) cc.hidden = !v || vd.querySelector('track').readyState === 3; };
     if (au) fetch(au.getAttribute('src'), { method: 'HEAD' }).then(r => { auOk = r.ok; sync(); }).catch(() => {});
     if (listen) listen.onclick = () => { vd.pause(); vd.hidden = true; sync(); au.play(); };
     if (vd) { // the MP4 next to the lesson, else the released one (nothing is fetched until play)

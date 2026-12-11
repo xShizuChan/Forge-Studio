@@ -6,7 +6,7 @@ import path from 'node:path';
 import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
-import { alphaBox, fitBox, EMOTES } from './public/emote.js';
+import { alphaBox, fitBox, EMOTES, tidyAlpha } from './public/emote.js';
 import { markBox, stampSpec } from './public/mark.js';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, planMerge, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
@@ -1979,3 +1979,14 @@ console.log('ok');
 // the trainer greys out on a card too small for the kind of LoRA; unknown card: nothing blocked
 assert.equal(trainGpuWhy(null, 'xl'), ''); assert.equal(trainGpuWhy(32, 'xl'), ''); assert.equal(trainGpuWhy(8, 'sd'), '');
 assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.match(trainGpuWhy(6, undefined), /8 GB or more/); assert.match(trainGpuWhy(0, 'sd'), /NVIDIA/);
+
+{ // tidyAlpha: a lone speck goes, a pinhole is filled, see-through touching the edge stays
+  const w = 12, h = 12, a = new Uint8Array(w * h);
+  for (let y = 2; y < 10; y++) for (let x = 2; x < 8; x++) a[y * w + x] = 255; // the subject
+  a[5 * w + 5] = 0;   // a pinhole in it
+  a[1 * w + 10] = 255; // a speck of background
+  const filled = tidyAlpha(a, w, h, 4);
+  assert.equal(a[5 * w + 5], 255); assert.deepEqual(filled, [5 * w + 5]);
+  assert.equal(a[1 * w + 10], 0); assert.equal(a[0], 0); assert.equal(a[3 * w + 3], 255);
+  console.log('tidy alpha ok');
+}

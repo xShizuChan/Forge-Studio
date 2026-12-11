@@ -1,0 +1,76 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.750
+Four numbers do most of the work.
+
+00:00:02.800 --> 00:00:10.650
+They live in the Sampling section, so switch the panel to Advanced to see them,
+
+00:00:10.700 --> 00:00:16.050
+and each one has a question mark with the same advice.
+
+00:00:16.100 --> 00:00:18.950
+Steps is how many passes the model takes.
+
+00:00:19.000 --> 00:00:20.750
+Twenty to thirty is normal.
+
+00:00:20.800 --> 00:00:23.650
+Fewer is blurry, and more than forty rarely helps.
+
+00:00:23.700 --> 00:00:30.550
+Fast models, with names like Lightning, Turbo or Hyper, want four to eight.
+
+00:00:30.600 --> 00:00:35.050
+CFG is how strictly the model follows the prompt.
+
+00:00:35.100 --> 00:00:38.050
+Four to seven suits most models.
+
+00:00:38.100 --> 00:00:42.250
+Too high, and colors burn and shapes break.
+
+00:00:42.300 --> 00:00:49.969
+Flux and Krea use one here, and listen to Shift instead, also called distilled CFG,
+
+00:00:50.019 --> 00:00:51.550
+at three to four.
+
+00:00:51.600 --> 00:00:56.250
+The sampler is the method, and the scheduler is its schedule.
+
+00:00:56.300 --> 00:01:00.750
+Euler a with Automatic is a safe start everywhere.
+
+00:01:00.800 --> 00:01:05.250
+Changing these changes the look a little, not the content.
+
+00:01:05.300 --> 00:01:07.350
+Size matters too.
+
+00:01:07.400 --> 00:01:10.150
+Every model has a native size.
+
+00:01:10.200 --> 00:01:15.550
+SD one point five likes five twelve by seven sixty-eight.
+
+00:01:15.600 --> 00:01:22.350
+SDXL, Illustrious and Anima like eight thirty-two by twelve sixteen.
+
+00:01:22.400 --> 00:01:27.140
+Going far above the native size gives doubled heads and extra limbs,
+
+00:01:27.190 --> 00:01:30.450
+so use Hires fix or Upscale to get big instead.
+
+00:01:30.500 --> 00:01:34.699
+And when a setting usually spoils the picture,
+
+00:01:34.749 --> 00:01:38.763
+Studio shows a note when you press Generate,
+
+00:01:38.813 --> 00:01:42.550
+with a fix button and a Keep mine button.
+
+00:01:42.600 --> 00:01:48.230
+You can switch that check off in Settings, General, under Prompt box.

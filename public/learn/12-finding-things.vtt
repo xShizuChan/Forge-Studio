@@ -1,0 +1,64 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.350
+Three tabs in the Find menu bring things in from outside.
+
+00:00:04.400 --> 00:00:07.450
+Nothing is sent out except the searches you type.
+
+00:00:07.500 --> 00:00:12.650
+In CivitAI, search checkpoints, LoRAs and more.
+
+00:00:12.700 --> 00:00:15.770
+Cards say which model type each is for,
+
+00:00:15.820 --> 00:00:19.450
+and Installed marks the ones you already have.
+
+00:00:19.500 --> 00:00:24.464
+Open one, and Download puts the file in the right Forge folder,
+
+00:00:24.514 --> 00:00:27.250
+with its preview and trigger words.
+
+00:00:27.300 --> 00:00:31.112
+SFW and NSFW decide whether mature previews show,
+
+00:00:31.162 --> 00:00:33.950
+and they stay blurred until clicked.
+
+00:00:34.000 --> 00:00:41.450
+Settings, Models and CivitAI can also check your models for new versions.
+
+00:00:41.500 --> 00:00:44.950
+Danbooru lets you browse pictures by tag, the way tag models were trained.
+
+00:00:45.000 --> 00:00:47.050
+Open one to see all its tags in groups.
+
+00:00:47.100 --> 00:00:53.085
+Deselect what you don't want, then send the tags to the prompt,
+
+00:00:53.135 --> 00:00:58.450
+or send the picture to Image to Image, Inpaint or Video.
+
+00:00:58.500 --> 00:01:00.350
+Extensions is the same list as Forge's own.
+
+00:01:00.400 --> 00:01:08.350
+Install downloads one into Forge, and the switch turns an installed one on or off.
+
+00:01:08.400 --> 00:01:14.917
+Both take effect when Forge restarts: click the Forge status at the top,
+
+00:01:14.967 --> 00:01:16.650
+then Restart Forge.
+
+00:01:16.700 --> 00:01:22.052
+And in the Model section, CivitAI notes looks up the picked checkpoint,
+
+00:01:22.102 --> 00:01:26.770
+and shows its trigger words and the settings its creator used,
+
+00:01:26.820 --> 00:01:28.900
+with a button to apply them.

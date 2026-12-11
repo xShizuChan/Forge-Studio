@@ -1,0 +1,61 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.128
+Small faces and hands often come out wrong,
+
+00:00:03.178 --> 00:00:06.750
+because the model draws them with too few pixels.
+
+00:00:06.800 --> 00:00:10.950
+The fix is to draw them again, bigger, in place.
+
+00:00:11.000 --> 00:00:12.950
+That's what ADetailer does.
+
+00:00:13.000 --> 00:00:17.921
+The ADetailer section finds faces, and hands with its second tab,
+
+00:00:17.971 --> 00:00:22.050
+after the picture is made, and redraws them in detail.
+
+00:00:22.100 --> 00:00:24.650
+Switch it on and leave the defaults.
+
+00:00:24.700 --> 00:00:26.150
+It just works.
+
+00:00:26.200 --> 00:00:30.550
+If your Forge doesn't have it, the section offers to install it.
+
+00:00:30.600 --> 00:00:35.050
+To fix just one picture, open the Vary menu under it.
+
+00:00:35.100 --> 00:00:39.950
+Under Fix, Face and Hands run ADetailer on that picture only.
+
+00:00:40.000 --> 00:00:46.450
+The rest stays exactly as it is, and a new picture is made, so the old one is kept.
+
+00:00:46.500 --> 00:00:51.050
+To do it every time, use the Then boxes under Generate.
+
+00:00:51.100 --> 00:00:56.711
+They run steps on every new picture, in order: Fix face, Fix hands, Upscale,
+
+00:00:56.761 --> 00:00:58.350
+and Remove background.
+
+00:00:58.400 --> 00:01:00.511
+Select Fix face and Upscale,
+
+00:01:00.561 --> 00:01:05.450
+and every picture comes out fixed and big without another click.
+
+00:01:05.500 --> 00:01:07.550
+Presets remember these boxes too.
+
+00:01:07.600 --> 00:01:14.199
+And when a hand is still wrong, send the picture to Inpaint, paint over the hand,
+
+00:01:14.249 --> 00:01:20.930
+and say in the prompt what the hand should do, like hand on hip, or holding a cup.

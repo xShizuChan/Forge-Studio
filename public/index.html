@@ -696,6 +696,8 @@
           <label class="lbl" for="coModel">Best for</label><select id="coModel"></select>
           <div id="coInstall" hidden><p class="note">This Forge has no background remover. The Rembg extension adds it (you can still erase by hand).</p><button class="primary sm extInstall" type="button" data-ext="rembg">Install Rembg</button></div>
           <div class="row"><button class="primary" id="coGo">Remove background</button></div>
+          <div class="fieldhead"><span>Fix with a click</span></div>
+          <div class="row tight"><button class="ghost sm" data-brush="keep" aria-pressed="false" title="Click a part that was removed by mistake and the whole part comes back (K)">Keep part</button><button class="ghost sm" data-brush="cut" aria-pressed="false" title="Click a leftover piece of background and the whole piece goes (X)">Remove part</button></div>
           <div class="fieldhead"><span>Touch up by hand</span></div>
           <div class="row tight"><button class="ghost sm on" data-brush="erase" aria-pressed="true" title="Rubs the picture out where you paint (E)">Erase</button><button class="ghost sm" data-brush="restore" aria-pressed="false" title="Paints the original picture back, background included (R)">Restore</button>
             <label class="hint" for="coSize">Brush</label><input type="range" id="coSize" min="4" max="200" value="40"></div>

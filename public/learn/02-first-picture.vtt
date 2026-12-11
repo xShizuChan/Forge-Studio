@@ -1,0 +1,73 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:06.150
+Three things make a picture: a model, a prompt, and a press on Generate.
+
+00:00:06.200 --> 00:00:08.750
+Everything else is polish.
+
+00:00:08.800 --> 00:00:11.050
+First, the model.
+
+00:00:11.100 --> 00:00:12.550
+In the Model section, pick the Model type.
+
+00:00:12.600 --> 00:00:16.887
+It loads good settings for that kind of model,
+
+00:00:16.937 --> 00:00:22.450
+and the checkpoint list then shows only files of that type.
+
+00:00:22.500 --> 00:00:24.650
+Then pick a Checkpoint.
+
+00:00:24.700 --> 00:00:28.550
+Anima and Illustrious models like tag lists.
+
+00:00:28.600 --> 00:00:31.850
+Flux and Krea like sentences.
+
+00:00:31.900 --> 00:00:35.550
+The presets on the left do all of this for you.
+
+00:00:35.600 --> 00:00:37.050
+Second, write what you want in the Prompt box.
+
+00:00:37.100 --> 00:00:44.767
+For a tag model, something like: one girl, silver hair, blue eyes, smile,
+
+00:00:44.817 --> 00:00:48.150
+school uniform, cherry blossoms.
+
+00:00:48.200 --> 00:00:49.582
+For a sentence model:
+
+00:00:49.632 --> 00:00:54.150
+a girl with silver hair and blue eyes smiles under cherry blossoms.
+
+00:00:54.200 --> 00:00:59.150
+The Negative prompt is what to keep out, like low resolution and bad anatomy.
+
+00:00:59.200 --> 00:01:04.350
+Third, press Generate, or Control and Enter.
+
+00:01:04.400 --> 00:01:07.565
+The bar fills, the picture appears,
+
+00:01:07.615 --> 00:01:12.250
+and a strip of your recent pictures grows under it.
+
+00:01:12.300 --> 00:01:18.450
+The box next to Generate makes more than one at once, and Stop stops.
+
+00:01:18.500 --> 00:01:18.250
+Last, saving.
+
+00:01:18.300 --> 00:01:26.279
+The Auto-save switch under Generate decides whether pictures go to your folder straight away,
+
+00:01:26.329 --> 00:01:30.250
+or stay in Studio until you press Save on one.
+
+00:01:30.300 --> 00:01:36.450
+Unsaved pictures say so in the Gallery, and they vanish when Studio closes.

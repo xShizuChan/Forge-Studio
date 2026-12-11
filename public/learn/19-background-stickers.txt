@@ -3,10 +3,10 @@
 audio: 19-background-stickers.mp3
 video: 19-background-stickers.mp4
 ## The Background remover
-The **Background remover** (in the **Tools** menu) cuts the subject out of any picture and leaves a see-through background. Drop, paste (Ctrl+V) or choose a picture, then press **Remove background**. It needs the Rembg extension in Forge; the tab offers **Install Rembg** if it is missing.
+The **Background remover** (in the **Tools** menu) cuts the subject out of any picture and leaves a see-through background. Drop, paste (Ctrl+V) or choose a picture, then press **Remove background**. In **Best for**, **Best quality** works on anything but takes a little longer (its model downloads the first time, about 1 GB); **Anime pictures** is the fast choice for anime. A plain, clear background always comes out cleanest. It needs the Rembg extension in Forge; the tab offers **Install Rembg** if it is missing.
 
 ## Touch it up
-Cutouts are rarely perfect. **Erase** rubs away what is left; **Restore** paints the original back where too much went. Change the **Brush** size, and use **Undo** or **Start over** if you go wrong. **Save to gallery** keeps it, **Download PNG** gives you a file.
+Cutouts are rarely perfect. Pick **Remove part** and click a leftover piece of background: the whole piece goes. **Keep part** brings back a part that was removed by mistake, like a hand or a hat. For the fine details, **Erase** rubs away what is left; **Restore** paints the original back where too much went. Change the **Brush** size, and use **Undo** or **Start over** if you go wrong. **Save to gallery** keeps it, **Download PNG** gives you a file.
 
 ## Emote or sticker
 Open the **Emote or sticker** box once the background is gone. In **Made for**, choose Discord emote, Discord sticker, Twitch emote or Twitch badge. Studio centers the subject in a square of every size that service needs. **Space around** sets the free margin, and **White edge** adds a sticker outline. **Save to gallery** keeps the largest size; **Download** gives one PNG per size.

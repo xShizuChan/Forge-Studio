@@ -24,6 +24,7 @@ import { markBox, stampSpec } from './public/mark.js';
 import { loadTags, searchTags, tagQuery } from './tags.mjs';
 import { makeForge, extraProblem, pageOpen, closeDue, forgePython, parseUserBat } from './forge-proc.mjs';
 import { installState, installExtension, installFromIndex, extensionIndex } from './extinstall.mjs';
+import { makeSmart } from './smartselect.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const FORGE = new URL(process.env.FORGE_URL || 'http://127.0.0.1:7860');
@@ -296,8 +297,9 @@ function saveTarget(entry, ext = '.png', tails = [], action = data.settings.repl
   fs.mkdirSync(dir, { recursive: true });
   return pickFilename(dir, fileBase(fillTokens(s.filenamePattern, tok)), action, fs.existsSync, ext, tails);
 }
-// Remove background: the rembg extension's own route (POST /rembg) cuts the subject out; the result is a new transparent PNG.
-export const REMBG_MODELS = ['isnet-anime', 'u2net_human_seg', 'isnet-general-use', 'u2net'];
+// Remove background: rembg in Forge's Python (the Rembg extension installs it) cuts the subject out, through the helper that keeps
+// the model loaded (smartselect.mjs; Forge's own POST /rembg loads it again for every picture). The result is a new transparent PNG.
+export const REMBG_MODELS = ['birefnet-general', 'isnet-anime', 'u2net_human_seg', 'isnet-general-use', 'u2net'];
 async function cutout({ file, time, model, priv: asked }) {
   const src = entryOf(file, time);
   if (!src || src.kind === 'video' || !fs.existsSync(file)) throw Object.assign(new Error('not in gallery'), { code: 404 });
@@ -305,9 +307,7 @@ async function cutout({ file, time, model, priv: asked }) {
   const priv = !!incog || asked === true || !!src.incog, img = fs.readFileSync(file);
   if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409 });
   upscaling++;
-  let res; try { res = await forge('POST', '/rembg', { input_image: img.toString('base64'), model }); }
-  catch (e) { throw /^Forge 404/.test(e.message) ? Object.assign(new Error('This Forge has no background remover: install the Rembg extension (▾ next to Remove background), then restart Forge'), { code: 424 }) : e; }
-  finally { upscaling--; }
+  let res; try { res = await rembg(file, model, ' (▾ next to Remove background)'); } finally { upscaling--; }
   return derived(src, res, priv, 'cut', { cutout: model });
 }
 // The Cutout tab: any picture (a data URL from the page), its background removed; nothing is kept (the page saves its edit through sheet()).
@@ -317,12 +317,32 @@ async function cutoutAny(req) {
   if (!b64) throw Object.assign(new Error('That is not a PNG, JPEG or WebP picture'), { code: 400 });
   if (!REMBG_MODELS.includes(model)) throw Object.assign(new Error('Pick a background remover model first'), { code: 400 });
   upscaling++;
-  let res; try { res = await forge('POST', '/rembg', { input_image: b64, model }); }
-  catch (e) { throw /^Forge 404/.test(e.message) ? Object.assign(new Error('This Forge has no background remover: install the Rembg extension, then restart Forge'), { code: 424 }) : e; }
-  finally { upscaling--; }
-  const out = String(res?.image || '').replace(/^data:[^,]*,/, '');
-  if (!out) throw new Error('Forge sent no picture back');
-  return { image: 'data:image/png;base64,' + out };
+  let res; try { fs.writeFileSync(CUT_PIC, Buffer.from(b64, 'base64')); res = await rembg(CUT_PIC, model, ''); } finally { upscaling--; rm(CUT_PIC); }
+  return { image: 'data:image/png;base64,' + res.image };
+}
+const CUT_PIC = path.join(os.tmpdir(), 'forge-studio-cut.png');
+async function rembg(file, model, where) {
+  try { return await smart.ask({ op: 'remove', path: file, model }); }
+  catch (e) { throw /ModuleNotFoundError|No module named/.test(e.message) ? Object.assign(new Error(`This Forge has no background remover: install the Rembg extension${where}`), { code: 424 }) : e; }
+}
+// Forge's Python (by webui-user.bat's settings): { py: '' when not found, cwd: Forge's folder }
+function forgePy() {
+  const dir = forgeDir(); let u; try { u = parseUserBat(fs.readFileSync(path.join(dir, 'webui-user.bat'), 'utf8')); } catch { u = parseUserBat(''); }
+  return { py: forgePython(u, dir, process.env).py, cwd: dir };
+}
+// Smart select (Background remover tab): { image: data URL } once per picture, then { x, y } per click → { mask: base64 PNG }.
+// The picture goes to a file in the temp folder for the helper; nothing else is kept.
+const smart = makeSmart(path.join(ROOT, 'tools', 'smartselect.py'), forgePy), SMART_PIC = path.join(os.tmpdir(), 'forge-studio-smart.png');
+async function smartSelect(req) {
+  const { image, x, y } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most'));
+  if (image !== undefined) {
+    const b64 = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(typeof image === 'string' ? image : '')?.[2];
+    if (!b64) throw Object.assign(new Error('That is not a PNG, JPEG or WebP picture'), { code: 400 });
+    fs.writeFileSync(SMART_PIC, Buffer.from(b64, 'base64'));
+    return smart.ask({ op: 'image', path: SMART_PIC });
+  }
+  if (![x, y].every(Number.isFinite)) throw Object.assign(new Error('Click on the picture'), { code: 400 });
+  return smart.ask({ op: 'point', x, y });
 }
 // Move a file. overwrite false: never replaces anything (link + unlink, or an exclusive copy across drives); EEXIST if taken.
 function move(from, to, overwrite) {
@@ -1470,8 +1490,7 @@ function startMerge(body) {
   if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
   const dir = forgeDir(), models = path.join(dir, 'models');
   const plan = planMerge(scanModels(models, path.join(ROOT, 'model-cache.json'), extraModelDirs()), models, body);
-  let u; try { u = parseUserBat(fs.readFileSync(path.join(dir, 'webui-user.bat'), 'utf8')); } catch { u = parseUserBat(''); }
-  const { py } = forgePython(u, dir, process.env);
+  const { py } = forgePy();
   if (!py) no('Forge’s Python was not found: start Forge once from Studio so it sets itself up');
   const args = [path.join(ROOT, 'tools', 'merge.py'), '--a', plan.a, '--b', plan.b, '--method', plan.method, '--m', String(plan.m), '--out', plan.out,
     ...(plan.c ? ['--c', plan.c] : []), ...(body.meta === false ? ['--no-meta'] : [])];
@@ -2090,6 +2109,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/generate' && req.method === 'POST')
       return send(res, 200, await generate(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/rembg-any' && req.method === 'POST') return send(res, 200, await cutoutAny(req));
+    if (url.pathname === '/studio/smart' && req.method === 'POST') return send(res, 200, await smartSelect(req));
     if (url.pathname === '/studio/rembg' && req.method === 'POST') return send(res, 200, await cutout(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/upscale' && req.method === 'POST') return send(res, 200, await upscale(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/sheet' && req.method === 'POST') return send(res, 200, await sheet(req));

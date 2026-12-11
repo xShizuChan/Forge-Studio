@@ -2,9 +2,9 @@
 // /studio/rembg-any, nothing kept on the server); Erase and Restore paint on the result by hand (Restore paints the original back:
 // for a cutout from the gallery that is the picture it was cut from, so even a removed background can come back).
 // Save to gallery sends the edit as a new picture (/studio/sheet with cut), Download saves it as a PNG file.
-import { EMOTES, alphaBox, fitBox } from './emote.js';
+import { EMOTES, alphaBox, fitBox, tidyAlpha } from './emote.js';
 const view = $('#cutout'), cv = $('#coCanvas'), g = cv.getContext('2d'), ring = $('#coRing');
-let orig = null, name = 'cutout', mode = 'erase', undo = [], last = null, busy = false;
+let orig = null, name = 'cutout', mode = 'erase', undo = [], last = null, busy = false, smartPic = null;
 
 const UNDO_MAX = 15;
 const fileToUrl = f => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(f); });
@@ -34,20 +34,49 @@ const snap = () => { undo.push(g.getImageData(0, 0, cv.width, cv.height)); if (u
 
 async function removeBg() {
   if (!orig || busy) return;
-  if (!forgeUp) return toast('Start Forge first: the background remover runs inside it', 'bad');
   const b = $('#coGo'), model = $('#coModel').value; busy = b.disabled = true; b.textContent = 'Removing background…';
+  if (model === 'birefnet-general' && !store.get('birefnetOk')) toast('The first time, Forge downloads this model (about 1 GB), so it can take a few minutes');
   try {
     const src = document.createElement('canvas'); src.width = cv.width; src.height = cv.height; src.getContext('2d').drawImage(orig, 0, 0);
     const { image } = await api('/studio/rembg-any', { method: 'POST', body: { image: src.toDataURL('image/png'), model } });
     const out = await loadImg(image);
     snap(); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, cv.width, cv.height); g.drawImage(out, 0, 0, cv.width, cv.height);
-    toast('Background removed ✓ Touch it up with Erase and Restore'); drawEmote();
+    tidy(); if (model === 'birefnet-general') store.set('birefnetOk', '1');
+    toast('Background removed ✓ Click Keep part or Remove part for anything it got wrong'); drawEmote();
   } catch (e) {
     if (/no background remover/i.test(e.message)) $('#coInstall').hidden = false;
     toast('Could not remove the background: ' + e.message, 'bad');
   } finally { busy = b.disabled = false; b.textContent = 'Remove background'; }
 }
 
+// Specks of background left floating get removed, pinholes in the subject filled from the original
+function tidy() {
+  const w = cv.width, h = cv.height, d = g.getImageData(0, 0, w, h), a = new Uint8Array(w * h);
+  for (let i = 0; i < a.length; i++) a[i] = d.data[i * 4 + 3];
+  const filled = tidyAlpha(a, w, h), o = filled.length ? orig.getContext('2d').getImageData(0, 0, w, h).data : null;
+  for (const i of filled) for (let k = 0; k < 3; k++) d.data[i * 4 + k] = o[i * 4 + k];
+  for (let i = 0; i < a.length; i++) d.data[i * 4 + 3] = a[i];
+  g.putImageData(d, 0, 0);
+}
+// Smart select: a click finds the whole part under it (Forge's Python runs SAM; the first use downloads it, about 110 MB):
+// Keep part paints that part back from the original, Remove part rubs it out.
+let smartReady = null;
+const prepare = () => smartPic === orig ? smartReady // the picture goes to the helper once (the slow part), as soon as a click mode is picked
+  : (smartPic = orig, smartReady = api('/studio/smart', { method: 'POST', body: { image: orig.toDataURL('image/png') } }).catch(e => { smartPic = null; throw e; }));
+async function smart(p) {
+  if (busy) return;
+  busy = true; cv.classList.add('wait');
+  try {
+    await Promise.race([prepare(), new Promise(ok => setTimeout(ok, 800))]).then(r => r || toast('Smart select is looking at the picture… (the first time takes a little longer)'));
+    await prepare();
+    const { mask } = await api('/studio/smart', { method: 'POST', body: { x: Math.round(p.x), y: Math.round(p.y) } }), m = await loadImg('data:image/png;base64,' + mask);
+    snap();
+    if (mode === 'cut') { g.save(); g.globalCompositeOperation = 'destination-out'; g.drawImage(m, 0, 0, cv.width, cv.height); g.restore(); }
+    else { const t = document.createElement('canvas'); t.width = cv.width; t.height = cv.height; const x = t.getContext('2d'); x.drawImage(orig, 0, 0); x.globalCompositeOperation = 'destination-in'; x.drawImage(m, 0, 0, t.width, t.height); g.globalCompositeOperation = 'source-over'; g.drawImage(t, 0, 0); }
+    drawEmote();
+  } catch (e) { toast('Smart select did not work: ' + e.message, 'bad'); }
+  finally { busy = false; cv.classList.remove('wait'); }
+}
 // Brush: the ring shows its size; strokes are in screen pixels, scaled to the picture.
 const at = e => { const r = cv.getBoundingClientRect(), k = cv.width / r.width; return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k, k }; };
 function stroke(p) {
@@ -62,12 +91,12 @@ function moveRing(e) {
   Object.assign(ring.style, { left: e.clientX - w.left + 'px', top: e.clientY - w.top + 'px', width: d + 'px', height: d + 'px' });
   ring.hidden = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
 }
-cv.addEventListener('pointerdown', e => { if (!orig || busy || e.button) return; cv.setPointerCapture(e.pointerId); snap(); last = at(e); stroke(last); });
-cv.addEventListener('pointermove', e => { moveRing(e); if (last) stroke(at(e)); });
+cv.addEventListener('pointerdown', e => { if (!orig || busy || e.button) return; if (mode === 'keep' || mode === 'cut') return smart(at(e)); cv.setPointerCapture(e.pointerId); snap(); last = at(e); stroke(last); });
+cv.addEventListener('pointermove', e => { if (mode === 'keep' || mode === 'cut') ring.hidden = true; else moveRing(e); if (last) stroke(at(e)); });
 cv.addEventListener('pointerup', () => { if (last) drawEmote(); last = null; });
 cv.addEventListener('pointercancel', () => { last = null; });
 cv.addEventListener('pointerleave', () => { if (!last) ring.hidden = true; });
-function setMode(m) { mode = m; $$('[data-brush]').forEach(b => { b.classList.toggle('on', b.dataset.brush === m); b.setAttribute('aria-pressed', b.dataset.brush === m); }); }
+function setMode(m) { mode = m; cv.classList.toggle('pick', m === 'keep' || m === 'cut'); if (orig && (m === 'keep' || m === 'cut')) prepare().catch(() => {}); $$('[data-brush]').forEach(b => { b.classList.toggle('on', b.dataset.brush === m); b.setAttribute('aria-pressed', b.dataset.brush === m); }); }
 $$('[data-brush]').forEach(b => b.onclick = () => setMode(b.dataset.brush));
 function doUndo() { const d = undo.pop(); if (d) { g.putImageData(d, 0, 0); drawEmote(); } else toast('Nothing to undo'); }
 $('#coUndo').onclick = doUndo;
@@ -79,7 +108,7 @@ document.addEventListener('keydown', e => {
   if (!view.classList.contains('on') || $('dialog[open]') || !orig || e.target.closest('input, textarea, select')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopPropagation(); doUndo(); }
   else if (e.key === '[' || e.key === ']') { const s = $('#coSize'); s.value = +s.value + (e.key === ']' ? 8 : -8); }
-  else if (/^[er]$/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) setMode(e.key.toLowerCase() === 'e' ? 'erase' : 'restore'); // also in fullscreen, where the buttons are out of sight
+  else if (/^[erkx]$/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) setMode({ e: 'erase', r: 'restore', k: 'keep', x: 'cut' }[e.key.toLowerCase()]); // also in fullscreen, where the buttons are out of sight
 }, true);
 
 $('#coDownload').onclick = () => { if (!orig) return; const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = `${name} cutout.png`; a.click(); };

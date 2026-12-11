@@ -1,0 +1,64 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.850
+Models draw best at their native size.
+
+00:00:02.900 --> 00:00:08.550
+So to get a big, detailed picture, draw small first, then grow it.
+
+00:00:08.600 --> 00:00:13.850
+The four sections marked Fix and polish all do a version of that.
+
+00:00:13.900 --> 00:00:17.550
+Hires fix is the best general answer.
+
+00:00:17.600 --> 00:00:24.150
+It draws the picture at normal size, enlarges it, and draws over it once more.
+
+00:00:24.200 --> 00:00:30.650
+Scale one and a half to two, denoise around point four, ten to fifteen steps.
+
+00:00:30.700 --> 00:00:37.328
+Under any finished picture, Upscale makes a bigger copy with an upscaler model,
+
+00:00:37.378 --> 00:00:38.850
+without redrawing.
+
+00:00:38.900 --> 00:00:43.050
+It's fast and faithful, but it adds no new detail.
+
+00:00:43.100 --> 00:00:47.550
+The small arrow next to it picks the upscaler and the scale.
+
+00:00:47.600 --> 00:00:52.150
+Detail Daemon adds fine detail while the picture is drawn.
+
+00:00:52.200 --> 00:00:56.250
+Zero point one to zero point three is plenty.
+
+00:00:56.300 --> 00:01:01.050
+The Refiner lets a second model finish the last part of the drawing.
+
+00:01:01.100 --> 00:01:03.250
+Most people never need it.
+
+00:01:03.300 --> 00:01:06.450
+Last, the Draft switch under Generate.
+
+00:01:06.500 --> 00:01:12.150
+It skips Hires fix and ADetailer, so you see a rough result fast.
+
+00:01:12.200 --> 00:01:14.850
+It works in Text to Image.
+
+00:01:14.900 --> 00:01:17.983
+When you like one, press Finish under it,
+
+00:01:18.033 --> 00:01:21.650
+and it is made again in full with the same seed.
+
+00:01:21.700 --> 00:01:27.350
+In the Gallery, drafts are marked, and a Drafts filter lists them.
+
+00:01:27.400 --> 00:01:30.570
+Lesson fourteen has more quick ways to work.

@@ -1,0 +1,58 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.650
+Text to Image starts from noise.
+
+00:00:02.700 --> 00:00:07.350
+The other modes start from a picture you give them.
+
+00:00:07.400 --> 00:00:10.562
+In Image to Image, drop a picture in, write a prompt,
+
+00:00:10.612 --> 00:00:13.350
+and set Denoise in the Image to image section.
+
+00:00:13.400 --> 00:00:15.450
+That's how much may change.
+
+00:00:15.500 --> 00:00:20.722
+Zero point three keeps the picture and changes the style a little,
+
+00:00:20.772 --> 00:00:23.358
+zero point five is a fair rework,
+
+00:00:23.408 --> 00:00:28.150
+and above zero point seven five only the rough layout stays.
+
+00:00:28.200 --> 00:00:34.950
+Under any finished picture, Use in, then Image to Image, sends it straight here.
+
+00:00:35.000 --> 00:00:42.050
+In Inpaint, you paint a mask over the part to change, and only that part is redrawn.
+
+00:00:42.100 --> 00:00:46.350
+Say in the prompt what should be there, not what was wrong.
+
+00:00:46.400 --> 00:00:50.319
+Only masked draws the small area at full size,
+
+00:00:50.369 --> 00:00:55.150
+which is why inpainted faces and hands come out sharper.
+
+00:00:55.200 --> 00:01:00.060
+Use in, then Expand, adds canvas on the sides you choose and fills it in,
+
+00:01:00.110 --> 00:01:02.750
+so a portrait can become a wide picture.
+
+00:01:02.800 --> 00:01:08.332
+Remove background cuts the subject out onto a see-through background,
+
+00:01:08.382 --> 00:01:15.450
+and the Background remover in the Tools menu does the same for any picture from your PC.
+
+00:01:15.500 --> 00:01:20.550
+And every picture made with Studio or Forge carries its settings inside.
+
+00:01:20.600 --> 00:01:23.720
+Drop it on PNG Info to load them back.

@@ -1,0 +1,55 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:06.574
+A LoRA is a small add-on that teaches a model one thing: a character, an art style,
+
+00:00:06.624 --> 00:00:08.250
+an outfit, or a pose.
+
+00:00:08.300 --> 00:00:14.750
+It has to match the model type, so an Illustrious LoRA goes on an Illustrious model.
+
+00:00:14.800 --> 00:00:18.350
+Press Add a LoRA under the prompt, or the L key.
+
+00:00:18.400 --> 00:00:22.050
+Click a card, and the LoRA goes into the prompt.
+
+00:00:22.100 --> 00:00:23.950
+Click it again to take it out.
+
+00:00:24.000 --> 00:00:31.650
+A chip appears under the prompt, where you can change its weight or remove it.
+
+00:00:31.700 --> 00:00:32.250
+Point six to one is usual.
+
+00:00:32.300 --> 00:00:35.550
+Many LoRAs need a trigger word in the prompt to wake up.
+
+00:00:35.600 --> 00:00:36.985
+The card shows them,
+
+00:00:37.035 --> 00:00:42.150
+and the pencil on a card lets you pick which words always go in with it.
+
+00:00:42.200 --> 00:00:48.522
+A Character card, on the left under Presets, keeps a character's LoRA,
+
+00:00:48.572 --> 00:00:55.350
+trigger words, outfits and expressions, and the negative that goes with it.
+
+00:00:55.400 --> 00:00:58.750
+Click it and press Insert, and it all lands in the prompt in one go.
+
+00:00:58.800 --> 00:01:04.550
+Pick an outfit or an expression to add those.
+
+00:01:04.600 --> 00:01:09.050
+A preset is the whole form: model, size, steps, prompt, everything.
+
+00:01:09.100 --> 00:01:13.850
+Plus New saves what's on screen, and clicking a preset loads it.
+
+00:01:13.900 --> 00:01:15.570
+Folders keep them tidy.

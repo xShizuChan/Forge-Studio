@@ -1,0 +1,52 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.850
+The seed is the random starting point.
+
+00:00:03.900 --> 00:00:08.550
+Same prompt, same settings, same seed, and you get the same picture.
+
+00:00:08.600 --> 00:00:12.850
+Change one word, and you see exactly what that word did.
+
+00:00:12.900 --> 00:00:20.450
+The Seed box shows minus one by default, which means a new random seed each time.
+
+00:00:20.500 --> 00:00:24.450
+To keep a seed, press the circular arrow next to the box.
+
+00:00:24.500 --> 00:00:27.750
+It reuses the last picture's seed.
+
+00:00:27.800 --> 00:00:32.250
+Or open a picture and press Use prompt and seed.
+
+00:00:32.300 --> 00:00:35.950
+The dice button puts minus one back.
+
+00:00:36.000 --> 00:00:40.364
+For variations, four variations under a picture makes four close siblings:
+
+00:00:40.414 --> 00:00:42.750
+same seed, with a little noise mixed in.
+
+00:00:42.800 --> 00:00:45.050
+The Vary menu redraws a picture.
+
+00:00:45.100 --> 00:00:50.776
+Subtle changes it lightly, Strong keeps the idea and redraws freely,
+
+00:00:50.826 --> 00:00:57.850
+and Remix opens Image to Image with everything loaded, so you can change the prompt.
+
+00:00:57.900 --> 00:01:03.150
+Under Variation seed in the Seed section, Strength does the same by hand.
+
+00:01:03.200 --> 00:01:08.150
+Zero point one is a nudge, and zero point five is a different picture.
+
+00:01:08.200 --> 00:01:13.750
+And to read any picture's settings, drop it into PNG Info.
+
+00:01:13.800 --> 00:01:21.350
+You get its prompt, seed and settings, with a button that loads them into Create.

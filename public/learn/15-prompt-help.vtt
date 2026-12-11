@@ -1,0 +1,70 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.150
+Four helpers sit around the prompt box.
+
+00:00:03.200 --> 00:00:07.250
+None of them is needed, and all are quick to try.
+
+00:00:07.300 --> 00:00:10.350
+Speak lets you say the prompt out loud.
+
+00:00:10.400 --> 00:00:14.250
+Press it, talk, and press it again to stop.
+
+00:00:14.300 --> 00:00:19.405
+Your browser turns the speech into text with an online service,
+
+00:00:19.455 --> 00:00:21.450
+so Studio asks you first.
+
+00:00:21.500 --> 00:00:25.950
+Studio itself sends nothing and keeps no recording.
+
+00:00:26.000 --> 00:00:27.850
+If your browser can't do it, the button simply isn't there.
+
+00:00:27.900 --> 00:00:33.250
+Helper writes a prompt from a few words.
+
+00:00:33.300 --> 00:00:34.750
+Say, a girl reading in a rainy cafe.
+
+00:00:34.800 --> 00:00:37.150
+Press Write a prompt.
+
+00:00:37.200 --> 00:00:41.750
+Or press Convert my prompt to rewrite yours as tags or as sentences.
+
+00:00:41.800 --> 00:00:45.984
+It runs on your own PC through Ollama, a free program,
+
+00:00:46.034 --> 00:00:48.650
+and sends nothing to the internet.
+
+00:00:48.700 --> 00:00:54.650
+The button appears once Ollama is installed and has a model.
+
+00:00:54.700 --> 00:00:57.450
+Settings, General, Prompt helper, gets it ready.
+
+00:00:57.500 --> 00:01:02.250
+Surprise me adds a random pose, outfit, place and mood to the prompt.
+
+00:01:02.300 --> 00:01:08.450
+Press it again and the last surprise is swapped for a new one.
+
+00:01:08.500 --> 00:01:11.850
+It's great when you have no idea what to draw.
+
+00:01:11.900 --> 00:01:16.323
+And Styles opens a catalog of looks, with a picture for each,
+
+00:01:16.373 --> 00:01:19.550
+all made from the same test prompt and seed.
+
+00:01:19.600 --> 00:01:24.150
+Click one to add it to the prompt, click again to take it out.
+
+00:01:24.200 --> 00:01:27.720
+Add styles lets you make pictures for your own.

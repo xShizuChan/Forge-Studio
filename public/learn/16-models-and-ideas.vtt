@@ -1,0 +1,70 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.750
+Let's get to know your models, and borrow some ideas.
+
+00:00:03.800 --> 00:00:09.179
+In the Model section, Compare checkpoints makes one picture per checkpoint,
+
+00:00:09.229 --> 00:00:11.350
+with the same prompt and seed.
+
+00:00:11.400 --> 00:00:16.050
+Select two to six checkpoints and press Make pictures.
+
+00:00:16.100 --> 00:00:20.450
+It takes a while, because Forge loads each one in turn.
+
+00:00:20.500 --> 00:00:22.850
+Then you see them side by side.
+
+00:00:22.900 --> 00:00:27.650
+Every checkpoint likes its own sampler, steps and CFG.
+
+00:00:27.700 --> 00:00:29.741
+Studio notes the ones you used,
+
+00:00:29.791 --> 00:00:33.450
+and puts them back when you pick that checkpoint again.
+
+00:00:33.500 --> 00:00:38.737
+Forget clears them for that checkpoint, and the switch is in Settings,
+
+00:00:38.787 --> 00:00:40.550
+then Models and CivitAI.
+
+00:00:40.600 --> 00:00:42.087
+In the LoRA browser,
+
+00:00:42.137 --> 00:00:47.314
+Make missing previews makes one picture for each LoRA that has none,
+
+00:00:47.364 --> 00:00:49.850
+so every card shows what it does.
+
+00:00:49.900 --> 00:00:56.150
+In the CivitAI tab, switch from Models to Pictures to browse what people made.
+
+00:00:56.200 --> 00:00:59.038
+Open one and press Use all settings,
+
+00:00:59.088 --> 00:01:03.050
+and its prompt and settings go straight to Create.
+
+00:01:03.100 --> 00:01:04.750
+Use the prompt only sends just the words.
+
+00:01:04.800 --> 00:01:09.856
+On Danbooru, rest the pointer on a tag in an open picture,
+
+00:01:09.906 --> 00:01:15.050
+and after a moment you get a short explanation of that tag.
+
+00:01:15.100 --> 00:01:17.721
+And if you have an NVIDIA graphics card,
+
+00:01:17.771 --> 00:01:23.064
+a small meter next to the Forge status shows how much graphics memory is in use,
+
+00:01:23.114 --> 00:01:24.400
+and its temperature.

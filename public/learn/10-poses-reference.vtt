@@ -1,0 +1,64 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.650
+Words place a character roughly.
+
+00:00:02.700 --> 00:00:08.350
+For an exact pose or an exact look, give the model a picture to follow.
+
+00:00:08.400 --> 00:00:11.050
+First, the pose library.
+
+00:00:11.100 --> 00:00:13.150
+Poses, under the prompt, opens a library of poses.
+
+00:00:13.200 --> 00:00:18.443
+Auto writes them the way your model wants, as tags or as sentences,
+
+00:00:18.493 --> 00:00:21.050
+and Tags and Sentences force one.
+
+00:00:21.100 --> 00:00:24.350
+Click a pose, and it goes into the prompt.
+
+00:00:24.400 --> 00:00:27.450
+Click again to take it out.
+
+00:00:27.500 --> 00:00:31.945
+Select two or more, then press Random from the selected ones,
+
+00:00:31.995 --> 00:00:34.450
+and each picture gets one of them.
+
+00:00:34.500 --> 00:00:41.450
+The category buttons at the top filter the list, and Spicy holds the adult poses.
+
+00:00:41.500 --> 00:00:45.750
+You can add and edit your own poses too.
+
+00:00:45.800 --> 00:00:51.857
+To copy a pose from a picture, use Use in, then Pose, under any picture,
+
+00:00:51.907 --> 00:00:55.250
+or the Copy from a picture tab in Poses.
+
+00:00:55.300 --> 00:01:00.450
+It reads the skeleton out of the picture, and the next picture stands the same way.
+
+00:01:00.500 --> 00:01:04.850
+You can also draw one by hand in the Draw a skeleton tab.
+
+00:01:04.900 --> 00:01:09.450
+The ControlNet section, in Advanced, is the general tool.
+
+00:01:09.500 --> 00:01:14.650
+A picture guides the result by its pose, its edges or its depth.
+
+00:01:14.700 --> 00:01:18.650
+It needs a ControlNet model made for your model's type.
+
+00:01:18.700 --> 00:01:23.650
+And the Reference image section borrows a picture's look or its face.
+
+00:01:23.700 --> 00:01:28.790
+Drop a picture, choose Style or Face, and set how strongly.

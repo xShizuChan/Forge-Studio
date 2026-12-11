@@ -1502,8 +1502,9 @@ $('#upScale').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { 
 $('#upGo').onclick = () => { const h = $('#upMenu').pic; $('#upMenu').hidePopover(); if ($('#lightbox').open) $('#lightbox').close(); upscaleJob(h); };
 $('#pvUpMore').onclick = e => openUp(e.currentTarget, shown);
 // Remove background (server.mjs cutout → Forge's Rembg extension): a new see-through PNG; ▾ (cutMenu) picks the model, per browser.
-const CUT_MODELS = [['isnet-anime', 'Anime pictures'], ['u2net_human_seg', 'Photos of people'], ['isnet-general-use', 'Anything else'], ['u2net', 'Anything else (older model)']];
-const cutModel = () => { const m = store.get('cutModel'); return CUT_MODELS.some(x => x[0] === m) ? m : 'isnet-anime'; };
+// birefnet-general: the cleanest edges on anything, but ~10 s a picture on the processor, and Forge downloads it (about 1 GB) the first time
+const CUT_MODELS = [['birefnet-general', 'Best quality, any picture (slower)'], ['isnet-anime', 'Anime pictures (fast)'], ['u2net_human_seg', 'Photos of people (fast)'], ['isnet-general-use', 'Anything else (fast)'], ['u2net', 'Anything else (older model)']];
+const cutModel = () => { const m = store.get('cutModel'); return CUT_MODELS.some(x => x[0] === m) ? m : 'birefnet-general'; };
 function cutJob(h, model = cutModel(), then) {
   if (!canUpscale(h)) return;
   const job = { id: ++qid, kind: 'upscale', busy: 'Removing background…', url: '/studio/rembg', body: { file: h.file, time: h.time, model, priv: incog || !!h.incog },

@@ -2495,7 +2495,7 @@ for (const p of ['s', 'w']) {
 
 // ---------- first-run welcome: 1 Forge, 2 save folder, 3 model type and a first picture ----------
 // settings.welcome: only default-data.json has it (a fresh install); existing data never got it, so nobody with data sees this.
-// Finish or "Don't show this again" stores welcome: false; Skip (or Esc) alone shows it again at the next start.
+// Any way out (Finish, Skip, Esc) stores welcome: false, so it shows once; Skip says where it is (Help → Set-up guide).
 let wStep = 1;
 function drawWelcome() {
   $$('#welcomeDlg .wstep').forEach(s => { s.hidden = +s.dataset.step !== wStep; });
@@ -2507,15 +2507,16 @@ function drawWelcome() {
   $('#wTypesWait').hidden = types.length > 0; // setForge() draws again once Forge is up
 }
 async function openWelcome() {
-  wStep = 1; $('#wNever').checked = false; $('#wFolderState').textContent = '';
+  wStep = 1; $('#wFolderState').textContent = '';
   $('#wFolder').value = D.saveSuggestion || D.settings.saveFolder || '';
   drawWelcome(); drawForgeDir('w', true);
   const v = await dlgResult($('#welcomeDlg'));
-  if ((v === 'finish' || $('#wNever').checked) && D.settings.welcome !== false) {
+  if (D.settings.welcome !== false) {
     D.settings = { ...D.settings, welcome: false };
     try { await persist('settings'); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
   }
-  if (v === 'finish') window.Tour ? window.Tour.start('create', firstPicture) : firstPicture(); // a look around Create, then the first picture
+  if (v !== 'finish') return toast('Changed your mind? Click the ? button at the top, then Set-up guide');
+  window.Tour ? window.Tour.start('create', firstPicture) : firstPicture(); // a look around Create, then the first picture
 }
 async function wSaveFolder() { // Next on step 2: saved like Settings → Saving (the server refuses network folders)
   const f = $('#wFolder').value.trim(), st = $('#wFolderState');

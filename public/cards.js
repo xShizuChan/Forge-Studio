@@ -398,7 +398,8 @@ function setup() {
     const a = formArch(), f = readForm();
     const list = (el, items) => { el.innerHTML = items.map((b, i) => `<label><input type="checkbox" value="${i}" checked> ${esc(blockName(b, a))}</label>`).join('') || '<span class="hint">None on this card</span>'; };
     $('#sheetTitle').textContent = `Sheet of ${c.name}`;
-    $('#sheetFor').textContent = `For ${archLabel(a) || 'the model in the form'}, with the checkpoint, size and settings in the form now${mode !== 'txt2img' ? ', made in Text → Image' : ''}. One picture per outfit and expression, each its own job in the queue.`;
+    const off = [f.cn && 'ControlNet', f.fc && 'Forge Couple', f.ld && 'LayerDiffuse'].filter(Boolean); // makeSheet leaves them out
+    $('#sheetFor').textContent = `For ${archLabel(a) || 'the model in the form'}, with the checkpoint, size and settings in the form now${off.length ? ` (not its ${off.join(', ').replace(/, (?=[^,]*$)/, ' or ')})` : ''}${mode !== 'txt2img' ? ', made in Text → Image' : ''}. One picture per outfit and expression, each its own job in the queue.`;
     list($('#sheetOutfits'), c.outfits); list($('#sheetExpr'), c.expressions);
     $('#sheetSeed').value = typeof f.seed === 'number' && f.seed >= 0 ? f.seed : Math.floor(Math.random() * 2 ** 32); // one fixed seed for every cell
     $('#sheetKeep').checked = false;
@@ -414,10 +415,14 @@ function setup() {
   }
   function makeSheet(card, a, cells, seed, keep) {
     const f = readForm(), negative = applyNegative(f.negative, card, a), jobs = [];
+    // Create's model and settings (its styles too: the cells start from its prompt), but not its extras: its ControlNet picture,
+    // regions, transparency, variation seed and the own prompts of hires fix and ADetailer would land in every cell (empty: the cell's prompt)
+    const own = { hrPrompt: '', hrNegative: '', cn: false, fc: false, ld: false, subseed: -1, subseedStrength: 0 };
+    for (const k of Object.keys(f)) if (/^ad\d+(Prompt|Neg)$/.test(k)) own[k] = '';
     const name = (kind, i) => i == null ? '' : blockName(card[kind][i], a);
     for (const cell of cells) {
       const prompt = applyCard(f.prompt, f.prompt.length, card, a, { outfit: cell.o, expression: cell.e }).text;
-      const job = withMode('txt2img', () => snapshot({ prompt, negative, seed, batch: 1, script: '' }, 1));
+      const job = withMode('txt2img', () => snapshot({ ...own, prompt, negative, seed, batch: 1, script: '' }, 1));
       if (!job) return; // snapshot said why
       const what = [name('outfits', cell.o), name('expressions', cell.e)].filter(Boolean).join(' · ');
       Object.assign(job, { per: 0, label: `Sheet ${card.name} · ${what}`, onDone: en => { cell.entry = en.find(x => !x.grid) || en[0]; } });

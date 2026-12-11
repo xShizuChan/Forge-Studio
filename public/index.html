@@ -6,6 +6,7 @@
 <title>Forge Studio</title>
 <link rel="icon" href="logo.png" type="image/png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="comfy.css">
 <script>document.documentElement.dataset.mode = 'txt2img'; try { const h = document.documentElement; let t = localStorage.getItem('theme') || 'charcoal', pl = localStorage.getItem('plain'); if (t === 'white' || t === 'charcoal') { t = t === 'white' ? 'light' : 'dark'; if (pl === null) pl = '1'; localStorage.setItem('theme', t); localStorage.setItem('plain', pl); } h.dataset.theme = t; h.toggleAttribute('data-plain', !!pl); h.dataset.palette = localStorage.getItem('palette') || 'lavender'; const hu = JSON.parse(localStorage.getItem('hue') || 'null'); if (hu) { h.style.setProperty('--hue', hu.a); h.style.setProperty('--hue2', hu.grad ? hu.b : hu.a); if (hu.grad) h.dataset.grad = ''; } h.dataset.mode = localStorage.getItem('mode') || 'txt2img'; if (h.dataset.mode === 'video') h.dataset.vmode = JSON.parse(localStorage.getItem('form') || '{}').vMode || 'i2v'; if (localStorage.getItem('lib') === 'off') h.dataset.lib = 'off'; if ((localStorage.getItem('panel') ?? (localStorage.getItem('layout') ? '' : 'simple')) === 'simple') h.dataset.panel = 'simple'; const b = JSON.parse(localStorage.getItem('bgCss') || 'null'); if (b && b.bg !== 'default') { h.dataset.bg = b.bg; if (b.glass) h.dataset.glass = ''; for (const k in b.p) h.style.setProperty(k, b.p[k]) } } catch {}</script>
 </head>
 <body>
@@ -135,7 +136,7 @@
         </div>
         <!-- Video's sub-modes (video.js); the choice is the vMode field -->
         <div class="seg modes vmodes" id="vModes" role="tablist" aria-label="Video mode" data-tint="video">
-          <button data-v="i2v" role="tab" title="Image to video: your picture comes to life">Animate image</button><button data-v="t2v" role="tab" title="A clip from the prompt alone">Text → video</button><button data-v="flf" role="tab" title="A clip from one picture to another">First + last frame</button>
+          <button data-v="i2v" role="tab" title="Image to video: your picture comes to life">Animate image</button><button data-v="t2v" role="tab" title="A clip from the prompt alone">Text → video</button><button data-v="flf" role="tab" title="A clip from one picture to another">First + last frame</button><button data-v="dance" role="tab" title="Your character copies the moves of a dance video">Copy a dance</button>
         </div>
       </div>
 
@@ -1114,6 +1115,7 @@
         <pre class="block" id="sFupdCmd" hidden></pre>
         <div class="row"><button class="ghost" id="sFupdCheck">Check now</button><button class="ghost" id="sFupdShow" hidden>What’s new</button><button class="primary" id="sFupdPull" hidden>Update Forge</button></div>
       </details>
+      <details class="card narrow sset" data-tint="video" data-sec="s-comfy" open><summary><h2>Video engine (ComfyUI)</h2></summary><div id="sComfy"></div></details>
     </div>
     <div class="stab" data-tab="models" hidden>
       <details class="card narrow sset" data-tint="model" data-sec="s-models" open>
@@ -1737,6 +1739,7 @@
 <script type="module" src="share.js"></script>
 <script type="module" src="civitai.js"></script>
 <script type="module" src="video.js"></script>
+<script type="module" src="comfy-video.js"></script>
 <script type="module" src="undo.js"></script>
 <script type="module" src="recent.js"></script>
 <script type="module" src="prompttools.js"></script>

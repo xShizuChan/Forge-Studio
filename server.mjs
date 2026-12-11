@@ -14,6 +14,7 @@ import { setup as civitaiSetup } from './civitai.mjs';
 import { setup as picsSetup, DATASET_MARK } from './picindex.mjs';
 import { setup as ollamaSetup } from './ollama.mjs';
 import { setup as trainSetup } from './train.mjs';
+import { setup as comfySetup, SAY as COMFY_SAY } from './comfy.mjs';
 import { route as danbooru } from './danbooru.mjs';
 import { scan as scanModels, planRename, planDelete, planMerge, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
@@ -486,7 +487,7 @@ export function cleanDraft(d) {
 }
 let generating = 0; // Studio jobs running: Forge's settings are not saved meanwhile (they hold the override above)
 let upscaling = 0; // upscales running (no override): with generating, what Stop / Restart / Quit and "Studio was closed" wait for
-const making = () => generating + upscaling;
+const making = () => generating + upscaling + comfy.making(); // a video engine job counts too
 // from: { file, time, what } for Fix face / hands (the page's ADetailer with "Skip img2img" on a gallery picture): a picture that comes
 // back unchanged (nothing found) is dropped, and a new one keeps the source's settings text, prompt and seed (Forge's would say Steps 1).
 async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: want, draft, from }) {
@@ -500,6 +501,7 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
   const tmp = video && path.join(dir, `forge-${Date.now()}`);
   payload.override_settings = { ...payload.override_settings, ...overridesFor(mode, tmp) };
   if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409, wait: true }); // checked after the request's body arrived; wait: a queued job waits (app.js run)
+  if (comfy.making()) throw Object.assign(new Error(COMFY_SAY.busy), { code: 409, wait: true }); // a dance clip (maybe another tab's) has the graphics card
   generating++;
   try {
     const res = splitImages(await forge('POST', `/sdapi/v1/${route}`, payload, true));
@@ -553,6 +555,7 @@ async function upscale({ file, time, scale, upscaler, priv: asked }) {
   if (w * h * scale * scale > 67e6) throw Object.assign(new Error(`That would be ${Math.round(w * scale)} × ${Math.round(h * scale)}: too big (67 megapixels at most)`), { code: 400 });
   const priv = !!incog || asked === true || !!src.incog;
   if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409, wait: true }); // checked after the request's body arrived; wait: a queued job waits (app.js run)
+  if (comfy.making()) throw Object.assign(new Error(COMFY_SAY.busy), { code: 409, wait: true }); // a dance clip (maybe another tab's) has the graphics card
   upscaling++;
   let res; try { res = await forge('POST', '/sdapi/v1/extra-single-image', { image: img.toString('base64'), resize_mode: 0, upscaling_resize: scale, upscaler_1: upscaler }); } finally { upscaling--; }
   return derived(src, res, priv, 'up', { upscaled: { by: scale, with: upscaler } });
@@ -661,16 +664,21 @@ async function saveVideo(frames, infotext, { payload, preset, vmode, autoSave, t
     error = `Studio could not encode the clip (${e.message}); Forge's own copy is kept instead.`;
   }
   const png = frames[0].toString('latin1', 1, 4) === 'PNG';
+  const entry = addClip({ file, frames: frames.length, fps: 16, date, vmode, preset, seed, model, prompt: infotext ? it.prompt : payload.prompt,
+    negative: infotext ? it.negative : payload.negative_prompt, infotext, ...(png && { w: frames[0].readUInt32BE(16), h: frames[0].readUInt32BE(20) }), priv, autoSave });
+  if (error) entry.error = entry.error ? `${error} ${entry.error}` : error;
+  return entry;
+}
+// A finished clip's gallery entry (its mp4 and poster already in place): Forge's clips (saveVideo) and the video engine's (comfy.mjs).
+function addClip({ file, frames, fps, date, vmode, preset, seed, model, prompt, negative, infotext, w, h, priv, autoSave, ...extra }) {
   const entry = {
-    file, poster: posterOf(file), kind: 'video', vmode, frames: frames.length, fps: 16, exports: [],
+    file, poster: posterOf(file), kind: 'video', vmode, frames, fps, exports: [],
     time: date.toISOString(), mode: 'video', preset, seed, model, saved: false, fav: false,
-    prompt: infotext ? it.prompt : payload.prompt, negative: infotext ? it.negative : payload.negative_prompt, infotext,
-    ...(png && { w: frames[0].readUInt32BE(16), h: frames[0].readUInt32BE(20) }), ...charsOf(infotext ? it.prompt : payload.prompt),
+    prompt, negative, infotext, ...(w && { w, h }), ...charsOf(prompt), ...extra,
   };
   addEntry(entry, priv);
   saveData();
   if (autoSave) trySave(entry);
-  if (error) entry.error = entry.error ? `${error} ${entry.error}` : error;
   return entry;
 }
 
@@ -1427,6 +1435,10 @@ const ollama = ollamaSetup({ settings: () => data.settings });
 // What is in each gallery picture (picindex.mjs): tags from the WD14 Tagger, look-alike and exact fingerprints, the LoRA dataset export.
 const pics = picsSetup({ file: path.join(ROOT, 'picture-index.json'), forge, forgeUp, busy: () => !!(making() || renaming), history: () => data.history, entryOf: (f, t) => entryOf(f, t), incognito: () => !!incog,
   settings: () => data.settings, exportDir, keepFolder: dir => { data.settings.datasetFolder = dir; saveData(); } });
+// ---------- the video engine (comfy.mjs): ComfyUI, installed into settings.comfyDir (SERVER_ONLY; default <Studio>\comfy) ----------
+const comfy = comfySetup({ root: ROOT, unsaved: UNSAVED, incogDir: INCOG, forgeDir, forge, forgeBusy: () => forgePulling || forgeCtl.busy() ? 'Forge is starting, stopping or updating: try again in a moment' : renaming ? busyMsg() : generating + upscaling > 0, ffmpeg, ffmpegPath: FFMPEG,
+  ffmpegWhy: () => ffmpegOk() ? '' : NO_FFMPEG, getDir: () => data.settings.comfyDir || path.join(ROOT, 'comfy'), setDir: d => { keep('comfyDir', d); saveData(); },
+  addClip: o => addClip({ ...o, autoSave: !o.priv && (incog?.settings || data.settings).autoSave !== false }), incognito: () => !!incog }); // auto-save as in generate()
 // Pictures deleted outside Studio (in Explorer): their gallery entries go too. Only while their drive is there, so an unplugged
 // drive keeps them; never while a picture is being made, saved or renamed. Answers the files forgotten.
 function forgetMissing() {
@@ -1759,7 +1771,7 @@ const busyNow = () => making() ? BUSY : forgePulling ? { ...BUSY, error: 'Forge 
 function watchPages() { // HIDDEN only: no page open for a while → Studio was closed
   const now = Date.now();
   for (const [id, p] of pages) if (!p.live && !pageOpen(p, now)) pages.delete(id);
-  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() || !!forgePulling || train.busy() });
+  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() || !!forgePulling || train.busy() || comfy.busy() });
   emptySince = r.emptySince;
   if (r.due && data.settings.onClose !== 'keep') quit('its page was closed');
 }
@@ -1845,6 +1857,7 @@ async function quit(why, code = 0) {
   if (quitting) return; quitting = true;
   console.log(`Studio is closing: ${why}`);
   try { if (forgeCtl.managed()) await forgeCtl.stop(); } catch (e) { console.error('Could not stop Forge:', e.message); }
+  try { await comfy.stop(); } catch (e) { console.error('Could not stop the video engine:', e.message); }
   wipeIncog(); pics.flush(); // the last tags of picture search
   if (code === 75 && BG) { server.close(); startBackground({ STUDIO_RESTARTED: '1' }); process.exit(0); } // no .bat to start it again: a new background copy
   process.exit(code);
@@ -1890,9 +1903,9 @@ const readBody = req => new Promise((ok, bad) => {
 // What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
 // folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
 const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'ckptSettings', 'catalog', 'manga'];
-const SERVER_ONLY = ['civitaiKey', 'discordWebhook', 'forgeOutdirs', 'exportFolder', 'datasetFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck', 'trainerDir']; // settings the page never sets (the key is set below; the folders by
+const SERVER_ONLY = ['civitaiKey', 'discordWebhook', 'forgeOutdirs', 'exportFolder', 'datasetFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck', 'trainerDir', 'comfyDir']; // settings the page never sets (the key is set below; the folders by
 // guardForgeDirs; exportFolder by bulk; datasetFolder by the LoRA dataset (picindex.mjs); forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge;
-// trainerDir by POST /studio/train/dir)
+// trainerDir by POST /studio/train/dir; comfyDir by POST /studio/comfy/dir)
 // Explorer on a folder or file (an argument made here, never text from the page).
 const explorer = arg => spawn('explorer.exe', [arg], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
 const FORGE_FOLDERS = { forge: '.', ckpt: 'models/Stable-diffusion', lora: 'models/Lora', vae: 'models/VAE', te: 'models/text_encoder', controlnet: 'models/ControlNet', esrgan: 'models/ESRGAN' };
@@ -1917,6 +1930,8 @@ export const server = http.createServer(async (req, res) => {
     if (site && site !== 'same-origin' && site !== 'none' && /^\/(studio|sdapi|controlnet|adetailer|tagger)\//.test(url.pathname)) return send(res, 403, { error: 'cross-site request' });
 
     if (/^\/(sdapi|controlnet|adetailer|tagger)\//.test(url.pathname)) { // plain pass-through to Forge (and its ControlNet / ADetailer / WD14 Tagger routes)
+      // while a video engine job runs, the page's progress poll and Stop / Skip are about that job
+      if (comfy.making() && (url.pathname === '/sdapi/v1/progress' || (req.method === 'POST' && /^\/sdapi\/v1\/(interrupt|skip)$/.test(url.pathname)))) return send(res, 200, comfy.forgeAnswer(url.pathname));
       // Saving Forge's settings while a Studio job runs would also save that job's temporary overrides (its video folder).
       if (generating && url.pathname === '/sdapi/v1/options' && req.method === 'POST') return send(res, 409, { error: 'Wait until the generation has finished, then save again' });
       const body = await readBody(req);
@@ -2144,6 +2159,10 @@ export const server = http.createServer(async (req, res) => {
       keep('civitaiKey', key || undefined);
       saveData(); return send(res, 200, { ok: true, civitaiKeySet: !!key });
     }
+    if (url.pathname === '/studio/comfy' || url.pathname.startsWith('/studio/comfy/')) { // comfy.mjs: the video engine's settings, setup, uploads and jobs
+      const out = await comfy.route(url, req);
+      return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
+    }
     if (url.pathname.startsWith('/studio/civitai/')) {
       const out = await civitai(url, req, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '');
       return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
@@ -2224,9 +2243,10 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // clear only once we own the port, so a second copy that fails to start can't touch the first one's images
   // Closing Studio (Ctrl+C, the console window's X, Ctrl+Break, a stop): the incognito pictures go first.
   // A Forge that Studio started goes with it (Windows would end it anyway: it is Studio's child).
-  for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} wipeIncog(); pics.flush(); process.exit(0); });
+  for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} try { comfy.stopSync(); } catch {} wipeIncog(); pics.flush(); process.exit(0); });
   server.listen(PORT, '127.0.0.1', () => {
     clearUnsaved(); qLoad();
+    comfy.init().catch(e => console.error('Could not clear the video engine\'s leftovers:', e.message)); // its working folder, and an engine left from a crash
     console.log(`Forge Studio: ${page}  (Forge: ${FORGE.origin})`);
     openPage();
     scanSaveFolder(); // pictures already in the save folder

@@ -31,3 +31,7 @@ Start Forge + Studio.bat
 
 # tutorial videos placed next to the lessons: played locally, published as release files instead
 public/learn/*.mp4
+
+# The video engine (ComfyUI) Studio downloads and runs: models and program, never part of the repository
+comfy/
+comfy.pid

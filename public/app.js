@@ -1260,6 +1260,7 @@ let tests = []; // LoRA weight tests waiting for their pictures (testWeights): {
 // over: fields to use instead of the form's (4 variations); n: rounds instead of the × box; src: a one-off start image (Vary).
 function snapshot(over, n, src) {
   const f = { ...readForm(), ...over }, count = n || Math.max(1, +$('#count').value || 1);
+  if (mode === 'video' && window.ComfyVideo?.owns(f.vMode)) { const j = window.ComfyVideo.job(f, count); return j && { id: ++qid, ...j }; } // comfy-video.js: a ComfyUI clip
   if (!f.prompt.trim()) { toast('Write a prompt first'); $('#prompt').focus(); return null; }
   if (mode === 'video') { const why = window.Video.check(f); if (why) { toast(why, 'bad'); return null; } }
   else if (mode !== 'txt2img' && !(src || window.Inpaint?.has())) { toast('Add a start image first: drop, paste or choose one'); return null; }
@@ -1640,7 +1641,7 @@ async function progress() {
     // a clip: its frames and size, and the time left from the last clip like it (Forge's guess leaves out model loading and decoding)
     const left = (v && v.eta(ms)) ?? (p.eta_relative && (!v || st.sampling_step > 0) ? Math.round(p.eta_relative) : 0); // Forge's guess is wild while models load
     $('#bar').style.width = pct + '%'; document.body.style.setProperty('--p', pct / 100); document.title = `${pct}% · Forge Studio`; // --p: the Generate button's fill and the line under the picture
-    status(`${curWhat} ${curJob} · ${v ? v.what() + ' · ' : ''}step ${st.sampling_step ?? 0}/${st.sampling_steps ?? '?'}${left ? ` · ~${dur(left * 1000)} left` : ''} · ${dur(ms)}`);
+    status(`${curWhat} ${curJob} · ${st.job === 'comfy' ? p.textinfo || '' : `${v ? v.what() + ' · ' : ''}step ${st.sampling_step ?? 0}/${st.sampling_steps ?? '?'}`}${left ? ` · ~${dur(left * 1000)} left` : ''} · ${dur(ms)}`);
     if (p.current_image && !pinned) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
   } catch {}
 }
@@ -1721,7 +1722,7 @@ function drawPreview() {
   liveBtn(); requestAnimationFrame(() => firstLook('pvLive', 'pvFinish', 'pvSaveAll', 'pvGrid'));
   const at = stripItems.indexOf(en); $('#pvPrev').hidden = at < 1; $('#pvNext').hidden = at < 0 || at >= stripItems.length - 1;
   $('#previewInfo').textContent = !en ? '' : uns ? (en.incog ? 'Incognito: not saved. Deleted when Studio closes.' : 'Not saved yet. It disappears when Studio closes.')
-    : [(en.file === justSaved ? 'Saved ✓ ' : '') + fileName(en.file), en.draft && 'Draft', `seed ${en.seed}`, isVid(en) && `${en.frames} frames, ${(en.frames - 1) / en.fps} s`, en.secs && `made in ${dur(en.secs * 1000)}`].filter(Boolean).join(' · ');
+    : [(en.file === justSaved ? 'Saved ✓ ' : '') + fileName(en.file), en.draft && 'Draft', `seed ${en.seed}`, isVid(en) && `${en.frames} frames, ${+((en.frames - 1) / en.fps).toFixed(2)} s`, en.secs && `made in ${dur(en.secs * 1000)}`].filter(Boolean).join(' · ');
   $('#strip').innerHTML = stripItems.map((h, i) =>
     `<button class="thumb${h.cutout ? ' cut' : ''}${h.saved === false ? ' unsaved' : ''}${h.draft ? ' draft' : ''}${h.incog ? ' incog' : ''}${isVid(h) ? ' vid' : ''}" data-i="${i}"${h === en ? ' aria-current="true"' : ''} title="${isVid(h) ? 'Video · ' : ''}Seed ${esc(h.seed)}${h.incog ? ' · incognito' : h.saved === false ? ' · not saved yet' : ''}"><img loading="lazy" src="${stillUrl(h)}" alt="Recent ${isVid(h) ? 'video' : 'image'}"></button>`).join('');
   window.Poses?.drawPreview(); // poses.js: the "Redraw in …" button of the two-step pose route
@@ -1902,7 +1903,7 @@ function renderGallery() {
     `<figure data-i="${i}" tabindex="0" data-tint="${MODES[h.mode] ? h.mode : 'txt2img'}" class="${isVid(h) ? 'vid' : ''}${gSel.has(h) ? ' sel' : ''}"${isVid(h) ? ` data-file="${esc(h.file)}"` : ''}` +
     `${gSelMode ? ` role="checkbox" aria-checked="${gSel.has(h)}"` : ''} style="--r:${(w / hh).toFixed(3)}" title="${esc([(h.prompt || '').split('\n')[0].slice(0, 140), h.seed != null && 'seed ' + h.seed].filter(Boolean).join(' · '))}"><img loading="lazy" src="${stillUrl(h)}" alt="">` +
     `<span class="tag mode">${MODES[h.mode] || MODES.txt2img}${h.draft ? ' · Draft' : ''}</span>` +
-    (isVid(h) ? `<span class="vbadge" data-tint="video">${icon('play')}Video · ${(h.frames - 1) / h.fps} s</span>` : '') +
+    (isVid(h) ? `<span class="vbadge" data-tint="video">${icon('play')}Video · ${+((h.frames - 1) / h.fps).toFixed(2)} s</span>` : '') +
     (h.incog ? '<span class="badge incog">Incognito</span>' : h.saved === false ? '<span class="badge">Unsaved</span>' : '') +
     `<button class="heart" aria-pressed="${!!h.fav}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>` +
     `<figcaption>${modeName(h) ? `${esc(modeName(h))} · ` : ''}${esc(h.preset)} · seed ${esc(h.seed)}</figcaption></figure>`); }).join('') + '</div>').join('');
@@ -2221,7 +2222,7 @@ function drawLb() {
   img.classList.toggle('cut', !!h.cutout); img.hidden = isVid(h); vid.hidden = !isVid(h); $('#lightbox [data-send="chain"]').hidden = !isVid(h); $('#lightbox [data-send="expand"]').hidden = isVid(h);
   $('#lbTitle').textContent = h.preset || 'custom';
   $('#lbMeta').textContent = [modeName(h), whoOf(h).map(charName).join(', '), h.draft && 'Draft', h.upscaled && `upscaled ×${h.upscaled.by} with ${h.upscaled.with}`, h.cutout && 'background removed', h.fixed && `${h.fixed} fixed`, new Date(h.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), `seed ${h.seed}`, h.secs && `made in ${dur(h.secs * 1000)}`,
-    isVid(h) ? `${h.w} × ${h.h} · ${h.frames} frames, ${(h.frames - 1) / h.fps} s at ${h.fps} fps`
+    isVid(h) ? `${h.w} × ${h.h} · ${h.frames} frames, ${+((h.frames - 1) / h.fps).toFixed(2)} s at ${h.fps} fps`
       : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
   window.Video?.drawExports(h);
   $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);

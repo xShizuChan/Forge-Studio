@@ -1,0 +1,24 @@
+/* Video engine (comfy-video.js): Copy a dance in Video mode, and Settings → Video engine. <html data-vmode="dance"> switches
+   the layout like the other Video sub-modes (style.css): the Forge-only parts of Video go, and so do the sections Forge uses. */
+:root:not([data-vmode="dance"]) :is(#cfClip, .cfonly),
+:root[data-vmode="dance"] :is(#vWhy, #vLoras, #vOut, .vlen, #vFrames, .two > div:has(> :is(#vRes, #vShape)), [data-sec="video"] .switchrow, [data-sec="video"] .switchrow + .hint, [data-sec="video"] .sum, #extOther, #alsoOn),
+:root[data-vmode="dance"] .right .sec:not([data-sec="video"], [data-sec="seed"]) { display: none !important; }
+
+/* the dance video, under the character picture (like the last frame box) */
+.cfclip { display: grid; gap: 6px; }
+.cfclip .fieldhead { margin: 0; }
+.cfclip .drop { min-height: 110px; }
+.cfclip .drop svg { width: 22px; height: 22px; color: var(--accent); }
+.cfclip .drop b { color: var(--text); }
+.cfclip video { width: 100%; max-height: min(30vh, 320px); object-fit: contain; display: block; border-radius: 9px; }
+#cfNote .mini { margin-left: 4px; }
+
+/* a sub-mode this PC can't run: grayed out, still clickable for its reason */
+#vModes [aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+
+/* Settings → Video engine: one row per video option */
+.cffeats { display: grid; gap: 6px; margin: 10px 0; }
+.cffeat { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 10px; background: var(--soft); }
+.cffeat > span { display: grid; gap: 2px; min-width: 0; }
+.cffeat.off b { color: var(--muted); }
+#cfLog { max-height: 260px; overflow: auto; }

@@ -13,6 +13,7 @@ import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
 import { layout, leaves, mirror, relayout, TEMPLATES, atFor, sizeFor, cover, panelPrompt, panelNegative, wrap, crc32, zip } from './public/manga.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
+import * as CV from './public/comfy-video.js';
 import { dilate, buildMask, sketchGrow, expandPlan, turned, cropRect } from './public/inpaint.js';
 import { BUILTIN_POSES, POSE_CATS, ADULT_CAT, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
 import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize, tagsToPrompt } from './public/pnginfo.js';
@@ -1705,4 +1706,255 @@ console.log('ok');
   assert.equal(fit({ marked: true, png: true, size: 14 * MB }), 'big'); assert.equal(fit({ clip: true, marked: true, size: 14 * MB }), 'big'); // PNG and clip copies: refused
   assert.equal(fit({ withPrompt: true, size: 14 * MB }), 'big'); assert.equal(fit({ clip: true }), 'as is'); assert.equal(fit({ png: true }), 'encode');
   console.log('batch 6 second review ok');
+}
+
+// ---------- the video engine (comfy.mjs) ----------
+{
+  const C = await import('./comfy.mjs'), { explainError } = await import('./public/errors.js');
+  const graphs = {};
+  for (const [k, f] of Object.entries(C.FEATURES)) {
+    const g = graphs[k] = JSON.parse(fs.readFileSync(new URL(`./comfy-graphs/${f.graph}`, import.meta.url), 'utf8'));
+    assert.equal(typeof f.minVram, 'number', k);
+    for (const [c, [node, input]] of Object.entries(f.map)) assert.ok(input in (g[node]?.inputs || {}), `${k}.${c}: ${node}.${input}`);
+    for (const [id, n] of Object.entries(g)) for (const [i, v] of Object.entries(n.inputs)) if (Array.isArray(v)) assert.ok(g[v[0]], `${k}: ${id}.${i} links to a missing node ${v[0]}`);
+    const text = JSON.stringify(g);
+    for (const m of f.files) { assert.ok(text.includes(JSON.stringify(m.name)), `${k}: the graph never names ${m.name}`); assert.match(m.url, /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\//); assert.match(m.sha256, /^[0-9a-f]{64}$/); assert.ok(m.bytes > 0); }
+  }
+  assert.equal(C.ENGINE.sha256.length, 64); assert.ok(C.ENGINE.unpackedBytes > C.ENGINE.bytes);
+  // fill: sets values, ignores unknown keys, throws on a missing node or input, never touches its input
+  const d = graphs.dance, before = JSON.stringify(d), f2 = C.fill(d, C.FEATURES.dance.map, { prompt: 'hello', seed: 7, width: 480, nope: 1 });
+  assert.equal(f2['672:582'].inputs.text, 'hello'); assert.equal(f2['672:597'].inputs.noise_seed, 7); assert.equal(f2['672:600'].inputs['resize_type.width'], 480);
+  assert.equal(JSON.stringify(d), before); assert.equal(C.fill(d, C.FEATURES.dance.map, {})['189'].inputs.image, 'input.png');
+  assert.throws(() => C.fill(d, { image: ['999', 'image'] }, { image: 'a' }), /graph has no 999\.image/);
+  assert.throws(() => C.fill(d, { image: ['189', 'nope'] }, { image: 'a' }), /graph has no 189\.nope/);
+  // plain: its sentences pass through the page's error rules unchanged
+  for (const raw of ['torch.OutOfMemoryError: CUDA out of memory', 'Prompt outputs failed validation: Value not in list', 'moov atom not found', 'Invalid data found when processing input', 'KeyError: x', '']) {
+    const s = C.plain(raw), e = explainError(new Error(s));
+    assert.equal(e.title, s, raw); assert.deepEqual(e.advice, []); assert.ok(!e.offline);
+  }
+  assert.match(C.plain('CUDA out of memory'), /ran short of memory/); assert.match(C.plain('Value not in list'), /missing a file/); assert.match(C.plain('moov atom not found'), /could not read the dance video/); assert.match(C.plain('KeyError'), /Open log/);
+  // the card
+  assert.deepEqual(C.parseSmi('\nNVIDIA GeForce RTX 5090, 32607, 621.47, 12.0\n'), { name: 'NVIDIA GeForce RTX 5090', nvidia: true, vramGB: 32, driver: '621.47', cc: 12 });
+  assert.deepEqual(C.parseSmi('NVIDIA GeForce RTX 3060, 12288, 581.57'), { name: 'NVIDIA GeForce RTX 3060', nvidia: true, vramGB: 12, driver: '581.57', cc: null });
+  assert.equal(C.parseSmi(''), null); assert.equal(C.parseSmi('nonsense'), null);
+  for (const n of ['NVIDIA GeForce GTX 1080 Ti', 'NVIDIA GeForce GTX 980', 'GeForce GTX 750 Ti', 'NVIDIA TITAN Xp', 'NVIDIA TITAN V', 'Quadro P4000', 'Quadro GV100', 'Tesla P100-PCIE-16GB', 'Tesla V100-SXM2-16GB', 'GeForce MX250', 'GeForce GT 1030']) assert.ok(C.oldCard(n), n);
+  for (const n of ['NVIDIA GeForce RTX 3060', 'NVIDIA GeForce GTX 1660 Ti', 'NVIDIA GeForce GTX 1650', 'GeForce MX450', 'GeForce MX550', 'Quadro RTX 4000', 'NVIDIA T1000', 'Quadro T2000', 'Tesla T4', 'NVIDIA A100-SXM4-40GB', 'NVIDIA L40S', 'NVIDIA H100', 'NVIDIA B200', 'NVIDIA TITAN RTX', 'NVIDIA RTX A4000']) assert.ok(!C.oldCard(n), n);
+  const dance = C.FEATURES.dance, g = line => C.parseSmi(line), NEWER = n => `Needs a newer NVIDIA graphics card (RTX 20 series, GTX 16 series or newer; yours: ${n}).`;
+  const cases = [
+    [g('NVIDIA GeForce RTX 5090, 32607, 621.47, 12.0'), ''],
+    [g('NVIDIA GeForce RTX 3060, 12288, 581.57, 8.6'), `Needs a stronger graphics card (${dance.minVram} GB or more; yours has 12 GB).`],
+    [g('NVIDIA GeForce GTX 1080 Ti, 11264, 581.57, 6.1'), NEWER('NVIDIA GeForce GTX 1080 Ti')],
+    [g('NVIDIA GeForce GTX 1080 Ti, 11264, 581.57'), NEWER('NVIDIA GeForce GTX 1080 Ti')], // cc unknown: by name
+    [g('NVIDIA GeForce RTX 4090, 24564, 566.03, 8.9'), 'Needs a newer NVIDIA driver (580 or newer; yours is 566.03). Update it from nvidia.com, then restart Studio.'],
+    [{ name: 'AMD Radeon RX 7900 XT', nvidia: false, vramGB: null, driver: null, cc: null }, 'Needs an NVIDIA graphics card (yours: AMD Radeon RX 7900 XT).'],
+    [null, 'Needs an NVIDIA graphics card (yours: none found).'],
+    [{ name: 'NVIDIA GeForce RTX 4080', nvidia: true, vramGB: null, driver: null, cc: null }, 'Needs a newer NVIDIA driver (580 or newer). Update it from nvidia.com, then restart Studio.'],
+  ];
+  for (const [gpu, why] of cases) assert.deepEqual(C.gate(dance, { gpu }), { ok: !why, why }, why || 'ok');
+  assert.equal(C.gate({ minVram: 8 }, { gpu: g('NVIDIA GeForce RTX 3060, 12288, 581.57, 8.6') }).ok, true);
+  // the ffmpeg -i text
+  const probe = C.probeParse(`Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'a.mp4':
+  Duration: 00:00:05.04, start: 0.000000, bitrate: 2500 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709), 1280x720 [SAR 1:1 DAR 16:9], 2400 kb/s, 29.97 fps, 30 tbr, 15360 tbn (default)
+  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 128 kb/s (default)`);
+  assert.deepEqual(probe, { w: 1280, h: 720, fps: 29.97, secs: 5.04, audio: true });
+  assert.deepEqual(C.probeParse('Duration: 01:02:03.50\n  Stream #0:0: Video: vp9, yuv420p, 640x360, 25 tbr, 1k tbn'), { w: 640, h: 360, fps: 25, secs: 3723.5, audio: false });
+  assert.deepEqual(C.probeParse(''), { w: null, h: null, fps: null, secs: null, audio: false });
+  // an upright phone video: stored on its side with a rotation flag, so its size swaps (newer ffmpeg: side data; older: rotate)
+  const upright = C.probeParse(`  Duration: 00:00:05.00, start: 0.000000, bitrate: 9000 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080, 8000 kb/s, 29.97 fps, 29.97 tbr, 600 tbn (default)
+      Metadata:
+        handler_name    : Core Media Video
+      Side data:
+        displaymatrix: rotation of -90.00 degrees
+  Stream #0:1[0x2](und): Audio: aac (LC), 44100 Hz, stereo, fltp, 128 kb/s (default)`);
+  assert.deepEqual([upright.w, upright.h, upright.fps, upright.audio], [1080, 1920, 29.97, true]);
+  assert.deepEqual(Object.values(C.probeParse('Stream #0:0: Video: h264, yuv420p, 1280x720, 30 fps\n    Metadata:\n      rotate          : 270')).slice(0, 2), [720, 1280]);
+  assert.equal(C.probeParse('Stream #0:0: Video: h264, yuv420p, 1280x720, 30 fps\n      Side data:\n        displaymatrix: rotation of 180.00 degrees').w, 1280); // upside down: same size
+  assert.equal(C.probeParse('Stream #0:0: Video: h264, yuv420p, 1280x720, 30 fps\n  Stream #0:1: Video: mjpeg, 600x600 (attached pic)\n      Side data:\n        displaymatrix: rotation of 90.00 degrees').w, 1280); // another stream's flag
+  // the paths file: single-quoted, a ' is doubled
+  const y = C.pathsYaml({ models: "D:\\My Stuff\\Kid's Forge\\models" });
+  assert.match(y, /^forge:\n  base_path: 'D:\\My Stuff\\Kid''s Forge\\models'\n  text_encoders: text_encoder\n  clip: text_encoder\n  vae: VAE\n  loras: Lora\n$/m);
+  console.log('comfy ok');
+}
+{ // comfy-proc.mjs: the engine's command line and which processes are an engine of this folder
+  const P = await import('./comfy-proc.mjs');
+  const dir = path.join(os.tmpdir(), 'st comfy'), u = path.join(os.tmpdir(), 'st', 'unsaved', 'comfy');
+  const a = P.comfyArgs({ dir, port: 8190, paths: { yaml: path.join(u, 'paths.yaml'), input: path.join(u, 'in'), output: path.join(u, 'out'), temp: u } });
+  assert.deepEqual(a.slice(0, 7), ['-s', P.GUARD, 'ComfyUI\\main.py', '--listen', '127.0.0.1', '--port', '8190']); // the guard runs main.py
+  assert.equal(path.basename(P.GUARD), 'comfy-guard.py'); assert.ok(fs.existsSync(P.GUARD));
+  for (const f of ['--disable-auto-launch', '--disable-all-custom-nodes', '--disable-metadata', '--offline']) assert.ok(a.includes(f), f);
+  const val = f => a[a.indexOf(f) + 1];
+  assert.equal(val('--max-upload-size'), '1');
+  const guard = fs.readFileSync(P.GUARD, 'utf8'); // the Host check goes first on every web app, and main.py runs as __main__
+  assert.match(guard, /middlewares=\(guard, \*middlewares\)/); assert.match(guard, /HOSTS = \{f'127\.0\.0\.1:\{port\}', f'localhost:\{port\}'\}/);
+  assert.match(guard, /SITES = \{'none', 'same-origin'\}/); assert.match(guard, /run_path\(main, run_name='__main__'\)/);
+  assert.equal(val('--base-directory'), dir); assert.equal(val('--extra-model-paths-config'), path.join(u, 'paths.yaml'));
+  assert.equal(val('--input-directory'), path.join(u, 'in')); assert.equal(val('--output-directory'), path.join(u, 'out')); assert.equal(val('--temp-directory'), u);
+  assert.ok(!a.includes('--windows-standalone-build') && !a.includes('--enable-assets')); // no auto-launch, no asset database
+  const D = 'C:\\Studio\\comfy', py = D + '\\ComfyUI_windows_portable\\python_embeded\\python.exe';
+  assert.equal(P.isComfy({ exe: py, cmd: `"${py}" -s ComfyUI\\main.py --port 8189` }, D), true);
+  assert.equal(P.isComfy({ exe: py.toUpperCase(), cmd: 'python.exe -s comfyui\\MAIN.PY' }, 'c:\\studio\\COMFY\\'), true);
+  assert.equal(P.isComfy({ exe: py, cmd: `"${py}" -s "C:\\Studio\\comfy-guard.py" ComfyUI\\main.py --port 8189` }, D), true); // started through the guard
+  assert.equal(P.isComfy({ exe: 'C:\\ComfyUI_windows_portable\\python_embeded\\python.exe', cmd: 'python.exe -s ComfyUI\\main.py' }, D), false); // another install
+  assert.equal(P.isComfy({ exe: 'C:\\Studio\\comfy2\\python.exe', cmd: 'python.exe -s ComfyUI\\main.py' }, D), false); // a folder that only starts the same
+  assert.equal(P.isComfy({ exe: py, cmd: 'python.exe other\\main.py' }, D), false);
+  assert.equal(P.isComfy({ exe: null, cmd: null }, D), false);
+  assert.ok(/^[\w%.-]+$/.test(P.LIKE)); // listPythons only takes a plain pattern
+  console.log('comfy-proc ok');
+}
+{ // comfy-get.mjs: resuming a .part, the download hosts, the disk sentence
+  const G = await import('./comfy-get.mjs');
+  const r = (partBytes, status, contentRange) => G.resumeFrom({ partBytes, total: 1000, status, contentRange });
+  assert.equal(r(400, 206, 'bytes 400-999/1000'), 'append');
+  assert.equal(r(400, 206, 'bytes 0-999/1000'), 'restart'); // a range that doesn't match the .part
+  assert.equal(r(400, 206, 'bytes 400-999/2000'), 'restart'); // another file size
+  assert.equal(r(400, 206, undefined), 'restart');
+  assert.equal(r(400, 200), 'restart'); // the server ignored the range: start over
+  assert.equal(r(1000, 416), 'verify'); // the .part is already whole
+  assert.equal(r(400, 416), 'restart');
+  assert.equal(r(400, 404), 'fail'); assert.equal(r(400, 500), 'fail');
+  for (const u of ['https://huggingface.co/Comfy-Org/x/resolve/abc/f.safetensors', 'https://us.aws.cdn.hf.co/xet-bridge-us/1/2', 'https://cas-bridge.xethub.hf.co/x',
+    'https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe', 'https://release-assets.githubusercontent.com/github-production-release-asset/1/2', 'https://HuggingFace.co/x', 'https://huggingface.co:443/x'])
+    assert.equal(G.hostOk(u), true, u);
+  for (const u of ['http://huggingface.co/x', 'https://huggingface.co.evil.io/x', 'https://evilhuggingface.co/x', 'https://evilhf.co/x', 'https://hf.co.evil.io/x',
+    'https://user@huggingface.co/x', 'https://u:p@github.com/x', 'https://huggingface.co:8443/x', 'https://raw.githubusercontent.com/x', 'https://gist.github.com/x', 'ftp://github.com/x', 'not a url', ''])
+    assert.equal(G.hostOk(u), false, u);
+  assert.equal(G.diskWhy(5e9, 6e9, 'C'), null);
+  assert.equal(G.diskWhy(10.2e9, 3.9e9, 'D'), 'Needs 11 GB free on drive D: (you have 3 GB).'); // the need rounded up, the free space down
+  assert.equal(G.diskWhy(8e9, 7.99e9, 'E:'), 'Needs 8 GB free on drive E: (you have 7 GB).');
+  // a reply longer than the file is cut off and its .part deleted; an engine.7z of the right size but the wrong sha256 is never unpacked
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'st-get-')), realFetch = globalThis.fetch, said = [];
+  try {
+    const sha = '0'.repeat(64), getter = G.makeGetter({ dir: tmp, log: m => said.push(m) });
+    globalThis.fetch = async () => new Response(Buffer.alloc(20), { status: 200 });
+    await assert.rejects(getter.getFiles('t', [{ kind: 'k', name: 'f.bin', url: 'https://huggingface.co/x', bytes: 10, sha256: sha }]), /^Error: The download was damaged\. Try again\.$/);
+    assert.ok(!fs.existsSync(path.join(tmp, 'models', 'k', 'f.bin.part'))); assert.ok(said.includes('f.bin.part: more data than expected, deleted'), said.join('\n'));
+    fs.writeFileSync(path.join(tmp, 'engine.7z'), 'not-engine'); // 10 bytes
+    globalThis.fetch = async () => new Response(null, { status: 404 });
+    await assert.rejects(getter.installEngine({ version: 't', url: 'https://github.com/x', bytes: 10, sha256: sha, folder: 'E' }), /answered 404/);
+    assert.ok(!fs.existsSync(path.join(tmp, 'engine.7z')) && !fs.existsSync(path.join(tmp, 'E')));
+    // Remove everything: also the engine's own input\ and user\ (or the folder could never be changed), and nothing else
+    assert.deepEqual(G.REMOVE_ALL({ folder: 'E' }), ['E', 'input', 'user', 'version.txt', 'engine.7z', 'engine.7z.part', '7zr.exe', '7zr.exe.part', 'unpack-temp']);
+    for (const d of ['E', 'models\\k', 'input', 'user\\default']) fs.mkdirSync(path.join(tmp, d), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'version.txt'), 't');
+    getter.removeAll({ folder: 'E' }); assert.ok(!fs.existsSync(tmp));
+    fs.mkdirSync(path.join(tmp, 'input'), { recursive: true }); fs.writeFileSync(path.join(tmp, 'mine.txt'), 'x');
+    getter.removeAll({ folder: 'E' }); assert.deepEqual(fs.readdirSync(tmp), ['mine.txt']); // not Studio's: left, and so is the folder
+    const ours = [{ kind: 'k', name: 'f.bin' }, { kind: 'j', name: 'g.bin' }];
+    for (const d of ['E', 'models\\k', 'models\\j', 'models\\made\\by\\engine', 'user']) fs.mkdirSync(path.join(tmp, d), { recursive: true });
+    for (const f of ['models\\k\\f.bin', 'models\\j\\g.bin.part', 'models\\k\\my-own.safetensors']) fs.writeFileSync(path.join(tmp, f), 'x');
+    assert.equal(getter.left({ folder: 'E' }, ours), true);
+    getter.removeAll({ folder: 'E' }, ours);
+    assert.deepEqual([fs.readdirSync(tmp).sort(), fs.readdirSync(path.join(tmp, 'models')), fs.readdirSync(path.join(tmp, 'models', 'k'))], [['mine.txt', 'models'], ['k'], ['my-own.safetensors']]);
+    assert.equal(getter.left({ folder: 'E' }, ours), false); // only the user's own files are left: the folder can be changed
+    // still to download (the size Set up shows, also after a Cancel): less what the .part files hold
+    const eng = { folder: 'E', bytes: 500, version: 'v' };
+    fs.writeFileSync(path.join(tmp, 'models', 'k', 'a.bin.part'), Buffer.alloc(30));
+    assert.equal(getter.toFetch(eng, [{ kind: 'k', name: 'a.bin', bytes: 100 }, { kind: 'k', name: 'b.bin', bytes: 7 }]), 70 + 7 + 500);
+    fs.writeFileSync(path.join(tmp, 'engine.7z.part'), Buffer.alloc(200)); assert.equal(getter.toFetch(eng, []), 300);
+    fs.renameSync(path.join(tmp, 'engine.7z.part'), path.join(tmp, 'engine.7z')); fs.truncateSync(path.join(tmp, 'engine.7z'), 500); assert.equal(getter.toFetch(eng, []), 0); // whole: only checked
+  } finally { globalThis.fetch = realFetch; fs.rmSync(tmp, { recursive: true, force: true }); }
+  console.log('comfy-get ok');
+}
+{ // comfy.mjs setup(): the run body, uploads, the install folder, progress for the page's poll, step text
+  const C = await import('./comfy.mjs'), { explainError } = await import('./public/errors.js');
+  const said = Object.values(C.SAY).flatMap(v => typeof v === 'function' ? [v('Copy a dance'), v(2, 3), v('video'), v('audio')] : [v]);
+  for (const s of said) { const e = explainError(new Error(s)); assert.equal(e.title, s, s); assert.ok(!e.offline, s); }
+  // uploads: the extension from the list, matching the declared type
+  assert.equal(C.uploadExt('video', 'mp4', 'video/mp4'), 'mp4'); assert.equal(C.uploadExt('video', '.MOV', ''), 'mov'); assert.equal(C.uploadExt('video', 'mkv', 'application/octet-stream'), 'mkv');
+  assert.equal(C.uploadExt('video', 'mp4', 'video/webm'), null); assert.equal(C.uploadExt('video', 'exe', ''), null); assert.equal(C.uploadExt('video', 'mp3', 'audio/mpeg'), null);
+  assert.equal(C.uploadExt('audio', 'mp3', 'audio/mpeg; charset=x'), 'mp3'); assert.equal(C.uploadExt('nope', 'mp4', ''), null); assert.equal(C.uploadExt('video', '__proto__', ''), null);
+  assert.equal(C.uploadExt('__proto__', 'constructor', ''), null); assert.equal(C.uploadExt('constructor', 'name', ''), null); // not an upload kind
+  // the start picture: the bytes decide, not the data URL's type
+  const png = 'data:image/png;base64,' + Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0]).toString('base64'), jpg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString('base64');
+  assert.equal(C.imageOf(png).ext, 'png'); assert.equal(C.imageOf(jpg).ext, 'jpg'); assert.equal(C.imageOf('data:image/png;base64,' + Buffer.from('RIFF0000WEBPVP8 ').toString('base64')).ext, 'webp');
+  assert.throws(() => C.imageOf('data:image/png;base64,' + Buffer.from('<svg>').toString('base64')), e => e.code === 400);
+  assert.throws(() => C.imageOf('data:image/gif;base64,R0lG'), e => e.code === 400);
+  assert.throws(() => C.imageOf('data:image/png;base64,' + 'A'.repeat(43e6)), e => e.code === 413);
+  // the run body
+  const vid = '0b8f2a4e-1c3d-4e5f-8a9b-0c1d2e3f4a5b.mp4', base = { feature: 'dance', video: vid, image: png, payload: { seed: 42 } };
+  const b = C.runBody({ ...base, seconds: 8, res: '720p', prompt: ' hi ', priv: true }, () => 7);
+  assert.deepEqual(C.RES, ['480p']); // 720p dance clips took over an hour
+  assert.deepEqual({ ...b, image: b.image.ext }, { feature: 'dance', video: vid, image: 'png', seconds: 8, res: '480p', prompt: 'hi', negative: '', seed: 42, priv: true, preset: 'custom' });
+  const d = C.runBody({ ...base, payload: { seed: -1 }, seconds: 7, res: '1080p', priv: 'yes' }, () => 7);
+  assert.equal(d.seed, 7); assert.equal(d.seconds, 5); assert.equal(d.res, '480p'); assert.equal(d.priv, false);
+  for (const bad of [null, [], { ...base, feature: 'toString' }, { ...base, feature: 'nope' }, { ...base, video: '..\\..\\x.mp4' }, { ...base, video: vid.replace('mp4', 'mp3') }, { ...base, image: undefined }])
+    assert.throws(() => C.runBody(bad), e => e.code === 400);
+  // parts of 81 frames (one shared), and the ffmpeg line
+  assert.deepEqual([1, 81, 82, 150, 161, 162, 300].map(C.partsFor), [1, 1, 2, 2, 2, 3, 4]);
+  const n = C.normArgs({ src: 'a.mov', out: 'b.mp4', secs: 5, fps: 29.97, w: 480, h: 832 });
+  assert.equal(n[n.indexOf('-t') + 1], '5'); assert.match(n[n.indexOf('-vf') + 1], /^fps=29\.97,scale=480:832:/); assert.ok(n.includes('0:a:0?') && n.at(-1) === 'b.mp4');
+  // the install folder
+  const list = d2 => { if (d2 === 'D:\\Full') return ['x']; if (d2 === 'D:\\Locked') throw Object.assign(new Error('no'), { code: 'EPERM' }); throw Object.assign(new Error('none'), { code: 'ENOENT' }); };
+  const opt = { forge: 'C:\\Forge', unsaved: 'C:\\Studio\\unsaved', list };
+  assert.deepEqual(C.dirCheck('D:\\Video engine\\', opt), ['D:\\Video engine', '']);
+  for (const [d2, why] of [['\\\\server\\share', C.SAY.dirLocal], ['//server/share', C.SAY.dirLocal], ['relative', C.SAY.dirLocal], [5, C.SAY.dirLocal], ['C:\\forge\\models', C.SAY.dirForge], ['C:\\', C.SAY.dirLocal], ['D:\\', C.SAY.dirLocal], ['D:', C.SAY.dirLocal], ['D:/', C.SAY.dirLocal],
+    ['D:\\Video.', C.SAY.dirLocal], ['D:\\Video. \\x', C.SAY.dirLocal], ['D:\\a.\\b', C.SAY.dirLocal], ['D:\\a \\b', C.SAY.dirLocal],
+    ['C:\\Studio\\unsaved\\x', C.SAY.dirUnsaved], ['D:\\Full', C.SAY.dirFull], ['D:\\Locked', C.SAY.dirBad]]) assert.deepEqual(C.dirCheck(d2, opt), [null, why], String(d2));
+  // the page's progress poll and the step text
+  assert.equal(C.progressOf(null).state.job_count, 0);
+  const job = { step: C.SAY.loading, part: 0, parts: 2, value: 0, max: 0, live: true, sent: 1 }, graph = { 1: { class_type: 'UNETLoader' }, '672:597': { class_type: 'SamplerCustom' }, 9: { class_type: 'SaveVideo' } };
+  C.track(job, graph, { type: 'executing', data: { node: '1' } }); assert.equal(job.step, C.SAY.loading);
+  for (const v of [1, 6, 1, 3]) C.track(job, graph, { type: 'progress', data: { value: v, max: 6, node: v < 6 && job.value === 6 ? '672:642.0.0.1_672:597' : '672:642.0.0.0_672:597' } });
+  assert.equal(job.part, 2); assert.equal(job.step, 'Making frames, part 2 of 2…');
+  const pr = C.progressOf(job); assert.equal(pr.progress, 0.75); assert.equal(pr.state.sampling_step, 3); assert.equal(pr.state.sampling_steps, 6); assert.equal(pr.textinfo, job.step);
+  C.track(job, graph, { type: 'progress', data: { value: 1, max: 4, node: '77' } }); assert.equal(job.value, 3); // not the sampler: ignored
+  C.track(job, graph, { type: 'executing', data: { node: '672:642.0.0.1_9', display_node: '9' } }); assert.equal(job.step, C.SAY.saving);
+  const quiet = { ...job, step: C.SAY.loading, live: false, sent: 1000 }; assert.equal(C.progressOf(quiet, 5000).textinfo, C.SAY.loading); assert.equal(C.progressOf(quiet, 60e3).textinfo, C.SAY.making); assert.equal(C.progressOf({ ...quiet, step: C.SAY.saving }, 60e3).textinfo, C.SAY.saving);
+  // uploads: the newest 5 stay, and the running job's clip always stays
+  const up = fs.mkdtempSync(path.join(os.tmpdir(), 'st-up-'));
+  try {
+    for (let i = 0; i < 8; i++) { const f = path.join(up, `${i}.mp4`); fs.writeFileSync(f, 'x'); fs.utimesSync(f, 1e6 + i, 1e6 + i); }
+    C.pruneUploads(up, '0.mp4'); assert.deepEqual(fs.readdirSync(up).sort(), ['0.mp4', '3.mp4', '4.mp4', '5.mp4', '6.mp4', '7.mp4']);
+    C.pruneUploads(up); assert.deepEqual(fs.readdirSync(up).sort(), ['3.mp4', '4.mp4', '5.mp4', '6.mp4', '7.mp4']);
+    C.pruneUploads(path.join(up, 'none')); // no folder: nothing to do
+  } finally { fs.rmSync(up, { recursive: true, force: true }); }
+  { // busy for now (a LoRA training, another tab's picture or video): the refusal says wait, so a queued clip waits and tries again
+    const r2 = fs.mkdtempSync(path.join(os.tmpdir(), 'st-wait-'));
+    try {
+      const s = C.setup({ root: r2, unsaved: path.join(r2, 'unsaved'), incogDir: path.join(r2, 'incog'), forgeDir: () => r2, getDir: () => path.join(r2, 'comfy'), setDir: () => {},
+        forgeBusy: () => 'A LoRA is being trained: wait until it is done, or stop it in the Train tab', log: () => {} });
+      await assert.rejects(s.route(new URL('http://x/studio/comfy/run'), { method: 'POST', headers: {} }), e => e.code === 409 && e.wait === true && /LoRA is being trained/.test(e.message));
+    } finally { fs.rmSync(r2, { recursive: true, force: true }); }
+  }
+  { // Studio closed while a whole download was being checked: Set up checks and renames it, and the feature is ready
+    const r3 = fs.mkdtempSync(path.join(os.tmpdir(), 'st-part-')), d3 = path.join(r3, 'eng'), keep = C.FEATURES.dance.files, fake = process.env.COMFY_FAKE_GPU, realFetch = globalThis.fetch;
+    const crypto = await import('node:crypto'), { Readable } = await import('node:stream'), body = Buffer.from('hello world');
+    try {
+      process.env.COMFY_FAKE_GPU = 'NVIDIA GeForce RTX 5090, 32607, 621.47, 12.0';
+      C.FEATURES.dance.files = [{ kind: 'loras', name: 'x.safetensors', url: 'https://huggingface.co/x', bytes: body.length, sha256: crypto.createHash('sha256').update(body).digest('hex') }];
+      fs.mkdirSync(path.join(d3, C.ENGINE.folder, 'python_embeded'), { recursive: true }); fs.writeFileSync(path.join(d3, C.ENGINE.folder, 'python_embeded', 'python.exe'), '');
+      fs.writeFileSync(path.join(d3, 'version.txt'), C.ENGINE.version);
+      fs.mkdirSync(path.join(d3, 'models', 'loras'), { recursive: true }); fs.writeFileSync(path.join(d3, 'models', 'loras', 'x.safetensors.part'), body);
+      globalThis.fetch = async () => { throw new Error('no network in this test'); };
+      const s = C.setup({ root: r3, unsaved: path.join(r3, 'unsaved'), incogDir: path.join(r3, 'incog'), forgeDir: () => path.join(r3, 'forge'), getDir: () => d3, setDir: () => {}, log: () => {} });
+      await s.route(new URL('http://x/studio/comfy/setup'), Object.assign(Readable.from([Buffer.from('{"feature":"dance"}')]), { method: 'POST', headers: {} }));
+      let st3; for (let i = 0; i < 100 && !st3?.features.dance.ready; i++) { await new Promise(r => setTimeout(r, 20)); st3 = await s.route(new URL('http://x/studio/comfy'), { method: 'GET', headers: {} }); }
+      assert.equal(st3.features.dance.ready, true); assert.ok(fs.existsSync(path.join(d3, 'models', 'loras', 'x.safetensors')));
+    } finally {
+      C.FEATURES.dance.files = keep; globalThis.fetch = realFetch; if (fake === undefined) delete process.env.COMFY_FAKE_GPU; else process.env.COMFY_FAKE_GPU = fake;
+      fs.rmSync(r3, { recursive: true, force: true });
+    }
+  }
+  // a signal ends only Studio's own engine: never the pid a comfy.pid left over from a crash names
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'st-sig-')), other = (await import('node:child_process')).spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
+  try {
+    fs.writeFileSync(path.join(root, 'comfy.pid'), JSON.stringify({ pid: other.pid }));
+    const s = C.setup({ root, unsaved: path.join(root, 'unsaved'), incogDir: path.join(root, 'incog'), forgeDir: () => root, getDir: () => path.join(root, 'comfy'), setDir: () => {} });
+    s.stopSync(); await new Promise(r => setTimeout(r, 300));
+    assert.equal(other.exitCode, null); assert.equal(other.signalCode, null);
+  } finally { other.kill(); fs.rmSync(root, { recursive: true, force: true }); }
+  console.log('comfy setup ok');
+}
+// comfy-video.js: the setup line, sizes in GB, LoRA tags left out
+{
+  const s = { feature: 'dance', what: 'dance', step: 'downloading', done: 3.24e9, total: 18.66e9 };
+  assert.equal(CV.setupLine(s, 'Copy a dance'), 'Downloading Copy a dance… 3.2 of 18.7 GB');
+  assert.equal(CV.setupLine({ ...s, what: 'engine', done: 0, total: 2.05e9 }, 'Copy a dance'), 'Downloading the video engine… 0.0 of 2.1 GB');
+  assert.equal(CV.setupLine({ ...s, step: 'checking' }, 'x'), 'Checking the download…'); assert.equal(CV.setupLine({ ...s, step: 'unpacking' }, 'x'), 'Unpacking the engine…');
+  assert.equal(CV.setupLine({ ...s, step: null }, 'Copy a dance'), 'Setting up Copy a dance…'); assert.equal(CV.setupLine({ ...s, feature: null }, 'x'), ''); assert.equal(CV.setupLine(null, 'x'), '');
+  assert.equal(CV.gb(null), '0.0'); assert.equal(CV.gb(439066112000), '439.1');
+  assert.equal(CV.noLoras('<lora:wan_x:1>, a girl dancing, <LORA:b:0.5>'), 'a girl dancing'); assert.equal(CV.noLoras(''), '');
+  console.log('comfy page ok');
 }

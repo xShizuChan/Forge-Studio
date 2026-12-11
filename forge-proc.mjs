@@ -93,14 +93,15 @@ export function killList(list, pid) {
 }
 
 // ---------- processes ----------
-// Every python*.exe with launch.py on its command line: [{ pid, ppid, exe, cmd, created (ms) }]. Reading only; the script is a
-// constant. UTF-8 out: Windows PowerShell would write the OEM code page, and a path with é or ü would come back garbled.
+// Every python*.exe whose command line is like the pattern (WQL; default: launch.py): [{ pid, ppid, exe, cmd, created (ms) }].
+// Reading only; the pattern is a constant from the caller (letters, digits, % . _ - only). UTF-8 out: Windows PowerShell would write the OEM code page, and a path with é or ü would come back garbled.
 const PS = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-const LIST_PS = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'; @(Get-CimInstance Win32_Process -Filter \"Name like 'python%' and CommandLine like '%launch.py%'\" | " +
+const LIST_PS = like => "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'; @(Get-CimInstance Win32_Process -Filter \"Name like 'python%' and CommandLine like '" + like + "'\" | " +
   'ForEach-Object { @{ pid = $_.ProcessId; ppid = $_.ParentProcessId; exe = $_.ExecutablePath; cmd = $_.CommandLine; created = $(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() / 1e4 } else { 0 }) } }) | ConvertTo-Json -Compress';
 const taskkill = pids => ['/F', ...pids.flatMap(n => ['/PID', String(n)])];
-export function listPythons() {
-  const r = spawnSync(PS, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(LIST_PS, 'utf16le').toString('base64')],
+export function listPythons(like = '%launch.py%') {
+  if (!/^[\w%.-]+$/.test(like)) throw new Error('listPythons: unsafe pattern');
+  const r = spawnSync(PS, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(LIST_PS(like), 'utf16le').toString('base64')],
     { encoding: 'utf8', windowsHide: true, timeout: 20e3 });
   if (r.error || r.status !== 0) { console.error('Could not list Forge’s processes:', r.error?.message || r.stderr); return null; }
   try { const j = JSON.parse(r.stdout.trim() || '[]'); return Array.isArray(j) ? j : [j]; } catch { return []; }
@@ -124,8 +125,8 @@ export function withChildren(all, roots) {
   }
   return [...out];
 }
-const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-const portOpen = (host, port) => new Promise(ok => {
+export const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+export const portOpen = (host, port) => new Promise(ok => {
   const s = net.connect(port, host), end = v => { s.destroy(); ok(v); };
   s.setTimeout(1000, () => end(false)); s.on('connect', () => end(true)); s.on('error', () => end(false));
 });

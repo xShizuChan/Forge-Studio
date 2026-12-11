@@ -89,7 +89,7 @@ function setup() {
     const vm = readForm().vMode || 'i2v', h = document.documentElement;
     if (mode === 'video') h.dataset.vmode = vm; else delete h.dataset.vmode;
     $$('#vModes [data-v]').forEach(b => { b.classList.toggle('on', b.dataset.v === vm); b.setAttribute('aria-selected', b.dataset.v === vm); });
-    $('#initTitle').textContent = mode === 'video' && vm === 'flf' ? 'First frame' : 'Start image';
+    $('#initTitle').textContent = window.ComfyVideo?.title(vm) || (mode === 'video' && vm === 'flf' ? 'First frame' : 'Start image');
   }
   $('#vModes').onclick = e => { const b = e.target.closest('[data-v]'); if (b) setVMode(b.dataset.v); };
   $('[data-k="vFast"]').addEventListener('change', e => writeForm(speed(e.target.checked)));

@@ -205,7 +205,8 @@
         <div class="note suggest" id="suggestBox" hidden aria-live="polite"></div> <!-- suggest.js: tags that often go with the last ones typed (Settings → Prompt) -->
         <div class="row between">
           <span class="row tight"><button class="ghost sm" id="loraBtn" title="Browse your LoRAs and insert one  ( L )"><svg class="i"><use href="#i-search"/></svg>Add a LoRA…</button>
-            <button class="ghost sm" id="poseBtn" title="Pick poses, make a random pose slot, or copy a pose from a picture"><svg class="i"><use href="#i-pose"/></svg>Poses…</button></span>
+            <button class="ghost sm" id="poseBtn" title="Pick poses, make a random pose slot, or copy a pose from a picture"><svg class="i"><use href="#i-pose"/></svg>Poses…</button>
+            <button class="ghost sm" id="styleCatBtn" title="Looks you can click into the prompt: artist tags, style words and LoRAs, each shown as a picture">Styles…</button></span>
         </div>
         <div class="fieldhead" data-tint="negative"><label for="negative">Negative prompt</label><span class="hint">things to keep out</span></div>
         <textarea id="negative" data-k="negative" data-tint="negative" data-tags rows="4" spellcheck="false" placeholder="Optional"></textarea>
@@ -249,6 +250,7 @@
         <label class="count" title="How many images to make">×<input type="number" id="count" min="1" max="100" value="1" aria-label="How many images"></label>
         <button id="stop" class="ghost danger" disabled>Stop</button>
         <button id="forever" class="ghost sm" aria-pressed="false" title="Keeps making pictures with the prompt and settings as they are at each start, until you press this again or Stop. A right-click on Generate does the same.">Forever</button>
+        <button id="nineBtn" class="ghost sm" title="Nine quick drafts with different seeds. Click the one you like to finish it in full.">Pick from 9</button>
         <button id="queueBtn" class="ghost sm" popovertarget="queuePop" data-tint="queue" hidden>Queue</button>
         <span class="row tight undobtns" data-tint="history"><button class="icon ghost" id="undo" disabled><svg class="i"><use href="#i-undo"/></svg></button><button class="icon ghost" id="redo" disabled><svg class="i"><use href="#i-redo"/></svg></button></span>
         <button class="ghost sm phoneonly" id="sheetLib" title="Presets and saved prompts">Library</button>
@@ -345,6 +347,7 @@
           <p class="hint">Picking a type loads its saved defaults, like the preset buttons in Forge. The lists below then show that type's files.</p>
           <div class="fieldhead lblrow"><label class="lbl" for="checkpoint">Checkpoint</label><button class="mini" id="modelAll" hidden></button><button class="mini" id="modelNotesBtn" title="Looks this checkpoint up on CivitAI by its file hash: its trigger words and the settings the creator's sample pictures used">CivitAI notes</button><button class="mini" id="ckptBtn" title="Browse checkpoints with their previews">Browse</button></div>
           <select data-k="checkpoint" id="checkpoint"></select>
+          <button class="ghost sm" id="shootBtn" title="Same prompt and seed, one picture per checkpoint, side by side">Compare checkpoints…</button>
           <p class="hint ckptmem" id="ckptMem" hidden><span id="ckptMemText"></span> <button class="mini" id="ckptForget" type="button" title="Stop using the remembered settings for this checkpoint">Forget</button></p>
           <div class="note modelnotes" id="modelNotes" hidden></div> <!-- modelnotes.js -->
           <span class="lbl">VAE / Text encoder</span><div id="modules" data-k="modules" class="checks" data-empty="Waiting for Forge…"></div>
@@ -1153,6 +1156,7 @@
     <div class="seg" id="netTabs"><button data-t="lora" class="on">LoRAs</button><button data-t="ckpt">Checkpoints</button></div>
     <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="netSearch" type="search" placeholder="Search names and trigger words…" aria-label="Search"></label>
     <label class="netw" title="A weight for every LoRA you click now. Empty: each LoRA's own weight (the pencil), else the file's suggestion, else 1">Weight<input type="range" id="netWeightR" min="0" max="2" step="0.05" aria-label="LoRA weight"><input type="number" id="netWeight" step="0.05" min="-2" max="3" placeholder="auto"><button class="mini" id="netAuto" type="button" title="Empty the box: each LoRA's own weight">Auto</button></label>
+    <button class="ghost sm" id="netMakePv" title="Makes one picture for each LoRA that has no preview, with the settings on screen, and sets it as the preview">Make missing previews…</button>
     <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
   </div>
   <div class="sheetbody"><div class="chips netcats" id="netCats" role="group" aria-label="Model type"></div><div id="netGrid" class="netgrid"></div></div>
@@ -1325,6 +1329,56 @@
     <h3>What differs</h3>
     <div id="cmpDiff"></div>
   </div>
+</dialog>
+
+<!-- Picture sets (sets.js): the result of Pick from 9 and Compare checkpoints -->
+<dialog id="setDlg" class="sheet wide" aria-labelledby="setTitle" data-tint="gallery">
+  <div class="sheethead wrap"><h2 id="setTitle">Pictures</h2>
+    <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody"><p class="hint" id="setHint"></p><div class="setgrid" id="setGrid"></div></div>
+  <div class="sheetfoot row" id="setFoot"></div>
+</dialog>
+<!-- Compare checkpoints (sets.js): which checkpoints to make a picture with -->
+<dialog id="shootDlg" class="sheet small ask" aria-labelledby="shootTitle" data-tint="model">
+  <form method="dialog" class="sheetbody">
+    <h2 id="shootTitle">Compare checkpoints</h2>
+    <p class="hint">Same prompt, same seed, one picture per checkpoint. Forge loads each checkpoint in turn, so this takes longer than it looks.</p>
+    <span class="lbl">Checkpoints (model type: <span id="shootType"></span>)</span><div class="checks shootlist" id="shootList"></div>
+    <label class="switchrow"><span><b>Show other model types too</b></span><input type="checkbox" class="switch" id="shootAll"></label>
+    <p class="hint" id="shootOtherHint" hidden>A checkpoint of another type uses that type’s saved defaults (sampler, steps, CFG, text encoder and VAE). A LoRA in the prompt only works on the type it was made for.</p>
+    <p class="hint" id="shootCount" aria-live="polite"></p>
+    <div class="row"><button class="primary" value="ok" id="shootGo">Make pictures</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<!-- Make missing LoRA previews (sets.js): the test prompt -->
+<dialog id="mpDlg" class="sheet small ask" aria-labelledby="mpTitle" data-tint="model">
+  <form method="dialog" class="sheetbody">
+    <h2 id="mpTitle">Make missing previews</h2>
+    <p id="mpAsk"></p>
+    <textarea id="mpPrompt" rows="3" spellcheck="false" aria-label="Test prompt"></textarea>
+    <p class="hint">Each LoRA is added to this prompt at its own weight, with its first trigger words. The pictures stay in the gallery under Unsaved until Studio closes; the preview is a copy of each.</p>
+    <p class="hint" id="mpMore"></p>
+    <div class="row"><button class="primary" value="ok">Make previews</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<!-- Style catalog (sets.js): looks you can click into the prompt -->
+<dialog id="catDlg" class="sheet wide" aria-labelledby="catTitle" data-tint="prompt">
+  <div class="sheethead wrap"><h2 id="catTitle">Styles</h2>
+    <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="catSearch" type="search" placeholder="Search styles…" aria-label="Search styles"></label>
+    <button class="ghost sm" id="catAdd">Add styles…</button><button class="ghost sm" id="catTest">Test prompt…</button>
+    <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody"><p class="hint">Looks you can click into the prompt. Every picture here was made from the same test prompt and seed, so only the style differs.</p><div class="catgrid" id="catGrid"></div></div>
+  <p class="hint sheetfoot" id="catHint"></p>
+</dialog>
+<dialog id="catAddDlg" class="sheet small ask" aria-labelledby="catAddTitle" data-tint="prompt">
+  <form method="dialog" class="sheetbody">
+    <h2 id="catAddTitle">Add styles</h2>
+    <label class="lbl" for="catLines">One per line: an artist tag or any style words</label>
+    <textarea id="catLines" rows="5" spellcheck="false"></textarea>
+    <span class="lbl">LoRAs to add as styles</span><div class="checks shootlist" id="catLoras"></div>
+    <p class="hint">Studio makes one picture for each, from the test prompt and the same seed, with the other settings on screen. These pictures are saved in your save folder, so they last.</p>
+    <div class="row"><button class="primary" value="ok">Make the pictures</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
 </dialog>
 
 <!-- The ⋯ menu of the Presets and Prompt library lists: move to a folder, rename or delete a folder (app.js libMenu) -->
@@ -1581,6 +1635,7 @@
 <script type="module" src="modelnotes.js"></script>
 <script type="module" src="learn.js"></script>
 <script type="module" src="zoom.js"></script>
+<script type="module" src="sets.js"></script>
 <script type="module" src="cmdk.js"></script>
 </body>
 </html>

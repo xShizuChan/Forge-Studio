@@ -104,7 +104,7 @@ function loadData() {
       loadNote = `Studio's data file could not be read, so the backup from ${n.slice(12, 22)} was loaded. The unreadable file is kept in the backups folder.`; break; } catch {}
     if (!d) { fs.copyFileSync(DEFAULTS, DATA); d = read(DATA); loadNote = 'Studio’s data file could not be read and there was no backup, so Studio starts fresh. The unreadable file is kept in the backups folder.'; }
   }
-  return { ckptSettings: {}, ...JSON.parse(fs.readFileSync(DEFAULTS, 'utf8')), ...d }; // new keys from later versions get their defaults (ckptSettings: default-data.json is left alone)
+  return { ckptSettings: {}, catalog: [], ...JSON.parse(fs.readFileSync(DEFAULTS, 'utf8')), ...d }; // new keys from later versions get their defaults (ckptSettings, catalog: default-data.json is left alone)
 }
 let data = loadData();
 data.settings.saveFolder ||= path.join(os.homedir(), 'Pictures', 'Forge Studio'); // a fresh install: this PC's Pictures folder
@@ -154,6 +154,7 @@ export function restoreData(cur, b, folderOk = saveFolderOk) {
   if (!plain(b) || !plain(b.settings) || !Array.isArray(b.presets) || !Array.isArray(b.prompts)) throw Object.assign(new Error('That backup can’t be read'), { code: 400 });
   const out = { ...cur }, s = dropFlags(b.settings);
   for (const k of ['presets', 'prompts', 'characters', 'poses', 'folders', 'modelTags', 'typeExtras', 'loraPrefs', 'ckptSettings', 'manga']) if (b[k] !== undefined) out[k] = b[k];
+  if (b.catalog !== undefined) out.catalog = Array.isArray(b.catalog) ? b.catalog.slice(0, 500) : []; // the style catalog: a list, 500 at most
   for (const x of [...SERVER_ONLY, 'background']) { delete s[x]; if (cur.settings[x] !== undefined) s[x] = cur.settings[x]; }
   if (!folderOk(s.saveFolder)) s.saveFolder = cur.settings.saveFolder;
   out.settings = s;
@@ -261,6 +262,7 @@ function dropForgeTmp(dir) {
   }
   try { fs.rmdirSync(dir); } catch (e) { if (e.code !== 'ENOENT') console.warn(`Kept ${dir}: it holds files Forge saved there. Move them somewhere safe.`); }
 }
+const rmTree = d => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { console.error(`Could not delete ${d}: ${e.message}`); } }; // a temp folder: a locked file is left, never fatal (quit and start go on)
 const filesOf = h => [h.file, h.poster, ...(h.exports || []).map(x => x.file)];
 const dropFiles = h => { for (const f of filesOf(h)) if (localPath(f) && within(UNSAVED, f)) rm(f); };
 // A temp folder for a copy Studio makes of a picture (a watermarked copy, a post to Discord): inside unsaved\ (incognito\ for an
@@ -270,7 +272,7 @@ const tmpFor = en => { const base = en?.incog || incog ? INCOG : UNSAVED; fs.mkd
 // The incognito folder is Studio's own: everything in it goes (a clip's forge-* folder by dropForgeTmp's rule).
 function wipeIncog() {
   let names = []; try { names = fs.readdirSync(INCOG); } catch { return; }
-  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(INCOG, n)); else if (/^tmp-/.test(n)) fs.rmSync(path.join(INCOG, n), { recursive: true, force: true }); else rm(path.join(INCOG, n));
+  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(INCOG, n)); else if (/^tmp-/.test(n)) rmTree(path.join(INCOG, n)); else rm(path.join(INCOG, n));
   try { fs.rmdirSync(INCOG); } catch {}
 }
 // At start: delete the files of unsaved gallery entries (and Studio's forge-* temp folders), and the incognito folder.
@@ -280,7 +282,7 @@ function clearUnsaved() {
   for (const h of gone) dropFiles(h);
   wipeIncog();
   let names = []; try { names = fs.readdirSync(UNSAVED); } catch {}
-  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(UNSAVED, n)); else if (/^tmp-/.test(n)) fs.rmSync(path.join(UNSAVED, n), { recursive: true, force: true });
+  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(UNSAVED, n)); else if (/^tmp-/.test(n)) rmTree(path.join(UNSAVED, n));
   if (gone.length) saveData();
 }
 // Save into the chosen folder using the name rules (used by auto-save and the Save button). tails: see pickFilename.
@@ -742,7 +744,7 @@ async function markedCopy(en, m, strip = false) {
       fs.writeFileSync(file, pngText(fs.readFileSync(file), en.infotext || (await pngHead(buf))?.infotext || ''));
     }
     return { dir, file };
-  } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
+  } catch (e) { rmTree(dir); throw e; }
 }
 // POST /studio/watermark { png }: the stamp picture as a data URL ('' removes it). Not while incognito (it would be kept).
 async function setStamp(req) {
@@ -786,13 +788,17 @@ export function discordAnswer(status, text) {
   return { code: 500, msg: m ? `Discord says: ${m.slice(0, 200)}` : `Discord answered with ${status}` };
 }
 // A still's bytes for posting without its settings. A PNG loses its text chunks. Any other kind (Forge set to jpg or webp keeps the prompt,
-// seed, model and LoRAs in EXIF, even under a .png name: the magic bytes decide) is re-encoded to a clean PNG with ffmpeg; no ffmpeg → 409.
+// seed, model and LoRAs in EXIF, even under a .png name: the magic bytes decide) is re-encoded with ffmpeg in its own format with the
+// metadata left out (a PNG would be several times bigger and could pass Discord's size limit); no ffmpeg → 409.
+const CLEAN_AS = { jpg: ['.jpg', ['-c:v', 'mjpeg', '-q:v', '2']], webp: ['.webp', ['-c:v', 'libwebp', '-q:v', '90']] }; // anything else becomes a PNG
 export async function cleanStill(file, dir) {
-  if (imageType(headOf(file)) === 'png') return { bytes: stripPngText(fs.readFileSync(file)), ext: '.png' };
+  const type = imageType(headOf(file));
+  if (type === 'png') return { bytes: stripPngText(fs.readFileSync(file)), ext: '.png' };
   if (!ffmpegOk()) throw Object.assign(new Error('This picture is not a PNG, so its settings can’t be taken out without ffmpeg. ' + NO_FFMPEG), { code: 409 });
-  const out = path.join(dir, 'clean.png');
-  await ffmpeg([...HEAD, '-i', file, '-map_metadata', '-1', '-frames:v', '1', out]);
-  return { bytes: stripPngText(fs.readFileSync(out)), ext: '.png' }; // newer ffmpeg builds can write an eXIf chunk: stripped too
+  const [ext, codec] = CLEAN_AS[type] || ['.png', []], out = path.join(dir, 'clean' + ext);
+  await ffmpeg([...HEAD, '-i', file, '-map_metadata', '-1', ...codec, '-frames:v', '1', out]);
+  const bytes = fs.readFileSync(out);
+  return { bytes: ext === '.png' ? stripPngText(bytes) : bytes, ext }; // newer ffmpeg builds can write an eXIf chunk into a PNG: stripped too
 }
 // One POST to the saved address (checked by webhookOk), no redirect followed. Errors carry no address.
 // readAnswer: settles once, with the status already received, when the answer ends or the connection drops (a dropped one must not
@@ -820,7 +826,8 @@ async function discordSend({ file, time, prompt, note, mark }) {
   const withPrompt = prompt === true, clip = en.kind === 'video', m = wantMark(typeof mark === 'boolean' ? mark : undefined);
   const dirs = [], mb = n => (n / 2 ** 20).toFixed(1);
   try {
-    const copy = m ? await markedCopy(en, m, !withPrompt) : null; // null for a still that is not a PNG if (copy) dirs.push(copy.dir);
+    const copy = m ? await markedCopy(en, m, !withPrompt) : null; // null for a still that is not a PNG
+    if (copy) dirs.push(copy.dir);
     let src = copy?.file || en.file;
     if (clip && !withPrompt && !copy) { // a clip's own metadata holds its prompt: copy the streams into a new file without it
       if (!ffmpegOk()) throw no(NO_FFMPEG, 409);
@@ -837,7 +844,7 @@ async function discordSend({ file, time, prompt, note, mark }) {
     const { status, text } = await postWebhook(url, discordBody({ name: (clip ? 'clip' : 'picture') + ext, type: MEDIA[ext] || 'application/octet-stream', bytes, content }));
     const bad = discordAnswer(status, text); if (bad) throw no(bad.msg, bad.code);
     return { ok: true, ...(m && !copy && { unmarked: true }) };
-  } finally { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { dirs.forEach(rmTree); }
 }
 
 // ---------- gallery: many pictures at once (the gallery's Select), albums ----------
@@ -964,7 +971,7 @@ async function bulk({ op, files, album, to, folder, mark }) {
         for (let n = 0; ; n++) try { fs.copyFileSync(copy?.file || h.file, pickFilename(dir, name, 'Number Suffix', fs.existsSync, ext), fs.constants.COPYFILE_EXCL); out.done++; break; }
         catch (e) { if (e.code !== 'EEXIST' || n > 20) { out.failed.push(path.basename(h.file)); break; } }
       } catch (e) { console.error('Export:', e.message); out.failed.push(path.basename(h.file)); }
-      finally { if (copy) fs.rmSync(copy.dir, { recursive: true, force: true }); }
+      finally { if (copy) rmTree(copy.dir); }
     }
     data.settings.exportFolder = dir; // SERVER_ONLY; in incognito only in memory (saveData writes the settings from before)
   } else if (op === 'recycle') {
@@ -1719,7 +1726,7 @@ const readBody = req => new Promise((ok, bad) => {
 });
 // What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
 // folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
-const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'ckptSettings', 'manga'];
+const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'ckptSettings', 'catalog', 'manga'];
 const SERVER_ONLY = ['civitaiKey', 'discordWebhook', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
 // guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
 // Explorer on a folder or file (an argument made here, never text from the page).
@@ -1829,7 +1836,7 @@ export const server = http.createServer(async (req, res) => {
           const moved = scanBase(s.saveFolder) !== scanBase(data.settings.saveFolder);
           data.settings = s;
           if (moved) scanSaveFolder(); // a new save folder: its pictures join the gallery (the page hears of it from /studio/forge)
-        } else data[k] = b[k];
+        } else data[k] = k === 'catalog' ? (Array.isArray(b[k]) ? b[k].slice(0, 500) : []) : b[k]; // the style catalog: a list, 500 at most
         data.rev[k] = (data.rev[k] || 0) + 1;
       }
       saveData(); return send(res, 200, { ok: true, rev: data.rev });

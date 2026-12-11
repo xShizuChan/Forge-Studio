@@ -745,6 +745,26 @@ img.cut, .thumb.cut img { background: repeating-conic-gradient(#cfcfcf 0 25%, #f
 /* compare (app.js): equal boxes, or two in one box with a slider (--cut: how much of picture 1 shows) */
 #cmpDlg { width: 96vw; height: 92vh; }
 #cmpMode[hidden] { display: none; }
+/* picture sets (sets.js): Pick from 9, Compare checkpoints; the style catalog */
+.setgrid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 10px; padding-top: 12px; }
+.setgrid figure { margin: 0; display: grid; gap: 6px; min-width: 0; }
+.setpic { padding: 0; border: 0; background: var(--lb); border-radius: 12px; overflow: hidden; }
+.setpic img { display: block; width: 100%; height: min(22vh, 260px); object-fit: contain; }
+.setgrid figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.shootlist { max-height: 240px; }
+.catgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; padding-top: 12px; }
+.catgrid .empty { grid-column: 1 / -1; }
+.cattile { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.cattile.dim { opacity: .5; }
+.catpic { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 3px; padding: 0 0 9px; overflow: hidden; text-align: left; white-space: normal; border-radius: 14px; }
+.catpic b, .catpic .hint { padding: 0 10px; overflow-wrap: anywhere; }
+.catpic:hover, .cattile.on .catpic { border-color: var(--accent); }
+.cattile.on .catpic { box-shadow: 0 0 0 2px var(--ring); }
+.catimg { position: relative; display: grid; place-items: center; aspect-ratio: 3 / 4; overflow: hidden; background: var(--soft); }
+.catimg img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.catgone { font-size: 13px; color: var(--muted); }
+.cattile .row { flex-wrap: wrap; }
+.cattile .mini { min-width: 0; white-space: normal; }
 .cmpgrid { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); gap: 10px; padding-top: 12px; }
 .cmpgrid figure { margin: 0; display: grid; gap: 6px; min-width: 0; }
 .cmpgrid img, .cmpbox { width: 100%; height: min(60vh, 900px); object-fit: contain; background: var(--lb); border-radius: 12px; }

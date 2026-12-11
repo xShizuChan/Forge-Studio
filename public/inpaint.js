@@ -182,12 +182,14 @@ function setup() {
     await setImage(url, true); // a new picture: its undo steps start empty
     ctxM.drawImage(m, 0, 0); ctxS.drawImage(s, 0, 0); changed();
   }
+  let pending = false; // a change takes a moment (decode, redraw): a second click meanwhile is ignored, not turned twice
+  const alone = fn => async (...a) => { if (pending) return; pending = true; try { return await fn(...a); } finally { pending = false; } };
   const needImage = () => img || (toast('Add a start image first: drop, paste or choose one'), false);
-  async function turn(q) { // q: 1 = right, -1 = left
+  const turn = alone(async q => { // q: 1 = right, -1 = left
     if (!needImage()) return; const { w, h } = img, [W, H] = turned(w, h, 1);
     await change(W, H, x => q > 0 ? (x.translate(h, 0), x.rotate(Math.PI / 2)) : (x.translate(0, w), x.rotate(-Math.PI / 2))); toast('Rotated');
-  }
-  async function flip() { if (!needImage()) return; const { w, h } = img; await change(w, h, x => { x.translate(w, 0); x.scale(-1, 1); }); toast('Flipped'); }
+  });
+  const flip = alone(async () => { if (!needImage()) return; const { w, h } = img; await change(w, h, x => { x.translate(w, 0); x.scale(-1, 1); }); toast('Flipped'); });
   $('#ipTurnL').onclick = () => turn(-1); $('#ipTurnR').onclick = () => turn(1); $('#ipFlip').onclick = flip;
   $('#ipOrig').onclick = async () => { if (!orig) return; await setImage(orig, true); toast('The start image is back as it was'); };
   // Crop: one drag sets the box (ponytail: no handles to fine-tune it; drag again). It must hear the pointer before the paint code
@@ -199,6 +201,7 @@ function setup() {
     Object.assign(cropBox.style, { left: cbox.x + 'px', top: cbox.y + 'px', width: cbox.w + 'px', height: cbox.h + 'px', outlineWidth: Math.max(1, 2 / z) + 'px' });
   }
   function openCrop() {
+    if (mode === 'txt2img') return toast('Switch to Image → Image, Inpaint or Video first: Text → Image has no start image');
     if (!needImage()) return;
     cropping = true; cbox = null; $('#ipCropBar').hidden = false; view.classList.add('cropping'); drawCrop();
   }
@@ -210,14 +213,14 @@ function setup() {
   view.addEventListener('pointermove', e => { if (cdrag?.id === e.pointerId) { cbox = cropRect(cdrag.at, toImg(e), img.w, img.h, cropRatio()); drawCrop(); } });
   const cend = e => { if (cdrag?.id === e.pointerId) cdrag = null; };
   view.addEventListener('pointerup', cend); view.addEventListener('pointercancel', cend);
-  async function doCrop() {
+  const doCrop = alone(async () => {
     if (!cbox) return toast('Drag over the part to keep first (at least 64 × 64)');
     const r = cbox; endCrop(); await change(r.w, r.h, x => x.translate(-r.x, -r.y)); toast(`Cropped to ${r.w} × ${r.h}`);
-  }
+  });
   $('#ipCrop').onclick = () => cropping ? endCrop() : openCrop();
   $('#ipCropGo').onclick = doCrop; $('#ipCropNo').onclick = endCrop;
   addEventListener('keydown', e => {
-    if (!cropping || $('dialog[open]') || !$('#create').classList.contains('on')) return;
+    if (!cropping || $('#ipCropBar').hidden || $('dialog[open]') || !$('#create').classList.contains('on')) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endCrop(); }
     else if (e.key === 'Enter' && !e.ctrlKey && !e.target.closest?.('button, a, input:not([type=checkbox]), textarea, select')) { e.preventDefault(); e.stopPropagation(); doCrop(); }
   }, true);
@@ -362,5 +365,5 @@ function setup() {
     { name: 'Rotate the start image right', hint: 'Image → Image, Inpaint, Video', keys: 'turn', run: () => turn(1) },
     { name: 'Rotate the start image left', hint: 'Image → Image, Inpaint, Video', keys: 'turn', run: () => turn(-1) },
     { name: 'Flip the start image', hint: 'Image → Image, Inpaint, Video', keys: 'mirror', run: flip });
-  window.Inpaint = { has: () => !!img, image: () => img, read, setImage, fields, workSize, resultSize, fit: () => requestAnimationFrame(fit), openExpand };
+  window.Inpaint = { has: () => !!img, image: () => img, read, setImage, fields, workSize, resultSize, fit: () => { if (mode === 'txt2img') endCrop(); requestAnimationFrame(fit); }, openExpand }; // app.js calls fit() on every mode change: Text → Image ends a crop
 }

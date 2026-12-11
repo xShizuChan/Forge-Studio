@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
+import { setOver, nineSeeds, shootoutForm, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES } from './public/emote.js';
 import { markBox, stampSpec } from './public/mark.js';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, planMerge, renameFiles, sameFile } from './models.mjs';
@@ -1273,6 +1274,7 @@ console.log('ok');
   // emotes: the box of the see-through-free pixels, and where the part goes in the square
   const px = new Uint8ClampedArray(10 * 10 * 4); for (let y = 3; y < 6; y++) for (let x = 4; x < 6; x++) px[(y * 10 + x) * 4 + 3] = 255;
   assert.deepEqual(alphaBox(px, 10, 10), { x: 4, y: 3, w: 2, h: 3 }); assert.equal(alphaBox(new Uint8ClampedArray(400), 10, 10), null);
+  assert.equal(alphaBox(new Uint8ClampedArray(400).fill(255), 10, 10), null); // review fix: an opaque picture has no cut-out part
   px[3] = 8; assert.deepEqual(alphaBox(px, 10, 10), { x: 4, y: 3, w: 2, h: 3 }); // alpha at the limit (8) does not count
   assert.deepEqual(fitBox(200, 100, 128, 10), { x: 13, y: 38, w: 102, h: 51 }); assert.deepEqual(fitBox(100, 200, 128, 0), { x: 32, y: 0, w: 64, h: 128 });
   assert.deepEqual(EMOTES.map(e => e[0]), ['Discord emote', 'Discord sticker', 'Twitch emote', 'Twitch badge']); assert.deepEqual(EMOTES[0].slice(1), [[128], 256e3]);
@@ -1288,9 +1290,56 @@ console.log('ok');
       const j = fs.readFileSync(jpg), body = Buffer.concat([Buffer.from('Exif\0\0'), Buffer.from('parameters: secret prompt 123, Seed: 9')]), len = Buffer.alloc(2); len.writeUInt16BE(body.length + 2);
       const withExif = path.join(dir, 'pic.png'); fs.writeFileSync(withExif, Buffer.concat([j.subarray(0, 2), Buffer.from([0xff, 0xe1]), len, body, j.subarray(2)]));
       assert.ok(fs.readFileSync(withExif).includes('secret prompt')); assert.equal(imageType(fs.readFileSync(withExif)), 'jpg');
-      const out = await cleanStill(withExif, dir); assert.equal(imageType(out.bytes), 'png'); assert.equal(out.ext, '.png'); assert.ok(!out.bytes.includes('secret') && !out.bytes.includes('Seed:'));
-      assert.deepEqual(pngParts(out.bytes).filter(c => ['tEXt', 'zTXt', 'iTXt', 'eXIf'].includes(c.type)), []);
+      // review fix: re-encoded in its own format (a PNG of a big JPEG could pass Discord's 10 MB limit), settings gone
+      const out = await cleanStill(withExif, dir); assert.equal(imageType(out.bytes), 'jpg'); assert.equal(out.ext, '.jpg'); assert.ok(!out.bytes.includes('secret') && !out.bytes.includes('Seed:')); assert.ok(out.bytes.length < j.length * 2);
+      const webp = path.join(dir, 't.webp'), w = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', jpg, webp], { windowsHide: true });
+      if (!w.error && w.status === 0) { const ow = await cleanStill(webp, dir); assert.equal(imageType(ow.bytes), 'webp'); assert.equal(ow.ext, '.webp'); }
     } else console.log('(no ffmpeg here: the JPEG re-encode check was skipped)');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); } }
   console.log('batch 2 ok');
+}
+
+{ // batch 3: picture sets (Pick from 9, Compare checkpoints, previews, the style catalog)
+  // a set is over when none of its jobs runs or waits; a stopped job with no picture counts as over
+  const cells = [{ jobId: 1 }, { jobId: 2 }, { jobId: 3 }];
+  assert.equal(setOver(cells, null, []), true);
+  assert.equal(setOver(cells, null, [3]), false); // one still waits
+  assert.equal(setOver(cells, 2, []), false); // one runs
+  assert.equal(setOver(cells, 7, [8, 9]), true); // other jobs: this set has stopped or been cleared
+  assert.equal(setOver([{ jobId: 1, entry: {} }, { jobId: 2 }], null, []), true); // job 2 was stopped: no entry, still over
+  // Pick from 9: a set seed gives that seed and the next eight; no seed gives nine different numbers
+  assert.deepEqual(nineSeeds(5), [5, 6, 7, 8, 9, 10, 11, 12, 13]); assert.deepEqual(nineSeeds(0), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  for (const bad of [-1, undefined, NaN, '']) { const n = nineSeeds(bad, () => 0.5); assert.equal(new Set(n).size, 9); assert.ok(n.every(x => Number.isInteger(x) && x >= 0 && x < 2 ** 32)); } // a rand that repeats still gives nine
+  let r = 0; const seq = nineSeeds(-1, () => [0.1, 0.2, 0.1, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9][r++ % 10]); assert.equal(seq.length, 9); assert.equal(new Set(seq).size, 9);
+  // Compare checkpoints: same type changes the checkpoint only; another type takes the type's saved defaults, never size or checkpoint
+  const form = { arch: 'xl', checkpoint: 'a.safetensors', steps: 30, width: 832 }, defaults = { arch: 'anima', checkpoint: 'x.safetensors', modules: ['ae.safetensors', 'qwen.safetensors'], sampler: 'ER SDE', scheduler: 'simple', steps: 25, cfg: 4, shift: 3, width: 1024, height: 1024 };
+  assert.deepEqual(shootoutForm(form, 'b.safetensors', 'xl', { steps: 99 }), { checkpoint: 'b.safetensors' });
+  assert.deepEqual(shootoutForm(form, 'b.safetensors', '', { steps: 99 }), { checkpoint: 'b.safetensors' }); // type not known: as the form's
+  assert.deepEqual(shootoutForm(form, 'anima.safetensors', 'anima', defaults), { checkpoint: 'anima.safetensors', arch: 'anima', modules: ['ae.safetensors', 'qwen.safetensors'], sampler: 'ER SDE', scheduler: 'simple', steps: 25, cfg: 4, shift: 3 });
+  assert.ok(!('width' in shootoutForm(form, 'anima.safetensors', 'anima', defaults)) && !('height' in shootoutForm(form, 'anima.safetensors', 'anima', defaults)));
+  assert.deepEqual(shootoutForm(form, 'anima.safetensors', 'anima', defaults, { steps: 40, clipSkip: 2, junk: 1 }), { checkpoint: 'anima.safetensors', arch: 'anima', modules: ['ae.safetensors', 'qwen.safetensors'], sampler: 'ER SDE', scheduler: 'simple', steps: 40, cfg: 4, shift: 3, clipSkip: 2 }); // memory wins over the defaults
+  assert.deepEqual(shootoutForm(form, 'b.safetensors', 'xl', {}, { sampler: 'Euler a', cfg: 0 }), { checkpoint: 'b.safetensors', sampler: 'Euler a', cfg: 0 });
+  // LoRA previews: the tag at its weight, six trigger words at most, then the test prompt
+  assert.equal(previewPrompt('mika', 0.8, 'mika, pink hair', '1girl'), '<lora:mika:0.8>, mika, pink hair, 1girl');
+  assert.equal(previewPrompt('mika', 1, 'a, b\nc, d, e, f, g, h', ' 1girl, '), '<lora:mika:1>, a, b, c, d, e, f, 1girl');
+  assert.equal(previewPrompt('mika', 1, '', ''), '<lora:mika:1>');
+  const lor = [{ name: 'a', preview: '' }, { name: 'b', preview: 'b.png' }, { name: 'c' }, { name: 'd' }];
+  assert.deepEqual(needPreview(lor, it => it.name !== 'd').map(x => x.name), ['a', 'c']); assert.deepEqual(needPreview([], () => true), []);
+  assert.equal(withoutLoras('<lora:a:0.8>, 1girl, <lora:b:1>, smile'), '1girl, smile'); assert.equal(withoutLoras('1girl, <lora:a:1>'), '1girl'); assert.equal(withoutLoras('<lora:a:1>'), ''); assert.equal(withoutLoras('1girl'), '1girl');
+  // style catalog: the same kind, name and type is replaced and goes first; 500 at most
+  const it = (name, arch = 'xl', kind = 'tag', n = 1) => ({ id: 'i' + name + n, kind, name, add: name, arch, file: 'f' + n, time: 't' + n });
+  let list = catalogPut([], it('by x', 'xl', 'tag', 1)); list = catalogPut(list, it('by y', 'xl', 'tag', 2)); list = catalogPut(list, it('by x', 'xl', 'tag', 3));
+  assert.deepEqual(list.map(x => [x.name, x.file]), [['by x', 'f3'], ['by y', 'f2']]);
+  assert.equal(catalogPut(list, it('BY X', 'xl', 'tag', 4)).length, 2); // case does not matter
+  assert.equal(catalogPut(list, it('by x', 'anima', 'tag', 5)).length, 3); assert.equal(catalogPut(list, it('by x', 'xl', 'lora', 6)).length, 3); // another type, another kind
+  let big = []; for (let i = 0; i < CATALOG_MAX + 20; i++) big = catalogPut(big, it('s' + i, 'xl', 'tag', i));
+  assert.equal(big.length, CATALOG_MAX); assert.equal(big[0].name, 's' + (CATALOG_MAX + 19)); assert.ok(!big.some(x => x.name === 's0'));
+  assert.equal(styleText('tag', '  by greg rutkowski, oil painting '), 'by greg rutkowski, oil painting');
+  assert.equal(styleText('lora', 'mika', 0.8, 'mika, pink hair'), '<lora:mika:0.8>, mika, pink hair'); assert.equal(styleText('lora', 'mika', 1, ''), '<lora:mika:1>');
+  // the data file's catalog: restored from a backup as a list, 500 at most; anything else becomes an empty list
+  const cur = { history: [], rev: {}, albums: [], presets: [], prompts: [], characters: [], catalog: [{ id: 'old' }], settings: { saveFolder: 'C:\\Now' } }, bk = { presets: [], prompts: [], settings: { saveFolder: 'C:\\Now' } };
+  assert.deepEqual(restoreData(cur, bk).catalog, [{ id: 'old' }]); // a backup from before the catalog leaves it alone
+  assert.deepEqual(restoreData(cur, { ...bk, catalog: [{ id: 'new' }] }).catalog, [{ id: 'new' }]);
+  assert.deepEqual(restoreData(cur, { ...bk, catalog: { id: 'x' } }).catalog, []); assert.equal(restoreData(cur, { ...bk, catalog: Array(600).fill({ id: 'z' }) }).catalog.length, 500);
+  console.log('batch 3 ok');
 }

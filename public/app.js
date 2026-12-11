@@ -14,7 +14,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const dur = ms => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 const fileName = f => f.split(/[\\/]/).pop();
 
-let D = { settings: {}, presets: [], prompts: [], history: [], modelTags: {}, folders: { presets: [], prompts: [] }, characters: [], loraPrefs: {}, ckptSettings: {} }; // studio-data.json
+let D = { settings: {}, presets: [], prompts: [], history: [], modelTags: {}, folders: { presets: [], prompts: [] }, characters: [], loraPrefs: {}, ckptSettings: {}, catalog: [] }; // studio-data.json
 // from Forge (net: sidecar .json + preview per model file; cats: what each model file is for; both from server.mjs)
 let lists = { modules: [], models: [], loras: [], ups: [], net: {}, cats: {} }; // ups: Forge's upscaler names (Upscale)
 let forgeOpts = {};               // Forge's settings: holds its per-model-type presets (anima_t2i_step, forge_checkpoint_anima, …)
@@ -70,7 +70,7 @@ async function tookScan(scan) {
   if (Date.now() - Date.parse(scan.at) < 6e5) toast(`${plural(scan.added, 'picture')} with settings found in your save folder: added to the gallery. Type "imported" in the Gallery search to see only them.`);
 }
 function takeData(d) {
-  for (const k of ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'ckptSettings', 'manga', 'albums', 'rev', 'boot']) D[k] = d[k];
+  for (const k of ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'ckptSettings', 'catalog', 'manga', 'albums', 'rev', 'boot']) D[k] = d[k];
   setIncog(d.incognito); applyBackground();
   if (selPreset >= D.presets.length) selPreset = null; if (selPrompt >= D.prompts.length) selPrompt = null;
   renderPresets(); renderPrompts(); window.Cards?.render(); syncAutoSave(); window.Poses?.refresh?.(); window.Manga?.refresh(); drawModelLists();
@@ -1057,7 +1057,7 @@ function renderNet() {
   for (const it of found) counts[it.cat.arch] = (counts[it.cat.arch] || 0) + 1;
   if (netCat !== 'all' && !(netCat === 'new' ? nNew : netCat === 'fav' ? nFav : counts[netCat])) netCat = 'all';
   $$('#netTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === netTab));
-  $('#netWeight').parentElement.hidden = netTab !== 'lora';
+  $('#netWeight').parentElement.hidden = $('#netMakePv').hidden = netTab !== 'lora';
   // chips: every type with files here, by name; Needs sorting last
   const types = Object.keys(counts).filter(Boolean).sort((a, b) => archLabel(a).localeCompare(archLabel(b)));
   $('#netCats').innerHTML = (!catsKnown() && !nFav) || !found.length ? '' : [['all', 'All', found.length], ...(nFav ? [['fav', 'Favorites', nFav]] : []), ...types.map(a => [a, archLabel(a), counts[a]]), ...(counts[''] ? [['', 'Needs sorting', counts['']]] : []), ...(nNew ? [['new', 'New versions', nNew]] : [])]
@@ -1241,7 +1241,7 @@ async function run(job) {
         if (isVid(en) && !stopReq) window.Video.done(en.secs);
       }
       if (fix) break; // job.done stays: this picture is made again once Forge is back
-      if (!stopReq) { job.onDone?.(entries, job); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
+      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
     }
     if (fix) { // the job waits at the front; the queue goes on when Forge is back (setForge → pump)
       msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);
@@ -1287,6 +1287,7 @@ function syncDock() {
   if ($('#queuePop').matches(':popover-open')) { drawQueue(); placePop($('#queuePop'), qb, true); }
   window.Cards?.tick(); // cards.js: a sheet whose cells are all done is put together; one with a lost cell is dropped
   tickTests(); // a LoRA weight test that is done opens in Compare
+  window.Sets?.tick(); // sets.js: a set of pictures (Pick from 9, Compare checkpoints, previews, styles) whose jobs are all over
 }
 function drawQueue() {
   const rows = [...(running ? [running] : []), ...queue];
@@ -1505,7 +1506,7 @@ function tickTests() {
     else toast(`Weight test of ${t.name} stopped: ${plural(made.length, 'picture')} made`, 'bad');
   }
 }
-addEventListener('close', () => setTimeout(tickTests), true);
+addEventListener('close', () => setTimeout(() => { tickTests(); window.Sets?.tick(); }), true);
 $('#draft').checked = store.get('draft') === '1';
 $('#draft').onchange = e => {
   store.set('draft', e.target.checked ? '1' : '0');

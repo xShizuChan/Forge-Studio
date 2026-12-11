@@ -43,7 +43,7 @@
 /* Color-coded: quiet surfaces, and one hue per kind of thing (--c-*). Whatever carries data-tint="name" or data-sec="name"
    takes that hue as its accent, so its header, switch, focus ring and selected items all show it. Legend: theme popover. */
 [data-palette="coded"] { --h: 285; --cs: .5;
-  --c-create: 350; --c-gallery: 300; --c-pnginfo: 190; --c-cutout: 160; --c-merge: 110; --c-manga: 270; --c-civitai: 245; --c-danbooru: 215; --c-extbrowse: 30; --c-learn: 140; --c-settings: 75;          /* the tabs */
+  --c-create: 350; --c-gallery: 300; --c-pnginfo: 190; --c-cutout: 160; --c-merge: 110; --c-manga: 270; --c-train: 20; --c-civitai: 245; --c-danbooru: 215; --c-extbrowse: 30; --c-learn: 140; --c-settings: 75;          /* the tabs */
   --c-txt2img: 270; --c-img2img: 152; --c-inpaint: 57; --c-video: 222; --c-prompt: 350; --c-negative: 25; /* modes, prompt, negative */
   --c-model: 304; --c-sampling: 247; --c-size: 190; --c-seed: 76; --c-hires: 323; --c-refiner: 266;  /* settings sections */
   --c-adetailer: 19; --c-detaildaemon: 133; --c-controlnet: 209; --c-couple: 342; --c-dynprompts: 95; --c-script: 228;
@@ -125,6 +125,7 @@
 [data-palette="coded"] [data-tint="cutout"] { --h: var(--c-cutout); }
 [data-palette="coded"] [data-tint="merge"] { --h: var(--c-merge); }
 [data-palette="coded"] [data-tint="manga"] { --h: var(--c-manga); }
+[data-palette="coded"] [data-tint="train"] { --h: var(--c-train); }
 [data-palette="coded"] [data-tint="settings"] { --h: var(--c-settings); }
 [data-palette="coded"] [data-tint="txt2img"] { --h: var(--c-txt2img); }
 [data-palette="coded"] :is([data-tint="img2img"], [data-tint="i2i"], [data-sec="i2i"]) { --h: var(--c-img2img); }
@@ -994,6 +995,8 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 .mgbar i { display: block; height: 100%; width: 0; background: var(--busy); transition: width .4s; }
 #mgProg.bad .mgbar i { background: var(--bad); }
 #mgProg.bad .hint { color: var(--bad); }
+#trProg.bad .mgbar i { background: var(--bad); }
+#trProg.bad .hint { color: var(--bad); }
 /* ---------- Manga (manga.js) ---------- */
 .mkwrap { display: grid; grid-template-columns: 236px minmax(0, 1fr) 292px; gap: 14px; height: calc(100vh - var(--top) - 16px); min-height: 540px; }
 .mkside, .mkinsp { overflow: auto; scrollbar-width: thin; min-height: 0; }

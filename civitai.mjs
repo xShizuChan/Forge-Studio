@@ -73,9 +73,10 @@ export function sdVersion(base = '') {
 }
 // Pictures CivitAI rates PG or PG-13 (nsfwLevel 1 and 2) count as SFW, like CivitAI's own SFW filter.
 export const isMature = img => (+img?.nsfwLevel || 0) > 2;
-// The Pictures feed gives nsfwLevel as a word: CivitAI's levels as numbers. Anything unknown counts as mature (32).
+// The Pictures feed gives nsfwLevel as a word: CivitAI's levels as numbers. Anything unknown counts as mature (32), also 0 (not rated
+// yet) and any number that is not one of CivitAI's levels.
 const LEVELS = { None: 1, Soft: 2, Mature: 4, X: 8, XXX: 16 };
-export const nsfwNum = v => typeof v === 'number' && Number.isFinite(v) ? v : Object.hasOwn(LEVELS, v) ? LEVELS[v] : 32;
+export const nsfwNum = v => [1, 2, 4, 8, 16, 32].includes(v) ? v : Object.hasOwn(LEVELS, v) ? LEVELS[v] : 32;
 // One feed picture as the page needs it; null for videos and anything not on CivitAI's own hosts. meta without the ComfyUI
 // workflow copies (big, and nothing here reads them).
 export function slimPic(i) {
@@ -111,14 +112,24 @@ async function getJson(u, key) {
   if (res.statusCode >= 400 || !j) throw Object.assign(new Error(res.statusCode === 401 ? 'CivitAI says the API key is wrong or missing' : `CivitAI ${res.statusCode}: ${(j?.error?.message || j?.error || text).toString().slice(0, 200)}`), { status: res.statusCode });
   return j;
 }
-const cache = new Map(); // url -> { at, data }: CivitAI's own edge cache is 5 minutes, so 3 here is plenty
-async function cached(u, ttl = 180e3) {
-  const c = cache.get(u); if (c && Date.now() - c.at < ttl) return c.data;
-  const data = await getJson(u); // browsing is anonymous: no key, so nothing personal is cached
-  cache.set(u, { at: Date.now(), data });
-  if (cache.size > 200) cache.delete(cache.keys().next().value);
-  return data;
+// Answers kept for a while: url -> { until, data }. CivitAI's own edge cache is 5 minutes, so 3 here is plenty. Expired answers
+// go at the next call (not only when there are more than max). shape: what is kept of the answer (the Pictures feed keeps its
+// slimmed pages, never the ComfyUI workflows inside). load: for tests.
+export function ttlCache(load, max = 200) {
+  const cache = new Map();
+  return async (u, ttl = 180e3, shape = x => x) => {
+    const now = Date.now();
+    for (const [k, c] of cache) if (c.until <= now) cache.delete(k);
+    const c = cache.get(u); if (c) return c.data;
+    const data = shape(await load(u)); // browsing is anonymous: no key, so nothing personal is cached
+    cache.set(u, { until: Date.now() + ttl, data });
+    if (cache.size > max) cache.delete(cache.keys().next().value);
+    return data;
+  };
 }
+const cached = ttlCache(u => getJson(u));
+// One feed page as kept: its pictures slimmed (slimPic) and the next page's cursor.
+export const slimPage = r => ({ items: (r?.items || []).map(slimPic).filter(Boolean), next: r?.metadata?.nextCursor || null });
 
 // ---------- new versions of the user's own models (pure: test.mjs stubs ask and hash) ----------
 // The newest version after haveId with the same base model, not early access; null when haveId isn't listed (removed).
@@ -407,8 +418,8 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       for (const [k, val] of url.searchParams) if (PIC_PARAMS[k] && val) q.set(k, val.trim().slice(0, 200));
       const items = []; let next = null;
       for (let i = 0; i < 3; i++) { // a page can come back thin (videos, mature ones left out): the next page too, until there is something to show
-        const r = await cached(`${API}images?${q}`);
-        items.push(...(r.items || []).map(slimPic).filter(x => x && (mature || !isMature(x)))); next = r.metadata?.nextCursor || null;
+        const r = await cached(`${API}images?${q}`, 180e3, slimPage);
+        items.push(...r.items.filter(x => mature || !isMature(x))); next = r.next;
         if (!next || items.length >= 12) break;
         q.set('cursor', next);
       }

@@ -38,9 +38,10 @@ function splitTop(s) {
 }
 // The model's answer as a prompt: thinking, code fences, wrapping quotes and a "Here is…:" line go. Tags: one comma list, lower
 // case, underscores to spaces (short or letterless ones such as ^_^ stay), no repeats, no part over six words, 40 at most.
-// Sentences: one paragraph, 1,200 characters at most. '' when nothing usable is left.
+// Sentences: one paragraph, 1,200 characters at most. '' when nothing usable is left. <lora:…>, <lyco:…>, <hypernet:…> go.
 export function cleanAnswer(text, style) {
   let t = String(text || '').replace(/<think>[\s\S]*?(<\/think>|$)/gi, '').replace(/```[\w-]*/g, '').trim();
+  t = t.replace(/<\s*(?:lora|lyco|hypernet)\s*:[^>\n]*>?/gi, ''); // LoRA tags the model made up: only the user's own come back (helper.js restore)
   t = t.replace(/^(?:here(?: is|'s|’s)|sure|okay|certainly)\b[^:\n]{0,80}:\s*/i, '').replace(/^(?:positive )?prompt:\s*/i, '').trim();
   const unquote = s => s.replace(/^["“”'`*\s]+|["“”'`*\s]+$/g, '');
   t = unquote(t);
@@ -125,7 +126,7 @@ export function setup({ settings, localAppData = process.env.LOCALAPPDATA || '' 
     return s;
   }
   function pull(model) {
-    if (!modelOk(model)) throw no('That is not a model name', 400);
+    if (!modelOk(model) || !MODELS.includes(model)) throw no('Studio downloads only the models it offers', 400); // the page lists MODELS only
     return begin('pull', `Downloading ${model}…`, async j => {
       const ctl = new AbortController(); j.stop = () => ctl.abort();
       const res = await fetch(HOST + '/api/pull', { method: 'POST', redirect: 'error', body: JSON.stringify({ model, name: model, stream: true }), signal: ctl.signal })

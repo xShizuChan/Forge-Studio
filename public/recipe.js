@@ -5,4 +5,18 @@ export const STEPS = [['recFace', 'face', 'Fix face'], ['recHands', 'hands', 'Fi
 export const recipeSteps = f => STEPS.filter(([k]) => f?.[k]).map(([, s]) => s);
 export const recipeLabel = f => STEPS.filter(([k]) => f?.[k]).map(([, , l]) => l).join(' → ');
 
-if (globalThis.document) window.Recipe = { steps: recipeSteps, label: recipeLabel };
+
+// The saved queue (app.js qSync, server.mjs /studio/queue): what of a waiting job goes to Studio's queue folder. Its onDone follow-up
+// is a closure and can't be written: a job that needs one is marked pageOnly (weight tests, sheets, upscales, cutouts, fixes), and
+// Manga's panels are known by their kind. → the job without onDone, or null when it stays in this page only.
+// ponytail: upscale, cutout and fix jobs are not kept; turn their follow-ups into named steps if that is missed
+export const jobForDisk = j => { if (!j || j.pageOnly || j.kind === 'manga') return null; const { onDone, ...rest } = j; return rest; };
+// "Start at": ms from now until the clock next shows hh:mm (today if it is still to come, else tomorrow). null: not a time.
+export function dueAt(hhmm, now = new Date()) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm || ''); if (!m) return null;
+  const t = new Date(now); t.setHours(+m[1], +m[2], 0, 0);
+  if (t <= now) t.setDate(t.getDate() + 1);
+  return t - now;
+}
+
+if (globalThis.document) window.Recipe = { steps: recipeSteps, label: recipeLabel, jobForDisk, dueAt };

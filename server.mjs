@@ -11,8 +11,9 @@ import { once } from 'node:events';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { setup as civitaiSetup } from './civitai.mjs';
-import { setup as picsSetup } from './picindex.mjs';
+import { setup as picsSetup, DATASET_MARK } from './picindex.mjs';
 import { setup as ollamaSetup } from './ollama.mjs';
+import { setup as trainSetup } from './train.mjs';
 import { route as danbooru } from './danbooru.mjs';
 import { scan as scanModels, planRename, planDelete, planMerge, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
@@ -1050,11 +1051,9 @@ export async function pngHead(buf) { // its settings text and size, from the fir
   const infotext = (await pngChunks(buf)).parameters;
   return infotext ? { infotext, w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) } : null;
 }
-// A folder of training pictures: a picture with a caption .txt of the same name (001.png + 001.txt). entries: Dirent-like { name, isFile() }.
-export function datasetDir(entries) {
-  const names = new Set(entries.filter(e => e.isFile()).map(e => e.name.toLowerCase()));
-  return [...names].some(n => /\.(png|jpe?g|webp)$/.test(n) && names.has(n.replace(/\.[^.]+$/, '.txt')));
-}
+// A LoRA dataset Studio made: its marker file (DATASET_MARK, written by picindex.mjs makeDataset). Only the marker counts: Forge's
+// "write infotext to a text file" puts a .txt beside every picture, so pictures with captions alone say nothing. entries: Dirent-like.
+export const datasetDir = entries => entries.some(e => e.isFile() && e.name.toLowerCase() === DATASET_MARK);
 export const importOk = (f, root = ROOT) => localPath(f) && !sameDir(root, f) && !within(root, f);
 const IMPORT_MAX = 5000, IMPORT_NAMES = 50000, IMPORT_DEPTH = 6;
 let importing = false;
@@ -1081,7 +1080,7 @@ async function importFolder({ folder, dry, auto = false, skip = null }) {
     const walk = async (d, depth) => {
       let list = []; try { list = await fs.promises.readdir(d, { withFileTypes: true }); } catch {}
       list.sort((a, b) => b.name.localeCompare(a.name)); // Forge's dated folders and numbered files: newest first, so the cap keeps the new ones
-      if (datasetDir(list)) return; // a LoRA dataset (pictures with caption .txt files): copies, not gallery pictures
+      if (datasetDir(list)) return; // a LoRA dataset Studio made (its marker file): copies, not gallery pictures
       for (const e of list) {
         if (more) return;
         if (e.isSymbolicLink()) continue; // links and junctions (Windows reports a junction as a link)
@@ -1433,7 +1432,7 @@ const forPage = () => ({ ...data, settings: pageSettings(data.settings), ffmpeg:
 // One merge at a time. While it runs, renaming is set: the files being read are not renamed or deleted, and no picture starts
 // (the merge needs the memory). The result is written as .part and renamed when done, so a stopped merge leaves nothing behind.
 let merge = null; // { p (null once ended), text, pct, name, out, done (the new file), error, stopped }
-function busyMsg() { return merge?.p ? 'Checkpoints are being merged: wait until that is done' : 'A model file is being renamed or deleted: try again in a moment'; }
+function busyMsg() { return merge?.p ? 'Checkpoints are being merged: wait until that is done' : train.busy() ? 'A LoRA is being trained: wait until it is done, or stop it in the Train tab' : 'A model file is being renamed or deleted: try again in a moment'; }
 const mergeState = () => merge ? { busy: !!merge.p, text: merge.text, pct: merge.pct, name: merge.name, done: merge.done, error: merge.error } : { busy: false };
 function startMerge(body) {
   const no = (msg, code = 409) => { throw Object.assign(new Error(msg), { code }); };
@@ -1741,9 +1740,76 @@ const BUSY = { error: 'A picture is being made (maybe in another tab). Wait unti
 function watchPages() { // HIDDEN only: no page open for a while → Studio was closed
   const now = Date.now();
   for (const [id, p] of pages) if (!p.live && !pageOpen(p, now)) pages.delete(id);
-  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() || !!forgePulling });
+  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() || !!forgePulling || train.busy() });
   emptySince = r.emptySince;
   if (r.due && data.settings.onClose !== 'keep') quit('its page was closed');
+}
+// ---------- the saved queue: the page runs the queue; the waiting jobs are kept here, so a reload or a restart finds them ----------
+// queue\<id>.json per job (written once) and queue\index.json = { token, page, startAt, order: [ids], done: { id: rounds started } }.
+// token: the tab that owns the jobs (kept in its sessionStorage, so a reload is the same tab); page: its PAGE_ID now. A job put while
+// incognito is on (or queued in incognito: body.priv) lives in qMem only, never on disk, and goes when incognito ends or Studio closes.
+const QDIR = path.join(ROOT, 'queue'), QINDEX = path.join(QDIR, 'index.json');
+let qIdx = { token: '', page: '', startAt: 0, order: [], done: {} };
+const qMem = new Map();
+// May the tab with this token take and change the kept jobs? Yes when none wait, when it owns them (a reload keeps the token), or
+// when the owner's page is gone (alive(page): that page is open). Then it becomes the owner. Two tabs never run the same jobs.
+export const queueFor = (q, token, alive) => !q.order.length || !q.token || q.token === token || !alive(q.page);
+const qFile = id => path.join(QDIR, id + '.json');
+function qSave() {
+  if (!qIdx.order.length && !fs.existsSync(QDIR)) return; // nothing ever kept: no folder
+  const out = { ...qIdx, order: qIdx.order.filter(id => !qMem.has(id)), done: Object.fromEntries(Object.entries(qIdx.done).filter(([id]) => !qMem.has(+id))) };
+  try { fs.mkdirSync(QDIR, { recursive: true }); fs.writeFileSync(QINDEX + '.tmp', JSON.stringify(out)); fs.renameSync(QINDEX + '.tmp', QINDEX); }
+  catch (e) { console.error('Could not write the queue:', e.message); }
+}
+function qDrop(ids) {
+  for (const id of ids) { if (!qMem.delete(id)) rm(qFile(id)); delete qIdx.done[id]; }
+  qIdx.order = qIdx.order.filter(id => !ids.includes(id));
+}
+function qLoad() { // at start: the index, and nothing in the folder that it does not name
+  try {
+    const j = JSON.parse(fs.readFileSync(QINDEX, 'utf8'));
+    if (Array.isArray(j?.order)) qIdx = { token: String(j.token || ''), page: '', startAt: +j.startAt || 0, order: j.order.filter(Number.isSafeInteger),
+      done: j.done && typeof j.done === 'object' && !Array.isArray(j.done) ? j.done : {} };
+  } catch {}
+  let names = []; try { names = fs.readdirSync(QDIR); } catch { return; }
+  const keepNames = new Set(['index.json', ...qIdx.order.map(id => id + '.json')]);
+  for (const n of names) if (!keepNames.has(n)) rm(path.join(QDIR, n));
+}
+// GET ?token=&page= → { jobs, startAt, lost } for the owner (who takes them), else { jobs: [], held: true }. POST { token, page, op, … }:
+// put { job } · order { ids } (the jobs kept, in order; any other goes) · drop { ids } · round { id, done } · clear · at { startAt }.
+function queueRoute(req, url, body) {
+  const alive = id => { const p = pages.get(id); return !!p && (p.live || pageOpen(p, Date.now())); };
+  const b = req.method === 'POST' ? JSON.parse(body || '{}') : { token: url.searchParams.get('token'), page: url.searchParams.get('page') };
+  const token = String(b.token || ''), page = String(b.page || '');
+  if (!/^[\w-]{8,64}$/.test(token) || !/^[\w-]{8,64}$/.test(page)) throw Object.assign(new Error('bad page'), { code: 400 });
+  if (!queueFor(qIdx, token, alive)) return req.method === 'POST' ? { held: true } : { jobs: [], held: true };
+  Object.assign(qIdx, { token, page });
+  if (req.method !== 'POST') {
+    const jobs = []; let lost = 0;
+    for (const id of [...qIdx.order]) {
+      let j = qMem.get(id); if (!j) try { j = JSON.parse(fs.readFileSync(qFile(id), 'utf8')); } catch {}
+      const from = j?.body?.from?.file; // a picture in unsaved\ is gone after a restart
+      if (!j || typeof j !== 'object' || (from && !(localPath(from) && fs.existsSync(from)))) { qDrop([id]); lost++; continue; }
+      jobs.push({ ...j, done: qIdx.done[id] ?? j.done ?? 0 });
+    }
+    qSave(); return { jobs, startAt: qIdx.startAt, lost };
+  }
+  const ids = v => (Array.isArray(v) ? v : []).filter(Number.isSafeInteger);
+  if (b.op === 'put') {
+    const j = b.job;
+    if (!j || typeof j !== 'object' || !Number.isSafeInteger(j.id) || j.id < 1) throw Object.assign(new Error('bad job'), { code: 400 });
+    if (!qIdx.order.includes(j.id)) {
+      if (incog || j.body?.priv === true) qMem.set(j.id, j); // the server's own incognito state decides, and the page's flag only adds to it
+      else { fs.mkdirSync(QDIR, { recursive: true }); fs.writeFileSync(qFile(j.id), JSON.stringify(j)); }
+      qIdx.order.push(j.id);
+    }
+  } else if (b.op === 'order') { const want = ids(b.ids).filter(id => qIdx.order.includes(id)); qDrop(qIdx.order.filter(id => !want.includes(id))); qIdx.order = want; }
+  else if (b.op === 'drop') qDrop(ids(b.ids));
+  else if (b.op === 'round') { if (qIdx.order.includes(b.id) && Number.isSafeInteger(b.done)) qIdx.done[b.id] = b.done; }
+  else if (b.op === 'clear') qDrop([...qIdx.order]);
+  else if (b.op === 'at') qIdx.startAt = Number.isSafeInteger(b.startAt) && b.startAt > 0 ? b.startAt : 0;
+  else throw Object.assign(new Error('Unknown action'), { code: 400 });
+  qSave(); return { ok: true };
 }
 // End Studio: a Forge it started goes too (it would anyway: Windows ends a non-detached child with its parent).
 async function quit(why, code = 0) {
@@ -1795,13 +1861,19 @@ const readBody = req => new Promise((ok, bad) => {
 // What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
 // folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
 const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'ckptSettings', 'catalog', 'manga'];
-const SERVER_ONLY = ['civitaiKey', 'discordWebhook', 'forgeOutdirs', 'exportFolder', 'datasetFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
-// guardForgeDirs; exportFolder by bulk; datasetFolder by the LoRA dataset (picindex.mjs); forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
+const SERVER_ONLY = ['civitaiKey', 'discordWebhook', 'forgeOutdirs', 'exportFolder', 'datasetFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck', 'trainerDir']; // settings the page never sets (the key is set below; the folders by
+// guardForgeDirs; exportFolder by bulk; datasetFolder by the LoRA dataset (picindex.mjs); forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge;
+// trainerDir by POST /studio/train/dir)
 // Explorer on a folder or file (an argument made here, never text from the page).
 const explorer = arg => spawn('explorer.exe', [arg], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
 const FORGE_FOLDERS = { forge: '.', ckpt: 'models/Stable-diffusion', lora: 'models/Lora', vae: 'models/VAE', te: 'models/text_encoder', controlnet: 'models/ControlNet', esrgan: 'models/ESRGAN' };
 const SAMPLE = { date: new Date(), seed: '1', preset: 'p', model: 'm' }; // to check a save folder with its [tokens] filled in
 
+// Train a LoRA (train.mjs): OneTrainer, found on this PC, never installed by Studio. While it trains, renaming is set, as for a merge:
+// no picture, upscale, merge or rename starts (the graphics card and the base checkpoint are the trainer's).
+const train = trainSetup({ root: ROOT, forgeDir, settings: () => data.settings, keepDir: dir => { keep('trainerDir', dir || undefined); saveData(); },
+  models: () => scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs()), incognito: () => !!incog,
+  busy: () => !!(making() || renaming || forgePulling || forgeCtl.busy() || civitai.busy()), hold: on => { renaming = on; }, forge, forgeUp, forgeCtl, move, explorer });
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
@@ -1918,7 +1990,7 @@ export const server = http.createServer(async (req, res) => {
       }
       if (!!b.on !== !!incog) { // switching on twice must not take the incognito settings as the ones to go back to
         if (b.on) { incog = { settings: structuredClone(data.settings) }; data.settings.autoSave = false; }
-        else { data.settings = incog.settings; incog = null; }
+        else { data.settings = incog.settings; incog = null; if (qMem.size) { qDrop([...qMem.keys()]); qSave(); } } // jobs queued in incognito go with it
         data.rev.settings = (data.rev.settings || 0) + 1; // other tabs take the settings again
       }
       return send(res, 200, forPage());
@@ -2061,6 +2133,11 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());
     // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path
     if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs()));
+    if (url.pathname === '/studio/queue') return send(res, 200, queueRoute(req, url, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '')); // the saved queue (app.js qSync)
+    if (url.pathname === '/studio/train' || url.pathname.startsWith('/studio/train/')) { // Train a LoRA (train.mjs, OneTrainer)
+      const out = await train(url, req, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '');
+      return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
+    }
     if (url.pathname === '/studio/merge' && req.method === 'GET') return send(res, 200, mergeState()); // the Merge tab asks every second while one runs
     if (url.pathname === '/studio/merge' && req.method === 'POST') { // { a, b, c, method, m, name, meta } starts one; { op: 'stop' } ends it
       const b = JSON.parse(await readBody(req)); if (b.op === 'stop') return send(res, 200, stopMerge());
@@ -2119,7 +2196,7 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // A Forge that Studio started goes with it (Windows would end it anyway: it is Studio's child).
   for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} wipeIncog(); pics.flush(); process.exit(0); });
   server.listen(PORT, '127.0.0.1', () => {
-    clearUnsaved();
+    clearUnsaved(); qLoad();
     console.log(`Forge Studio: ${page}  (Forge: ${FORGE.origin})`);
     openPage();
     scanSaveFolder(); // pictures already in the save folder

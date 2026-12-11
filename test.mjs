@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES } from './public/emote.js';
@@ -22,7 +22,7 @@ import { tagsToText, isMature as dbMature } from './public/danbooru.js';
 import { repoFrom } from './extinstall.mjs';
 import { filterExts, toggled, groupExts } from './public/extbrowse.js';
 import { lastTags, rankRelated } from './public/suggest.js';
-import { recipeSteps, recipeLabel } from './public/recipe.js';
+import { recipeSteps, recipeLabel, jobForDisk, dueAt } from './public/recipe.js';
 import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords } from './public/modelnotes.js';
 import { notesFrom } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
@@ -43,8 +43,10 @@ import { setup as picsSetup, TAG_WAIT } from './picindex.mjs';
 import { setup as ollamaSetup, modelOk, cleanAnswer, slotsKept, ollamaPrompt, MODELS } from './ollama.mjs';
 import { helperStyle, protect, restore } from './public/helper.js';
 import { surprise, swapSurprise, OUTFITS, SCENES, LOOKS } from './public/surprise.js';
-import { metaToInfotext, picResources, fixLoraNames } from './public/civitai.js';
-import { nsfwNum, slimPic } from './civitai.mjs';
+import { metaToInfotext, metaParts, picResources, fixLoraNames } from './public/civitai.js';
+import { nsfwNum, slimPic, ttlCache, slimPage } from './civitai.mjs';
+import { PRESETS, trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps } from './train.mjs';
+import { trainProgressText } from './public/train.js';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
 assert.equal(fillTokens('[date] [time] [seed]', t), '2026-11-29 09-05-07 42');
@@ -1449,7 +1451,7 @@ console.log('ok');
     let v = await call(r, 'POST', 'dataset', { files, folder: ds, trigger: 'mika', drop: ['long_hair'] });
     for (let i = 0; v.busy && i < 100; i++) { await new Promise(ok => setTimeout(ok, 20)); v = await call(r, 'GET', 'dataset'); }
     assert.equal(v.busy, false); assert.equal(v.images, 1); assert.equal(v.skipped, 2); assert.equal(v.error, '');
-    assert.deepEqual(fs.readdirSync(ds).sort(), ['001.png', '001.txt']); assert.equal(fs.readFileSync(path.join(ds, '001.txt'), 'utf8'), 'mika, 1girl');
+    assert.deepEqual(fs.readdirSync(ds).sort(), ['.studio-dataset', '001.png', '001.txt']); assert.equal(fs.readFileSync(path.join(ds, '001.txt'), 'utf8'), 'mika, 1girl');
     await assert.rejects(call(r, 'POST', 'dataset', { files, folder: ds, trigger: 'mika' }), e => e.code === 409 && /already has files/.test(e.message));
     // without the tagger: the prompt's own tags (it reads like tags)
     const ds2 = path.join(dir, 'ds2'); v = await call(r, 'POST', 'dataset', { files: [{ file: cp, time: 't3' }], folder: ds2, trigger: 'mika', tagger: false, max: 5 });
@@ -1476,8 +1478,10 @@ console.log('ok');
   const bad = webp(chunk('VP8 ', 4)); bad.writeUInt32LE(99, 16); assert.equal(metaLeft(bad, 'webp'), true); // a length past the end
   assert.equal(metaLeft(Buffer.concat([webp(chunk('VP8 ', 4)), Buffer.from('x')]), 'webp'), true); // bytes after the RIFF
   const dirent = n => ({ name: n, isFile: () => true });
-  assert.equal(datasetDir(['001.png', '001.txt', 'notes.md'].map(dirent)), true); assert.equal(datasetDir(['001.PNG', '001.TXT'].map(dirent)), true);
+  assert.equal(datasetDir(['.studio-dataset', '001.png', '001.txt'].map(dirent)), true); assert.equal(datasetDir(['.Studio-Dataset'].map(dirent)), true);
+  assert.equal(datasetDir(['001.png', '001.txt', 'notes.md'].map(dirent)), false); // Forge's infotext .txt beside each picture: not a dataset (batch 5 review)
   assert.equal(datasetDir(['a.png', 'b.txt', 'readme.txt'].map(dirent)), false); assert.equal(datasetDir([]), false);
+  assert.equal(datasetDir([{ name: '.studio-dataset', isFile: () => false }]), false);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-b4r-'));
   try {
     const pic = path.join(dir, 'p1.png'), cp = path.join(dir, 'p1 copy.png'), hl = path.join(dir, 'p1 link.png'), file = path.join(dir, 'picture-index.json');
@@ -1593,4 +1597,65 @@ console.log('ok');
   assert.equal(fixLoraNames('a, <lora:shiny:1>', [{ name: 'Shiny Style', files: ['shiny'], installedName: 'shiny_style', weight: 0.6 }]), 'a, <lora:shiny_style:1>'); // a CivitAI file name in the tag
   assert.equal(fixLoraNames('', [{ installedName: 'x' }]), '<lora:x:1>'); assert.equal(fixLoraNames('a', [{ name: 'y', installedName: '' }]), 'a');
   console.log('batch 5 ok');
+}
+{ // batch 5 review fixes: CivitAI settings read straight from meta, outside values clamped, made-up LoRA tags, unrated pictures, pulls, the feed cache
+  const m = { prompt: '1girl, smile', negativePrompt: '(worst quality:1.4), (low quality:1.4), bad hands', steps: 20, seed: 5 };
+  const r = infotextToForm(metaParts(m));
+  assert.equal(r.form.negative, m.negativePrompt); assert.equal(r.form.prompt, '1girl, smile'); assert.equal(r.form.steps, 20); assert.equal(r.form.seed, 5);
+  assert.deepEqual(metaParts({ prompt: 'a', negativePrompt: 'b', steps: 4, Size: '512x768' }), { prompt: 'a', negative: 'b', params: { Steps: '4', Size: '512x768' } });
+  assert.equal(metaParts({ comfy: 'x' }), null); assert.equal(infotextToForm(metaParts({ prompt: 'only a prompt' })).form.prompt, 'only a prompt');
+  assert.equal(metaToInfotext({ prompt: 'p', steps: 28, sampler: 'Euler a' }), 'p\nSteps: 28, Sampler: Euler a');
+  const big = infotextToForm('a\nSteps: 999, Size: 99999x10, CFG scale: 100, Seed: 1, Clip skip: 40, Hires upscale: 9, Denoising strength: 3').form;
+  assert.deepEqual([big.steps, big.width, big.height, big.cfg, big.clipSkip, big.hrScale, big.hrDenoise, big.seed], [150, 2048, 64, 30, 12, 4, 1, 1]);
+  assert.equal(infotextToForm('a\nSteps: 28, Size: 832x1216, CFG scale: 5').form.width, 832); // within the limits: as it was
+  assert.equal(cleanAnswer('1girl, <lora:made_up:0.8>, smile, <lyco:x:1>, <hypernet:y:1>', 'tags'), '1girl, smile');
+  assert.equal(cleanAnswer('A girl <lora:x:1> smiles.', 'sentences'), 'A girl smiles.');
+  for (const v of [0, -1, 3, 1.5, NaN, Infinity]) assert.equal(nsfwNum(v), 32); for (const v of [1, 2, 4, 8, 16, 32]) assert.equal(nsfwNum(v), v);
+  const ol = ollamaSetup({ settings: () => ({}), localAppData: os.tmpdir() });
+  await assert.rejects(ol(new URL('http://x/studio/ollama/pull'), { method: 'POST' }, JSON.stringify({ model: 'gemma3:4b' })), e => e.code === 400); // a valid name, but not offered
+  let n = 0; const c = ttlCache(async u => ({ u, n: ++n }), 2);
+  assert.equal((await c('a', 1e4)).n, 1); assert.equal((await c('a', 1e4)).n, 1); // kept
+  assert.equal((await c('b', -1)).n, 2); assert.equal((await c('b', -1)).n, 3); // past its time: asked again
+  assert.equal((await c('d', 1e4, x => ({ kept: x.n }))).kept, 4); // shape: only that is kept
+  const page = slimPage({ items: [{ id: 1, type: 'image', url: 'https://image.civitai.com/a/b/original=true/c.jpeg', nsfwLevel: 'None', meta: { prompt: 'p', comfy: '{"huge":1}', workflow: {} } }, { id: 2, type: 'video', url: 'https://image.civitai.com/v.mp4' }], metadata: { nextCursor: 'n2' } });
+  assert.equal(page.items.length, 1); assert.deepEqual(page.items[0].meta, { prompt: 'p' }); assert.equal(page.next, 'n2'); assert.deepEqual(slimPage(null), { items: [], next: null });
+  console.log('batch 5 review ok');
+}
+{ // batch 6: the saved queue and "Start at", the Train a LoRA tab (OneTrainer)
+  const done = () => {}, job = { id: 3, kind: 'gen', body: { payload: { prompt: 'x' } }, set: { id: 1, i: 2 }, onDone: done, count: 2, done: 0 };
+  const kept = jobForDisk(job); assert.equal('onDone' in kept, false); assert.deepEqual(kept.set, { id: 1, i: 2 }); assert.equal(kept.body, job.body); assert.equal(job.onDone, done); // the page's job is left as it is
+  assert.equal(jobForDisk({ ...job, pageOnly: true }), null); assert.equal(jobForDisk({ ...job, kind: 'manga', manga: { leaf: 1 } }), null); assert.equal(jobForDisk(null), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(jobForDisk({ id: 1, kind: 'gen', body: {}, form: { prompt: 'p' }, thumb: '' }))), { id: 1, kind: 'gen', body: {}, form: { prompt: 'p' }, thumb: '' });
+  const at = (h, mi = 0) => new Date(2026, 11, 10, h, mi, 0, 0);
+  assert.equal(dueAt('02:00', at(1)), 36e5); assert.equal(dueAt('02:00', at(3)), 23 * 36e5); assert.equal(dueAt('02:00', at(2)), 24 * 36e5); // the same minute: tomorrow
+  assert.equal(dueAt('23:30', at(23, 0)), 30 * 6e4); assert.equal(dueAt('2:00', at(1)), null); assert.equal(dueAt('25:00', at(1)), null); assert.equal(dueAt('', at(1)), null);
+  const q = { token: 'tabA', page: 'pageA', order: [1, 2] }, alive = id => id === 'pageA', gone = () => false;
+  assert.equal(queueFor(q, 'tabA', alive), true); // a reload of the owner (same token, new page)
+  assert.equal(queueFor(q, 'tabB', alive), false); // another tab while the owner's page lives
+  assert.equal(queueFor(q, 'tabB', gone), true); // the owner's page is gone: the next one takes them
+  assert.equal(queueFor({ ...q, order: [] }, 'tabB', alive), true); assert.equal(queueFor({ ...q, token: '' }, 'tabB', alive), true); // nothing kept, or no owner yet
+  // OneTrainer
+  assert.deepEqual(PRESETS, { xl: 'training_presets/SDXL/#sdxl 1.0 LoRA.json', sd: 'training_presets/SD1.5/#sd 1.5 LoRA.json' });
+  assert.deepEqual(trainProgress('epoch:  30%|███       | 3/10 [05:00<11:40, 100.00s/it]'), { epoch: 3, epochs: 10 });
+  assert.deepEqual(trainProgress('step:  45%|████▌     | 45/100 [00:30<00:37,  1.47it/s, loss=0.123, smooth loss=0.118]'), { step: 45, steps: 100, loss: 0.123 });
+  assert.deepEqual(trainProgress('\x1b[Astep: 100%|##########| 4/4 [00:01<00:00, 4.00it/s, loss=0.1]'), { step: 4, steps: 4, loss: 0.1 });
+  assert.deepEqual(trainProgress('step:   0%|          | 0/100 [00:00<?, ?it/s]'), { step: 0, steps: 100 });
+  assert.equal(trainProgress('validation_step: 50%|##| 1/2'), null); assert.equal(trainProgress('Saving C:\\x.safetensors'), null); assert.equal(trainProgress(''), null);
+  const cfg = trainConfig({ base: 'C:\\F\\models\\Stable-diffusion\\illu.safetensors', out: 'C:\\S\\train\\mika\\out\\mika.safetensors', concepts: 'C:\\S\\train\\mika\\concepts.json', work: 'C:\\S\\train\\mika', epochs: 10, rank: 16, lr: 1e-4 });
+  assert.equal(cfg.lora_alpha, 8); assert.equal(cfg.tensorboard, false); assert.equal(cfg.lora_rank, 16); assert.equal(cfg.learning_rate, 1e-4); assert.equal(cfg.epochs, 10); assert.deepEqual(cfg.samples, []);
+  assert.equal(cfg.base_model_name, 'C:\\F\\models\\Stable-diffusion\\illu.safetensors'); assert.equal(cfg.concept_file_name, 'C:\\S\\train\\mika\\concepts.json');
+  assert.equal(cfg.workspace_dir, path.join('C:\\S\\train\\mika', 'workspace')); assert.equal(cfg.cache_dir, path.join('C:\\S\\train\\mika', 'cache'));
+  assert.deepEqual(Object.keys(cfg).sort(), ['base_model_name', 'cache_dir', 'concept_file_name', 'epochs', 'learning_rate', 'lora_alpha', 'lora_rank', 'output_model_destination', 'samples', 'tensorboard', 'workspace_dir']);
+  assert.deepEqual(trainConcepts({ name: 'mika', path: 'D:\\ds', repeats: 4 }), [{ name: 'mika', path: 'D:\\ds', enabled: true, include_subdirectories: false, balancing: 4, balancing_strategy: 'REPEATS', text: { prompt_source: 'sample' } }]);
+  assert.equal(trainSteps(24, 4, 10, 2), 480); assert.equal(trainSteps(5, 1, 1, 4), 2); assert.equal(trainSteps(10, 1, 3, 0), 30);
+  assert.equal(trainProgressText({ epoch: 2, epochs: 10, step: 45, steps: 100, loss: 0.1234 }), 'Epoch 3 of 10 · step 45 of 100 · loss 0.12');
+  assert.equal(trainProgressText({ epoch: 10, epochs: 10 }), 'Epoch 10 of 10'); assert.match(trainProgressText({}), /^Starting OneTrainer/);
+  const has = set => f => set.has(f.toLowerCase());
+  const full = new Set(['c:\\onetrainer', 'c:\\onetrainer\\scripts\\train.py', 'c:\\onetrainer\\training_presets', 'c:\\onetrainer\\venv\\scripts\\python.exe']);
+  assert.equal(trainerProblem('C:\\OneTrainer', has(full)), ''); assert.equal(trainerProblem('C:\\OneTrainer\\', has(full)), '');
+  assert.match(trainerProblem('\\\\server\\share\\OneTrainer', () => { throw new Error('no file call for a network path'); }), /network/);
+  assert.match(trainerProblem('OneTrainer', has(full)), /whole path/); assert.match(trainerProblem('D:\\Nope', has(full)), /There is no folder/);
+  assert.match(trainerProblem('C:\\OneTrainer', has(new Set([...full].filter(f => !f.includes('venv'))))), /install\.bat/);
+  assert.match(trainerProblem('C:\\OneTrainer', has(new Set([...full].filter(f => !f.endsWith('train.py'))))), /not OneTrainer’s folder/);
+  console.log('batch 6 ok');
 }

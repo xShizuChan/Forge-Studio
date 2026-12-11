@@ -1164,10 +1164,68 @@ const noBlanks = b => { for (const k of Object.keys(b)) if (b[k] === '') delete 
 let curJob = '', tImg = 0, curWhat = 'Image';
 // ---------- the queue: one job per click on Generate or + Queue, run one after another ----------
 // A job keeps the finished request, built at the click: the start image, mask, last frame and ControlNet images are in it,
-// so the form can change freely while it waits. Page memory only (one request can hold tens of MB of pictures), hence the cap.
-// Job: { id, kind, url, body: { payload, preset, mode, vmode }, count, per, seed, what, vjob, label, thumb, form, done, onDone? }
+// so the form can change freely while it waits. One request can hold tens of MB of pictures, hence the cap. This page runs the
+// queue; Studio's server keeps a copy of the waiting jobs (queue\ in Studio's folder, see qSync), so a reload or a restart of
+// Studio finds them again. Jobs with a follow-up in this page (pageOnly: weight tests, sheets, upscales, cutouts, fixes) and
+// Manga's panels live in this page only.
+// Job: { id, kind, url, body: { payload, preset, mode, vmode }, count, per, seed, what, vjob, label, thumb, form, done, onDone?, pageOnly? }
 let queue = [], running = null, qPaused = false, qid = 0, forever = false; // forever: Generate forever (the Forever button, or a right-click on Generate)
 const Q_MAX = 30;
+// ---------- the saved queue: the server keeps the waiting jobs (server.mjs queueRoute); this page still runs them ----------
+// The tab's token lives in sessionStorage only between pagehide and the next load, so a reload is the same tab and a duplicated
+// tab is a new one. qReady: the kept jobs were asked for once (until then nothing is sent, or an empty order would wipe them).
+// qHeld: another open tab owns the kept jobs, so this tab's are not kept. qStartAt: "Start at" (ms), 0 = none.
+let qToken = ''; try { qToken = sessionStorage.getItem('qToken') || ''; } catch {}
+qToken ||= crypto.randomUUID();
+addEventListener('pageshow', () => { try { sessionStorage.removeItem('qToken'); } catch {} });
+addEventListener('pagehide', () => { try { sessionStorage.setItem('qToken', qToken); } catch {} });
+let qReady = false, qHeld = false, qHeldTold = false, qSent = new Set(), qOrder = '', qChain = Promise.resolve(), qStartAt = 0, qAtTimer = 0, qLock = null;
+const forDisk = j => window.Recipe?.jobForDisk(j) || null;
+function qPost(body) { // one after another, in order
+  qChain = qChain.then(() => api('/studio/queue', { method: 'POST', body: { token: qToken, page: PAGE_ID, ...body } }))
+    .then(r => { if (r?.held) { qHeld = true; heldToast(); } }, () => {});
+}
+const heldToast = () => { if (!qHeldTold && queue.length) { qHeldTold = true; toast('Another Studio tab keeps its waiting jobs, so the jobs in this tab are not kept over a reload'); } };
+// The jobs worth keeping: the waiting ones, and the running one while it has rounds to come.
+const qKept = () => [...(running && (qSent.has(running.id) || running.count - running.done > 1) ? [running] : []), ...queue].filter(forDisk);
+function qSync() { // from syncDock, after every change of the queue
+  if (qStartAt && !queue.length) qAt(0); // nothing left to start
+  qHold(queue.length > 0 || qStartAt > 0);
+  if (qHeld) return heldToast();
+  if (!qReady) return;
+  const keep = qKept();
+  for (const j of keep) if (!qSent.has(j.id)) { qSent.add(j.id); qPost({ op: 'put', job: forDisk(j) }); }
+  const ids = keep.map(j => j.id).join();
+  if (ids !== qOrder) { qOrder = ids; qPost({ op: 'order', ids: keep.map(j => j.id) }); }
+}
+const qRound = (job, done) => { if (qReady && !qHeld && qSent.has(job.id)) qPost({ op: 'round', id: job.id, done }); };
+// A lock held while jobs wait or a start time is set: the browser does not freeze a tab that holds one.
+function qHold(on) {
+  if (on && !qLock && navigator.locks) { let free; const p = new Promise(r => { free = r; }); qLock = free; navigator.locks.request('studio-queue-' + PAGE_ID, () => p).catch(() => {}); }
+  else if (!on && qLock) { qLock(); qLock = null; }
+}
+const hhmm = t => new Date(t).toTimeString().slice(0, 5);
+function qAt(t) { // "Start at": t in ms, 0 = none. The waiting jobs wait for it; Generate still runs at once.
+  qStartAt = t; clearTimeout(qAtTimer);
+  if (t) { qPaused = false; qAtTimer = setTimeout(() => { qAt(0); toast('Start time reached: the queue starts'); pump(); }, Math.max(0, t - Date.now())); }
+  if (qReady && !qHeld) qPost({ op: 'at', startAt: t });
+}
+// At start: the kept jobs come back in order, paused (nothing starts by itself), unless a start time still to come was set.
+async function restoreQueue() {
+  let r; try { r = await api(`/studio/queue?token=${encodeURIComponent(qToken)}&page=${encodeURIComponent(PAGE_ID)}`); } catch { qHeld = true; return; }
+  qReady = true;
+  if (r.held) { qHeld = true; return; }
+  const back = (r.jobs || []).filter(j => j && j.done < j.count);
+  for (const j of r.jobs || []) qSent.add(j.id);
+  qid = Math.max(qid, ...(r.jobs || []).map(j => j.id || 0));
+  queue.push(...back);
+  if (back.length) {
+    if (r.startAt > Date.now()) qAt(r.startAt); else qPaused = true;
+    toast(`${plural(back.length, 'job')} ${back.length === 1 ? 'was' : 'were'} still waiting. ${qStartAt ? `${back.length === 1 ? 'It starts' : 'They start'} at ${hhmm(qStartAt)}, or open` : 'Open'} Queue to resume or clear them.${r.lost ? ` ${r.lost} could not come back: ${r.lost === 1 ? 'its picture is' : 'their pictures are'} gone.` : ''}`);
+  } else if (r.lost) toast(`${plural(r.lost, 'waiting job')} could not come back: ${r.lost === 1 ? 'its picture is' : 'their pictures are'} gone.`, 'bad');
+  qOrder = (r.jobs || []).map(j => j.id).join(); // what the server holds now; syncDock sends the order without the finished ones
+  syncDock();
+}
 let tests = []; // LoRA weight tests waiting for their pictures (testWeights): { name, cells: [{ w, job, entry }] }
 // over: fields to use instead of the form's (4 variations); n: rounds instead of the × box; src: a one-off start image (Vary).
 function snapshot(over, n, src) {
@@ -1208,6 +1266,7 @@ function queueJob(job) {
 }
 function pump() {
   if (running || qPaused || !forgeUp) return syncDock();
+  if (queue.length && qStartAt > Date.now()) return syncDock(); // "Start at": the waiting jobs wait for it
   if (queue.length) return run(queue.shift());
   if (forever) { const job = shot(); if (job) return run(job); forever = false; } // forever: the form as it is now, each round; no prompt ends it
   syncDock();
@@ -1235,6 +1294,7 @@ async function run(job) {
   try {
     for (; job.done < job.count && !stopReq && !fix; job.done++) {
       curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); status(up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
+      qRound(job, job.done + 1); // this round ends in the gallery even when the page goes away meanwhile
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
       const entries = await api(job.url, { method: 'POST', body: job.body });
       for (const en of entries) {
@@ -1248,7 +1308,7 @@ async function run(job) {
     }
     if (fix) { // the job waits at the front; the queue goes on when Forge is back (setForge → pump)
       msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);
-      queue.unshift(job); setForge(false, 'starting');
+      queue.unshift(job); qRound(job, job.done); setForge(false, 'starting');
       if (!await forgeOp('restart', undefined, true)) qPaused = true; else setForge(false, 'starting'); // again: a status poll may have come in meanwhile
     } else {
       msg = `${stopReq ? 'Stopped' : 'Done'} · ${plural(made, curWhat.toLowerCase())} in ${dur(Date.now() - t0)}`;
@@ -1258,7 +1318,7 @@ async function run(job) {
     const x = fail(e); msg = x.title;
     // Forge went away: the job waits at the front and the queue carries on when Forge is back. Else it is dropped, and
     // the waiting ones pause so nothing starts by surprise.
-    if (x.offline && !stopReq) queue.unshift(job); else qPaused = queue.length > 0; // stopped or skipped: not again
+    if (x.offline && !stopReq) { queue.unshift(job); qRound(job, job.done); } else qPaused = queue.length > 0; // stopped or skipped: not again
   } finally {
     clearInterval(poll); running = null; busy = false; curJob = ''; liveBtn();
     $('#bar').style.width = '0'; document.body.style.setProperty('--p', 0); document.body.classList.remove('busy');
@@ -1286,11 +1346,12 @@ function syncDock() {
   g.title = !forgeUp ? 'Forge is not connected. + Queue keeps the job until it is back.' : running ? 'Adds to the queue: it starts when the running job is done' : '';
   $('#archSave').disabled = !!running; $('#stop').disabled = !running && !forever;
   $('#forever').classList.toggle('on', forever); $('#forever').setAttribute('aria-pressed', forever);
-  qb.hidden = !n && !running; qb.textContent = `Queue (${n})${qPaused && n ? ' · paused' : ''}`; if (n) firstLook('queueBtn');
+  qb.hidden = !n && !running; qb.textContent = `Queue (${n})${qPaused && n ? ' · paused' : qStartAt && n ? ' · at ' + hhmm(qStartAt) : ''}`; if (n) firstLook('queueBtn');
   if ($('#queuePop').matches(':popover-open')) { drawQueue(); placePop($('#queuePop'), qb, true); }
   window.Cards?.tick(); // cards.js: a sheet whose cells are all done is put together; one with a lost cell is dropped
   tickTests(); // a LoRA weight test that is done opens in Compare
   window.Sets?.tick(); // sets.js: a set of pictures (Pick from 9, Compare checkpoints, previews, styles) whose jobs are all over
+  qSync(); // last: the ticks above may take jobs out
 }
 function drawQueue() {
   const rows = [...(running ? [running] : []), ...queue];
@@ -1303,12 +1364,16 @@ function drawQueue() {
     `${j.form ? btn('load', 'Load settings', 'Put this job’s settings and prompt back in the form') : ''}</span></li>`; }).join('') || '<li class="hint">Nothing waiting.</li>';
   $$('#qList img').forEach(im => { im.src = rows.find(j => j.id === +im.closest('li').dataset.id).thumb; });
   $('#qPause').textContent = qPaused ? 'Resume' : 'Pause'; $('#qPause').disabled = !queue.length; $('#qClear').disabled = !queue.length;
+  $('#qAtRow').hidden = !!qStartAt || !queue.length; $('#qAtOn').hidden = !qStartAt; $('#qAtText').textContent = qStartAt ? `Starts at ${hhmm(qStartAt)}` : '';
 }
 $('#queuePop').addEventListener('toggle', e => { if (e.newState === 'open') syncDock(); });
 $('#queuePop').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.id === 'qPause') { qPaused = !qPaused; toast(qPaused ? 'Queue paused: the running job finishes, nothing new starts' : 'Queue resumed'); return pump(); }
   if (b.id === 'qClear') { const n = queue.length; queue = []; qPaused = false; toast(`${plural(n, 'waiting job')} cleared`); return syncDock(); }
+  if (b.id === 'qAtSet') { const ms = window.Recipe?.dueAt($('#qAt').value); if (ms == null) return toast('Pick a time first'); qAt(Date.now() + ms); toast(`The waiting jobs start at ${hhmm(qStartAt)}`); return pump(); }
+  if (b.id === 'qAtNow') { qAt(0); qPaused = false; return pump(); }
+  if (b.id === 'qAtOff') { qAt(0); qPaused = queue.length > 0; toast('Start time canceled: the queue is paused. Press Resume to start it now'); return syncDock(); }
   const id = +b.closest('li[data-id]')?.dataset.id, i = queue.findIndex(j => j.id === id), j = i < 0 ? running : queue[i];
   if (!j || j.id !== id) return;
   const act = b.dataset.act;
@@ -1320,6 +1385,8 @@ $('#queuePop').onclick = e => {
   syncDock();
 };
 $('#queueAdd').onclick = () => { const job = shot(); if (job) { window.CkptMem?.remember(job.form); queueJob(job); } };
+(window.COMMANDS ||= []).push({ name: 'Start the queue at a time', hint: 'Queue: the waiting jobs start at a time you pick', run: () => {
+  show('create'); if (!queue.length) return toast('Nothing is waiting in the queue'); $('#queuePop').showPopover(); $('#qAt').focus(); } });
 // ---------- 4 variations and Upscale (preview bar and lightbox): queue jobs made from a gallery picture ----------
 // payload() and extensions.js read the global mode: set it only while the request is built, with nothing asynchronous inside.
 function withMode(m, fn) { const was = mode; mode = m; try { return fn(); } finally { mode = was; } }
@@ -1352,7 +1419,7 @@ function upscaleJob(h, c = upChoice(), then) {
   if (!c.name) return toast('Wait until Forge is connected: its list of upscalers is not loaded yet');
   const [, , W, H] = upSize(h, c.scale); if (W * H > UP_MAX) return toast(UP_BIG, 'bad');
   const job = { id: ++qid, kind: 'upscale', url: '/studio/upscale', body: { file: h.file, time: h.time, scale: c.scale, upscaler: c.name, priv: incog || !!h.incog },
-    count: 1, per: 0, seed: -1, what: 'Upscale', done: 0, thumb: stillUrl(h), label: `Upscale ×${c.scale} · ${W} × ${H} · ${c.name}`, onDone: then };
+    count: 1, per: 0, seed: -1, what: 'Upscale', done: 0, thumb: stillUrl(h), label: `Upscale ×${c.scale} · ${W} × ${H} · ${c.name}`, onDone: then, pageOnly: true };
   start(job); if (running === job) toast(`Upscaling with ${c.name}…`);
 }
 // The Upscale buttons say the scale one click uses; ▾ (pvUpMore / lbUpMore) opens #upMenu to pick the upscaler and scale.
@@ -1387,7 +1454,7 @@ const cutModel = () => { const m = store.get('cutModel'); return CUT_MODELS.some
 function cutJob(h, model = cutModel(), then) {
   if (!canUpscale(h)) return;
   const job = { id: ++qid, kind: 'upscale', busy: 'Removing background…', url: '/studio/rembg', body: { file: h.file, time: h.time, model, priv: incog || !!h.incog },
-    count: 1, per: 0, seed: -1, what: 'Cutout', done: 0, thumb: stillUrl(h), label: `Remove background · ${CUT_MODELS.find(x => x[0] === model)[1].toLowerCase()}`, onDone: then };
+    count: 1, per: 0, seed: -1, what: 'Cutout', done: 0, thumb: stillUrl(h), label: `Remove background · ${CUT_MODELS.find(x => x[0] === model)[1].toLowerCase()}`, onDone: then, pageOnly: true };
   start(job); if (running === job) toast('Removing the background…');
 }
 async function openCut(btn, h) {
@@ -1449,7 +1516,7 @@ async function fix(h, what, then) {
   const job = withMode('img2img', () => snapshot(over, 1, src)); if (!job) return;
   job.body.from = { file: h.file, time: h.time, what: face ? 'face' : 'hands' };
   job.body.priv = incog || !!h.incog; // as variations()
-  Object.assign(job, { per: 0, thumb: stillUrl(h), label: `Fix ${face ? 'face' : 'hands'} · ${prompt.slice(0, 60)}`,
+  Object.assign(job, { per: 0, thumb: stillUrl(h), label: `Fix ${face ? 'face' : 'hands'} · ${prompt.slice(0, 60)}`, pageOnly: true,
     onDone: (en, job) => { if (!en.length) toast(face ? 'No face was found in this picture, so nothing was changed' : 'No hands were found in this picture, so nothing was changed'); then?.(en, job); } });
   start(job);
 }
@@ -1492,7 +1559,7 @@ function testWeights(i) {
     const job = shot({ prompt: P.setLoraWeight(f.prompt, i, w), seed, batch: 1, script: '' }, 1); if (!job) return;
     const cell = { w, job };
     job.body.autoSave = false; // kept unsaved, like a sheet's cells
-    Object.assign(job, { per: 0, label: `${job.body.draft ? 'Draft · ' : ''}Weight test · ${name} ${w} · seed ${seed}`, onDone: en => { cell.entry = en.find(x => !x.grid) || en[0]; } });
+    Object.assign(job, { per: 0, label: `${job.body.draft ? 'Draft · ' : ''}Weight test · ${name} ${w} · seed ${seed}`, onDone: en => { cell.entry = en.find(x => !x.grid) || en[0]; }, pageOnly: true });
     test.cells.push(cell);
   }
   tests.push(test); queue.push(...test.cells.map(c => c.job)); pump();
@@ -1564,8 +1631,10 @@ for (const [target, ev] of [[window, 'focus'], [document, 'visibilitychange']]) 
 
 // ---------- preview, recent strip, saving ----------
 const unsaved = () => D.history.filter(h => h.saved === false); // auto-save off: kept in Studio's "unsaved" folder until it restarts
-// Closing or reloading the tab with unsaved pictures or queued work: the browser asks first (in its own words).
-addEventListener('beforeunload', e => { if (unsaved().length || running || queue.length) { e.preventDefault(); e.returnValue = ''; } });
+// Closing or reloading the tab with unsaved pictures or work that would be lost: the browser asks first (in its own words). Lost: jobs
+// that live in this page only (and every job when the kept ones belong to another tab). A running round ends in the gallery anyway.
+const workLost = () => !qReady || qHeld ? !!(running || queue.length) : queue.some(j => !forDisk(j)) || (!!running && !forDisk(running));
+addEventListener('beforeunload', e => { if (unsaved().length || workLost()) { e.preventDefault(); e.returnValue = ''; } });
 function showResult(en) {
   if (!pinned) shown = en; stripItems = [en, ...stripItems.filter(x => x !== en)].slice(0, 30);
   drawImages();
@@ -2723,13 +2792,13 @@ function revealSec(id) {
 // Each tab keeps its scroll place while Studio is open (also over a reload: sessionStorage), so coming back lands where you left.
 let viewScroll = {}; try { viewScroll = JSON.parse(sessionStorage.getItem('viewScroll') || '{}'); } catch {}
 function show(v) {
-  if (!['create', 'gallery', 'settings', 'pnginfo', 'cutout', 'merge', 'manga', 'civitai', 'danbooru', 'extbrowse', 'learn'].includes(v)) v = 'create';
+  if (!['create', 'gallery', 'settings', 'pnginfo', 'cutout', 'merge', 'manga', 'train', 'civitai', 'danbooru', 'extbrowse', 'learn'].includes(v)) v = 'create';
   const was = $('.view.on')?.id; if (was && was !== v) { viewScroll[was] = scrollY; try { sessionStorage.setItem('viewScroll', JSON.stringify(viewScroll)); } catch {} }
   setDrawer('');
   $$('header [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   for (const g of $$('.navgroup')) { const a = g.querySelector('[data-view].on'), m = g.querySelector('.navmenu'); m.classList.toggle('on', !!a); m.firstElementChild.textContent = a ? a.textContent : m.dataset.label; }
   $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
-  if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown(); if (v === 'danbooru') window.Danbooru?.shown(); if (v === 'extbrowse') window.ExtBrowse?.shown(); if (v === 'learn') window.Learn?.shown(); if (v === 'merge') window.Merge?.shown(); if (v === 'manga') window.Manga?.shown();
+  if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown(); if (v === 'danbooru') window.Danbooru?.shown(); if (v === 'extbrowse') window.ExtBrowse?.shown(); if (v === 'learn') window.Learn?.shown(); if (v === 'merge') window.Merge?.shown(); if (v === 'manga') window.Manga?.shown(); if (v === 'train') window.Train?.shown();
   store.set('view', v);
   requestAnimationFrame(() => scrollTo(0, viewScroll[v] || 0));
 }
@@ -2838,7 +2907,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && document.documentElement.dataset.drawer && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setDrawer('');
   if (e.key === 'Escape' && gSelMode && $('#gallery').classList.contains('on') && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setSelMode(false);
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select')) return;
-  const k = e.key.toLowerCase(), view = /^[1-9]$/.test(k) && (k === '9' ? 'settings' : $$('nav [data-view]')[k - 1]?.dataset.view); // 1-8 follow the tabs, 9 is Settings
+  const k = e.key.toLowerCase(), view = /^[1-9]$/.test(k) && (k === '9' ? 'settings' : $$('nav [data-view]:not([data-nokey])')[k - 1]?.dataset.view); // 1-8 follow the tabs (not Train: data-nokey), 9 is Settings
   let hit = true;
   if (cull && $('#lightbox').open && !$('#cullDlg').open && !$('#askDlg').open) { const b = { k: '#cullKeep', arrowup: '#cullKeep', x: '#cullReject', arrowdown: '#cullReject', delete: '#cullReject', z: '#cullUndo', backspace: '#cullUndo', arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav' }[k]; if (b) $(b).click(); else hit = false; }
   else if ($('#lightbox').open) { const b = { arrowleft: '#lbPrev', arrowright: '#lbNext', f: '#lbFav', c: '#lbCopy', enter: '#lbFull', delete: '#lbForget' }[k]; if (b && !(k === 'enter' && e.target.closest('button, a, summary'))) $(b).click(); else hit = false; } // Enter on a focused button presses that button
@@ -2882,7 +2951,7 @@ addEventListener('DOMContentLoaded', async () => {
   if (!blank) { stripItems = D.history.slice(0, 8); shown = D.history[0] || null; }
   drawPreview();
   show(store.get('view', 'create')); setTab(store.get('stab'));
-  watchForge(); watchGpu();
+  watchForge(); watchGpu(); restoreQueue();
   const updates = () => { checkUpdates(); checkForgeUpdates(); window.Civitai?.updates(); };
   updates(); setInterval(updates, 6 * 36e5); // the server asks GitHub at most once a day (and only with a repository set)
   if (D.settings.welcome) openWelcome(); // fresh installs only: default-data.json has it, existing data never got it

@@ -13,6 +13,8 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
 const no = (msg, code = 400) => Object.assign(new Error(msg), { code });
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const TAG_MAX = 20 * 2 ** 20, HEX16 = /^[0-9a-f]{16}$/;
+// A dataset folder's marker: Import and the save-folder scan skip that folder (its pictures are copies). Trainers ignore it (not a picture).
+export const DATASET_MARK = '.studio-dataset';
 export const TAG_WAIT = { ms: 180e3 }; // how long one tagger answer may take (test.mjs makes it short)
 const hashFile = f => new Promise((ok, bad) => { const h = crypto.createHash('sha256'); fs.createReadStream(f).on('error', bad).on('data', d => h.update(d)).on('end', () => ok(h.digest('hex'))); });
 
@@ -156,6 +158,7 @@ export function setup({ file, forge, forgeUp, busy, history, entryOf, incognito,
     if (!hits.length) throw no('None of these pictures is in the gallery any more', 404);
     const dir = exportDir(b.folder);
     if (fs.readdirSync(dir).length) throw no('That folder already has files in it: pick a new one', 409);
+    fs.writeFileSync(path.join(dir, DATASET_MARK), 'A LoRA dataset made by Forge Studio. Studio\'s Import skips this folder: its pictures are copies.\n');
     if (!incognito()) keepFolder(dir); // the Train tab offers it later; not remembered while incognito
     const job = ds = { busy: true, done: 0, total: hits.length, error: '', folder: dir, images: 0, skipped: asked.length - hits.length, stop: false };
     fill(job, hits, { trigger, drop, max, tagger: b.tagger !== false });

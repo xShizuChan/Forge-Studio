@@ -61,12 +61,13 @@
     <button data-view="create" data-tint="create" class="on">Create</button>
     <button data-view="gallery" data-tint="gallery">Gallery</button>
     <button data-view="learn" data-tint="learn" title="Short lessons: how to make pictures with Studio, with buttons that set things up for you">Learn</button>
-    <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="PNG Info, Background remover, Merge and Manga"><span>Tools</span><svg class="i"><use href="#i-down"/></svg></button>
+    <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="PNG Info, Background remover, Merge, Manga and Train a LoRA"><span>Tools</span><svg class="i"><use href="#i-down"/></svg></button>
       <div class="card navpop" popover aria-label="Tools">
         <button data-view="pnginfo" data-tint="pnginfo" title="Read the settings stored in a picture">PNG Info</button>
         <button data-view="cutout" data-tint="cutout" title="Remove the background from any picture, then touch it up by hand">Background remover</button>
         <button data-view="merge" data-tint="merge" title="Mix two checkpoints into a new one">Merge</button>
         <button data-view="manga" data-tint="manga" title="Make manga and comic pages: panels, speech bubbles, sound effects">Manga</button>
+        <button data-view="train" data-tint="train" data-nokey title="Teach a checkpoint a character or a style from your own pictures (uses OneTrainer)">Train a LoRA</button>
       </div></div>
     <div class="navgroup"><button class="navmenu" type="button" aria-haspopup="menu" aria-expanded="false" title="Models, pictures and extensions from the internet"><span>Find</span><svg class="i"><use href="#i-down"/></svg></button>
       <div class="card navpop" popover aria-label="Find">
@@ -770,6 +771,40 @@
     <input type="file" id="mkFile" accept="image/*" hidden>
   </section>
 
+  <!-- TRAIN A LORA (train.js, train.mjs): OneTrainer, found on this PC, trains a LoRA from a dataset folder -->
+  <section id="train" class="view" data-tint="train">
+    <div class="card narrow mg">
+      <h2>Train a LoRA</h2>
+      <p class="hint">Teaches a checkpoint a character or a style from your own pictures; the new LoRA lands in Forge’s Lora folder. Make the pictures’ folder first: select them in the Gallery, then LoRA dataset…. Training keeps the graphics card busy for an hour or more, and nothing else can be made meanwhile.</p>
+      <div id="trNone" hidden>
+        <p class="hint">Training uses OneTrainer, a free program that Studio does not include. Install it from its own page, then tell Studio where it is.</p>
+        <div class="row"><a class="mini" id="trGet" href="https://github.com/Nerogar/OneTrainer" target="_blank" rel="noopener noreferrer">Get OneTrainer</a></div>
+      </div>
+      <label class="lbl" for="trDir">OneTrainer’s folder</label>
+      <div class="row tight"><input id="trDir" spellcheck="false" autocomplete="off" placeholder="C:\OneTrainer"><button class="ghost sm" id="trDirGo">Check</button><button class="ghost sm" id="trOpen" hidden>Open OneTrainer’s folder</button></div>
+      <p class="hint" id="trDirState"></p>
+      <div id="trForm" hidden>
+        <label class="lbl" for="trData">Dataset folder</label>
+        <div class="row tight"><input id="trData" spellcheck="false" autocomplete="off" placeholder="D:\datasets\mika"><button class="ghost sm" id="trLast" hidden>Use my last dataset export</button></div>
+        <p class="hint" id="trWarn"></p>
+        <label class="lbl" for="trBase">Base checkpoint</label><select id="trBase"></select>
+        <p class="hint">Studio can set up training for SDXL-family and SD 1.5 checkpoints. For other model types, use OneTrainer itself.</p>
+        <label class="lbl" for="trName">Name of the new LoRA</label><input id="trName" maxlength="150" spellcheck="false" autocomplete="off">
+        <label class="lbl" for="trTrig">Trigger word</label><input id="trTrig" maxlength="100" spellcheck="false" autocomplete="off">
+        <p class="hint">The word your dataset’s text files start with. Studio notes it beside the LoRA, so Forge’s LoRA list shows it.</p>
+        <label class="lbl" for="trEpochs">Epochs</label><input type="number" id="trEpochs" min="1" max="100" value="10">
+        <label class="lbl" for="trRank">Size of the LoRA</label><select id="trRank"><option value="8">Small (rank 8)</option><option value="16" selected>Medium (rank 16)</option><option value="32">Large (rank 32)</option></select>
+        <label class="lbl" for="trLr">Learning speed</label><select id="trLr"><option value="0.00005">Careful</option><option value="0.0001" selected>Standard</option><option value="0.0003">Fast</option></select>
+        <label class="lbl" for="trRep">Repeats per picture</label><input type="number" id="trRep" min="1" max="50" value="4">
+        <p class="hint" id="trSum"></p>
+        <div class="row"><button class="primary" id="trGo">Start</button><button class="ghost danger" id="trStop" hidden>Stop</button></div>
+        <div id="trProg" hidden><div class="mgbar"><i id="trBar"></i></div><p class="hint" id="trText"></p></div>
+        <p class="hint" id="trClose" hidden>Closing Studio ends the training. Keep a Studio tab open while it trains: Studio closes itself a while after its last tab closes.</p>
+        <details class="more"><summary>OneTrainer’s messages</summary><pre class="block forgelog" id="trLog" tabindex="0" aria-label="OneTrainer’s messages"></pre></details>
+      </div>
+    </div>
+  </section>
+
   <!-- PNG INFO (pnginfo.js): the settings stored in a picture -->
   <section id="pnginfo" class="view" data-tint="pnginfo">
     <div class="pi">
@@ -931,7 +966,8 @@
           <span class="lbl">Still kept</span>
           <ul class="hint privlist">
             <li>What you save yourself: presets, saved prompts, poses, folders and model types. Favorites and removals of older pictures.</li>
-            <li>Undo steps and the queue live in this page only, as always.</li>
+            <li>Undo steps live in this page only, as always.</li>
+            <li>Waiting queue jobs are kept in Studio’s folder (queue) until they run or you clear them. Jobs queued in incognito stay in memory and are gone when Studio closes.</li>
             <li>Reloading the page keeps incognito on, but the form comes back as it was before you switched it on.</li>
           </ul>
           <span class="lbl">Outside Studio</span>
@@ -1163,6 +1199,15 @@
   </form>
 </dialog>
 
+<!-- Train a LoRA (train.js): Forge and the graphics card, asked at Start while Forge is up -->
+<dialog id="trForgeDlg" class="sheet small ask" aria-labelledby="trForgeTitle" data-tint="train">
+  <form method="dialog" class="sheetbody">
+    <h2 id="trForgeTitle">Forge is running</h2>
+    <p class="hint" id="trForgeMsg"></p>
+    <div class="row"><button class="primary" value="stop" id="trForgeStop">Stop Forge and train</button><button class="primary" value="unload" id="trForgeUnload">Unload Forge’s model and train</button><button class="ghost" value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
 <!-- Size picker -->
 <dialog id="sizeDlg" class="sheet" aria-label="Choose a size" data-tint="size">
   <div class="sheethead">
@@ -1240,6 +1285,9 @@
   <h3>Queue</h3>
   <ul id="qList" class="qlist"></ul>
   <div class="row tight"><button class="ghost sm" id="qPause"></button><button class="ghost sm danger" id="qClear">Clear waiting</button></div>
+  <div class="row tight" id="qAtRow"><label class="hint" for="qAt">Start at</label><input type="time" id="qAt"><button class="ghost sm" id="qAtSet">Set</button></div>
+  <div class="row tight" id="qAtOn" hidden><span class="hint" id="qAtText"></span><button class="ghost sm" id="qAtNow">Start now</button><button class="ghost sm" id="qAtOff">Cancel</button></div>
+  <p class="hint">The waiting jobs start at this time. Leave this tab open and the PC awake: Studio cannot wake a sleeping PC.</p>
   <p class="hint">Each job keeps the settings, prompt and pictures from its click. Auto-save applies as it is when a job starts. A job added while incognito is on stays incognito, and so does every job that starts while it is on.</p>
 </div>
 
@@ -1711,6 +1759,7 @@
 <script type="module" src="pics.js"></script>
 <script type="module" src="helper.js"></script>
 <script type="module" src="surprise.js"></script>
+<script type="module" src="train.js"></script>
 <script type="module" src="cmdk.js"></script>
 </body>
 </html>

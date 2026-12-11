@@ -30,15 +30,23 @@ function safeHtml(html) {
 // meta keys as CivitAI sends them (confirmed on /api/v1/images?withMeta=true): prompt, negativePrompt, steps, sampler, cfgScale,
 // seed, Size (or width and height), Model, "Model hash", clipSkip or "Clip skip", "Schedule type", resources, civitaiResources, hashes.
 const one = v => String(v).replace(/\s*[\r\n]+\s*/g, ' ').trim();
-export function metaToInfotext(m) {
-  if (!m || typeof m !== 'object' || !(m.prompt || m.steps)) return '';
+// The picture's prompt, negative prompt and settings straight from meta (never through infotext text: A1111's reading rule takes a
+// last line with fewer than 3 settings as part of the negative prompt, and a negative full of "(x:1.4)," as settings).
+// → { prompt, negative, params: { Steps: '28', … } } (PNG Info's parseInfo shape), or null when meta has nothing to use.
+export function metaParts(m) {
+  if (!m || typeof m !== 'object' || !(m.prompt || m.steps)) return null;
   const size = m.Size || (m.width && m.height ? `${m.width}x${m.height}` : '');
   const mods = Object.keys(m).filter(k => /^Module \d+$/.test(k)).sort((a, b) => parseInt(a.slice(7)) - parseInt(b.slice(7)));
   const pairs = [['Steps', m.steps], ['Sampler', m.sampler], ['Schedule type', m['Schedule type'] ?? m.scheduler], ['CFG scale', m.cfgScale], ['Shift', m.Shift], ['Seed', m.seed], ['Size', size],
     ['Model', m.Model], ['Model hash', m['Model hash']], ...mods.map(k => [k, m[k]]), ['Clip skip', m['Clip skip'] ?? m.clipSkip], ['Denoising strength', m['Denoising strength']],
     ['Hires upscale', m['Hires upscale']], ['Hires upscaler', m['Hires upscaler']]].filter(([, v]) => v !== undefined && v !== null && v !== '' && typeof v !== 'object');
-  const params = pairs.map(([k, v]) => { const t = one(v); return `${k}: ${/[,:"]/.test(t) ? JSON.stringify(t) : t}`; }).join(', ');
-  return [String(m.prompt || '').trim(), m.negativePrompt ? `Negative prompt: ${String(m.negativePrompt).trim()}` : '', params].filter(Boolean).join('\n');
+  return { prompt: String(m.prompt || '').trim(), negative: String(m.negativePrompt || '').trim(), params: Object.fromEntries(pairs.map(([k, v]) => [k, one(v)])) };
+}
+// The same as Forge text (for copying): prompt, "Negative prompt: …", the settings line.
+export function metaToInfotext(m) {
+  const r = metaParts(m); if (!r) return '';
+  const params = Object.entries(r.params).map(([k, t]) => `${k}: ${/[,:"]/.test(t) ? JSON.stringify(t) : t}`).join(', ');
+  return [r.prompt, r.negative ? `Negative prompt: ${r.negative}` : '', params].filter(Boolean).join('\n');
 }
 // What a picture was made with, from its three lists (civitaiResources: on-site generations; resources and hashes: A1111 / Forge
 // pictures), each once: [{ kind: 'ckpt' | 'lora' | 'other', name, weight, versionId, hash }].
@@ -92,7 +100,7 @@ function setup() {
   const isPics = () => f.kind === 'pictures', more = () => isPics() ? picNext : next;
   // The loaded models and the open one (its version and picture) are kept for this browser tab (sessionStorage), so a reload comes back to the same place.
   const SNAP = 'cvSnap', key = () => JSON.stringify([f.kind, f.query, f.type, f.sort, f.period, f.mature, f.bases, f.avail, f.ckpt, f.lic]);
-  const snap = () => { try { sessionStorage.setItem(SNAP, JSON.stringify({ key: key(), items, next, open: open?.id ?? null, ver, pic })); } catch {} }; // too big for the browser: no snapshot, no harm
+  const snap = () => { if (isPics()) return; try { sessionStorage.setItem(SNAP, JSON.stringify({ key: key(), items, next, open: open?.id ?? null, ver, pic })); } catch {} }; // too big for the browser: no snapshot, no harm
   const revealed = new Set(); // mature pictures clicked open (by url)
   const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
   const fmtSize = kb => kb >= 1048576 ? (kb / 1048576).toFixed(2) + ' GB' : kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : Math.round(kb) + ' KB';
@@ -456,7 +464,7 @@ function setup() {
     let html = `<div class="cvstage"><img class="${hidden(p) ? 'blur' : ''}" src="${esc(thumb(p.url, 1024))}" alt="">${hidden(p) ? '<span class="cvmature">Mature · click to show</span>' : ''}</div>`;
     if (!hasMeta(p)) html += '<p class="note">This picture’s maker did not share its settings.</p>';
     else {
-      const { prompt, negative, params } = parseInfo(metaToInfotext(m));
+      const { prompt, negative, params } = metaParts(m);
       html += '<div class="row"><button class="primary sm" data-pact="all">Use all settings</button><button class="ghost sm" data-pact="prompt">Use the prompt only</button></div>' +
         `<div class="fieldhead"><span>Prompt</span></div><p class="block${prompt ? '' : ' none'}">${esc(prompt || 'None')}</p>` +
         `<div class="fieldhead"><span>Negative prompt</span></div><p class="block${negative ? '' : ' none'}">${esc(negative || 'None')}</p>` +
@@ -489,8 +497,8 @@ function setup() {
   function usePic(only) {
     const m = pOpen.meta, res = picResources(m);
     const mine = Array.isArray(pRes) ? res.map((r, i) => r.kind === 'lora' && pRes[i]?.installedName ? { ...pRes[i], name: r.name || pRes[i].name, weight: r.weight } : null).filter(Boolean) : [];
-    const text = metaToInfotext({ ...m, prompt: fixLoraNames(m.prompt, mine) });
-    $('#cvpDlg').close(); window.PngInfo.useAll(text, only);
+    const parts = metaParts({ ...m, prompt: fixLoraNames(m.prompt, mine) }); // read as it is: no round trip through infotext
+    $('#cvpDlg').close(); window.PngInfo.useAll(parts, only);
   }
   $('#cvpBody').addEventListener('click', e => {
     const t = e.target, p = pOpen; if (!p) return;
@@ -511,7 +519,7 @@ function setup() {
       if (started) return; started = true;
       bases(); poll();
       let s = null; try { s = JSON.parse(sessionStorage.getItem(SNAP)); } catch {}
-      if (s?.key === key() && Array.isArray(s.items) && s.items.length) { // back where you were
+      if (!isPics() && s?.key === key() && Array.isArray(s.items) && s.items.length) { // back where you were (models only: the Pictures feed loads again)
         items = s.items; next = s.next || null; draw(); $('#cvMore').hidden = !next;
         const m = s.open && items.find(x => x.id === s.open); if (m) { openModel(m); if (m.versions[s.ver]) { ver = s.ver; pic = Math.min(s.pic || 0, Math.max(0, m.versions[ver].images.length - 1)); drawModel(); } }
         refreshHave(); // the kept "Installed" marks may be stale: a file deleted or downloaded since

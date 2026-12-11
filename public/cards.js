@@ -425,7 +425,7 @@ function setup() {
       const job = withMode('txt2img', () => snapshot({ ...own, prompt, negative, seed, batch: 1, script: '' }, 1));
       if (!job) return; // snapshot said why
       const what = [name('outfits', cell.o), name('expressions', cell.e)].filter(Boolean).join(' · ');
-      Object.assign(job, { per: 0, label: `Sheet ${card.name} · ${what}`, onDone: en => { cell.entry = en.find(x => !x.grid) || en[0]; } });
+      Object.assign(job, { per: 0, label: `Sheet ${card.name} · ${what}`, onDone: en => { cell.entry = en.find(x => !x.grid) || en[0]; }, pageOnly: true }); // pageOnly: the saved queue can't keep onDone
       if (!keep) job.body.autoSave = false; // the cells stay unsaved (server.mjs generate)
       cell.job = job; jobs.push(job);
     }

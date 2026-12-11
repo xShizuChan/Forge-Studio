@@ -9,6 +9,8 @@ unsaved/
 backups/
 backgrounds/
 watermark/
+queue/
+train/
 picture-index.json
 logs/
 *.log

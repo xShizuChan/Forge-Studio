@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
-import { setOver, nineSeeds, shootoutForm, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
+import { setOver, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES } from './public/emote.js';
 import { markBox, stampSpec } from './public/mark.js';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, planMerge, renameFiles, sameFile } from './models.mjs';
@@ -38,6 +38,8 @@ import { EXTENSIONS, extInfo, presentAs } from './extinstall.mjs';
 import { autoScripts, argKind, autoArgs, slugOf, compat, worksWith } from './public/autoext.js';
 import { pictureStats, brokenLook, shrink } from './public/corrupt.js';
 import { makeCull } from './public/cull.js';
+import { tagList, captionOf, promptAsTags, jaccard, similarTo, dhash, hamming, nearGroups, keeper, pickTagger } from './public/picmath.js';
+import { setup as picsSetup } from './picindex.mjs';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
 assert.equal(fillTokens('[date] [time] [seed]', t), '2026-11-29 09-05-07 42');
@@ -1287,13 +1289,27 @@ console.log('ok');
   { const { spawnSync } = await import('node:child_process'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-t2-')); try {
     const jpg = path.join(dir, 't.jpg'), made = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=64x48', '-frames:v', '1', jpg], { windowsHide: true });
     if (!made.error && made.status === 0) {
-      const j = fs.readFileSync(jpg), body = Buffer.concat([Buffer.from('Exif\0\0'), Buffer.from('parameters: secret prompt 123, Seed: 9')]), len = Buffer.alloc(2); len.writeUInt16BE(body.length + 2);
-      const withExif = path.join(dir, 'pic.png'); fs.writeFileSync(withExif, Buffer.concat([j.subarray(0, 2), Buffer.from([0xff, 0xe1]), len, body, j.subarray(2)]));
+      // batch 3 review fix: a real EXIF block (TIFF header, the prompt in UserComment), an XMP block and a comment, as cameras and editors write them
+      const note = Buffer.concat([Buffer.from('ASCII\0\0\0'), Buffer.from('parameters: secret prompt 123, Seed: 9')]), tf = Buffer.alloc(44);
+      tf.write('II', 0, 'latin1'); tf.writeUInt16LE(42, 2); tf.writeUInt32LE(8, 4); // little-endian TIFF, IFD0 at 8
+      tf.writeUInt16LE(1, 8); tf.writeUInt16LE(0x8769, 10); tf.writeUInt16LE(4, 12); tf.writeUInt32LE(1, 14); tf.writeUInt32LE(26, 18); tf.writeUInt32LE(0, 22); // → the Exif IFD
+      tf.writeUInt16LE(1, 26); tf.writeUInt16LE(0x9286, 28); tf.writeUInt16LE(7, 30); tf.writeUInt32LE(note.length, 32); tf.writeUInt32LE(44, 36); tf.writeUInt32LE(0, 40); // UserComment
+      const seg = (m, body) => { const h = Buffer.from([0xff, m, 0, 0]); h.writeUInt16BE(body.length + 2, 2); return Buffer.concat([h, body]); };
+      const exif = seg(0xe1, Buffer.concat([Buffer.from('Exif\0\0'), tf, note])), xmp = seg(0xe1, Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:sd="x" sd:parameters="secret xmp prompt"/></rdf:RDF></x:xmpmeta>'));
+      const j = fs.readFileSync(jpg), withExif = path.join(dir, 'pic.png'); fs.writeFileSync(withExif, Buffer.concat([j.subarray(0, 2), exif, xmp, seg(0xfe, Buffer.from('secret comment')), j.subarray(2)]));
       assert.ok(fs.readFileSync(withExif).includes('secret prompt')); assert.equal(imageType(fs.readFileSync(withExif)), 'jpg');
-      // review fix: re-encoded in its own format (a PNG of a big JPEG could pass Discord's 10 MB limit), settings gone
-      const out = await cleanStill(withExif, dir); assert.equal(imageType(out.bytes), 'jpg'); assert.equal(out.ext, '.jpg'); assert.ok(!out.bytes.includes('secret') && !out.bytes.includes('Seed:')); assert.ok(out.bytes.length < j.length * 2);
+      assert.equal(metaLeft(fs.readFileSync(withExif)), true); assert.equal(metaLeft(j), true); // even ffmpeg's own name in a comment counts
+      // review fix: re-encoded in its own format (a PNG of a big JPEG could pass Discord's 10 MB limit), settings gone, and proven gone
+      const out = await cleanStill(withExif, dir); assert.equal(imageType(out.bytes), 'jpg'); assert.equal(out.ext, '.jpg'); assert.ok(!out.bytes.includes('secret') && !out.bytes.includes('Seed:') && !out.bytes.includes('xmpmeta')); assert.ok(out.bytes.length < j.length * 2);
+      assert.equal(metaLeft(out.bytes), false);
+      // anything left after the re-encode: fail closed, a PNG without text
+      const png = await cleanStill(withExif, dir, { left: () => true }); assert.equal(png.ext, '.png'); assert.equal(imageType(png.bytes), 'png'); assert.ok(!png.bytes.includes('secret'));
+      // over the cap at every quality: the smallest try comes back (the caller refuses it with 413)
+      const small = await cleanStill(withExif, dir, { cap: 1 }); assert.equal(small.ext, '.jpg'); assert.ok(small.bytes.length <= out.bytes.length);
       const webp = path.join(dir, 't.webp'), w = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', jpg, webp], { windowsHide: true });
-      if (!w.error && w.status === 0) { const ow = await cleanStill(webp, dir); assert.equal(imageType(ow.bytes), 'webp'); assert.equal(ow.ext, '.webp'); }
+      if (!w.error && w.status === 0) { const ow = await cleanStill(webp, dir); assert.equal(imageType(ow.bytes), 'webp'); assert.equal(ow.ext, '.webp'); assert.equal(metaLeft(ow.bytes), false);
+        const wb = fs.readFileSync(webp), chunk = Buffer.concat([Buffer.from('EXIF'), Buffer.from([4, 0, 0, 0]), Buffer.from('II*\0')]), withChunk = Buffer.concat([wb, chunk]); withChunk.writeUInt32LE(withChunk.length - 8, 4);
+        assert.equal(metaLeft(withChunk), true); } // a WebP's EXIF chunk counts
     } else console.log('(no ffmpeg here: the JPEG re-encode check was skipped)');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); } }
   console.log('batch 2 ok');
@@ -1319,6 +1335,16 @@ console.log('ok');
   assert.ok(!('width' in shootoutForm(form, 'anima.safetensors', 'anima', defaults)) && !('height' in shootoutForm(form, 'anima.safetensors', 'anima', defaults)));
   assert.deepEqual(shootoutForm(form, 'anima.safetensors', 'anima', defaults, { steps: 40, clipSkip: 2, junk: 1 }), { checkpoint: 'anima.safetensors', arch: 'anima', modules: ['ae.safetensors', 'qwen.safetensors'], sampler: 'ER SDE', scheduler: 'simple', steps: 40, cfg: 4, shift: 3, clipSkip: 2 }); // memory wins over the defaults
   assert.deepEqual(shootoutForm(form, 'b.safetensors', 'xl', {}, { sampler: 'Euler a', cfg: 0 }), { checkpoint: 'b.safetensors', sampler: 'Euler a', cfg: 0 });
+  // review fix: text encoder / VAE: the checkpoint's own first, then the type's saved ones when not empty; a type that needs them and has none: null
+  assert.ok(NEEDS_PARTS.includes('anima') && !NEEDS_PARTS.includes('xl'));
+  assert.equal(shootoutForm(form, 'anima.safetensors', 'anima', { ...defaults, modules: [] }), null);
+  assert.deepEqual(shootoutForm(form, 'anima.safetensors', 'anima', { ...defaults, modules: [] }, undefined, ['ae2.safetensors', 'qwen2.safetensors']).modules, ['ae2.safetensors', 'qwen2.safetensors']);
+  assert.deepEqual(shootoutForm(form, 'anima.safetensors', 'anima', defaults, undefined, ['own.safetensors']).modules, ['own.safetensors']); // its own wins
+  assert.deepEqual(shootoutForm(form, 'anima.safetensors', 'anima', defaults, undefined, []).modules, defaults.modules);
+  const animaForm = { arch: 'anima', checkpoint: 'a.safetensors', modules: ['ae.safetensors', 'qwen.safetensors'] };
+  assert.deepEqual(shootoutForm(animaForm, 'b.safetensors', 'anima', {}), { checkpoint: 'b.safetensors' }); // same type: the form's own stay
+  assert.equal(shootoutForm({ ...animaForm, modules: [] }, 'b.safetensors', 'anima', {}), null);
+  assert.ok(!('modules' in shootoutForm(form, 'z.safetensors', 'flux', { modules: [] }))); // not one that must have them: an empty list is never written
   // LoRA previews: the tag at its weight, six trigger words at most, then the test prompt
   assert.equal(previewPrompt('mika', 0.8, 'mika, pink hair', '1girl'), '<lora:mika:0.8>, mika, pink hair, 1girl');
   assert.equal(previewPrompt('mika', 1, 'a, b\nc, d, e, f, g, h', ' 1girl, '), '<lora:mika:1>, a, b, c, d, e, f, 1girl');
@@ -1342,4 +1368,84 @@ console.log('ok');
   assert.deepEqual(restoreData(cur, { ...bk, catalog: [{ id: 'new' }] }).catalog, [{ id: 'new' }]);
   assert.deepEqual(restoreData(cur, { ...bk, catalog: { id: 'x' } }).catalog, []); assert.equal(restoreData(cur, { ...bk, catalog: Array(600).fill({ id: 'z' }) }).catalog.length, 500);
   console.log('batch 3 ok');
+}
+{ // batch 4: what is in the picture (tags, Find similar, duplicates, the LoRA dataset)
+  assert.deepEqual(tagList({ tag: { long_hair: .9, '1girl': .99, ':d': .5, weak: .2, '^_^': .6, blue_eyes: .35 } }), ['1girl', 'long hair', '^_^', ':d', 'blue eyes']);
+  assert.deepEqual(tagList({ tag: { ab_cd: .9, c: .8, d: .7 } }, 2), ['ab cd', 'c']); assert.deepEqual(tagList(null), []);
+  assert.equal(captionOf(['1girl', 'long hair', 'blue eyes'], { trigger: 'mika', drop: ['blue_eyes'], max: 2 }), 'mika, 1girl, long hair');
+  assert.equal(captionOf(['Mika', '1girl', '1girl', 'smile'], { trigger: 'mika' }), 'mika, 1girl, smile'); // the trigger is not repeated, nor a tag
+  assert.equal(captionOf(['(long hair:1.2)', 'smile'], { drop: ['long_hair'] }), 'smile'); assert.equal(captionOf([], { trigger: ' mika ' }), 'mika'); assert.equal(captionOf(['a']), 'a');
+  assert.deepEqual(promptAsTags('<lora:x:1>, (smile:1.2), long_hair'), ['smile', 'long hair']);
+  assert.deepEqual(promptAsTags('ganyu \\(genshin impact\\), BREAK, [blush], {{masterpiece}}, smile, Smile\n:d, ^_^'), ['ganyu (genshin impact)', 'blush', 'masterpiece', 'smile', ':d', '^_^']);
+  assert.deepEqual(promptAsTags(''), []); assert.deepEqual(promptAsTags(undefined), []);
+  assert.equal(jaccard(['a', 'b'], ['b', 'c']), 1 / 3); assert.equal(jaccard([], []), 0); assert.equal(jaccard(['Long_Hair'], ['long hair']), 1);
+  const rows = [{ file: 'x', tags: ['a', 'b', 'c', 'd'] }, { file: 'y', tags: ['a', 'b'] }, { file: 'z', tags: ['q'] }, { file: 'w', tags: ['a', 'b'] }];
+  assert.deepEqual(similarTo(['a', 'b'], rows), [{ file: 'y', score: 1 }, { file: 'w', score: 1 }, { file: 'x', score: .5 }]); // best first, ties in order, z cut off
+  assert.deepEqual(similarTo(['a', 'b'], rows, 1).map(r => r.file), ['y']); assert.deepEqual(similarTo(['a', 'b'], rows, 200, .6).map(r => r.file), ['y', 'w']);
+  const ramp = Array.from({ length: 72 }, (_, i) => (i % 9) * 10), mirror = Array.from({ length: 72 }, (_, i) => (8 - i % 9) * 10);
+  assert.equal(dhash(ramp), 'ffffffffffffffff'); assert.equal(dhash(mirror), '0000000000000000');
+  assert.equal(hamming(dhash(ramp), dhash(mirror)), 64); assert.equal(hamming(dhash(ramp), dhash(ramp)), 0);
+  assert.equal(hamming('0000000000000000', '000000000000000f'), 4); assert.equal(hamming('8000000000000001', '0000000000000000'), 2); assert.equal(hamming('zz', '0000000000000000'), 64);
+  const a = { f: 'a', dh: '0000000000000000' }, b = { f: 'b', dh: '0000000000000007' }, c = { f: 'c', dh: '00000000000001ff' }, d = { f: 'd', dh: 'ffffffffffffffff' }, e = { f: 'e', dh: 'bad' };
+  assert.deepEqual(nearGroups([a, b, c, d, e]).map(g => g.map(x => x.f)), [['a', 'b', 'c']]); // a~b and b~c: one group (a and c are 9 bits apart)
+  assert.deepEqual(nearGroups([a, b, c, d], 6, (x, y) => x.f === 'a' && y.f === 'b').map(g => g.map(x => x.f)), [['b', 'c']]); // skip keeps a pair apart
+  assert.deepEqual(nearGroups([a, c], 6), []); assert.deepEqual(nearGroups([a, b], 2), []);
+  const k = (o) => ({ time: '2026-01-02', saved: true, w: 100, h: 100, ...o });
+  assert.equal(keeper([k({ id: 1 }), k({ id: 2, fav: true })]).id, 2);
+  assert.equal(keeper([k({ id: 1 }), k({ id: 2, albums: ['x'] })]).id, 2);
+  assert.equal(keeper([k({ id: 1, saved: false }), k({ id: 2 })]).id, 2);
+  assert.equal(keeper([k({ id: 1 }), k({ id: 2, w: 200 })]).id, 2);
+  assert.equal(keeper([k({ id: 1, time: '2026-01-03' }), k({ id: 2, time: '2026-01-01' })]).id, 2);
+  assert.equal(keeper([k({ id: 1, fav: true, w: 10 }), k({ id: 2, albums: ['x'], w: 999 })]).id, 1); // a favorite wins over everything else
+  assert.equal(pickTagger(['wd14-vit.v1', 'wd-vit-tagger-v3']), 'wd-vit-tagger-v3'); assert.equal(pickTagger(['other']), 'other'); assert.equal(pickTagger([]), '');
+  // the index in a temp folder: tags kept, a changed file starts over, incognito pictures never in it, the tagger never while busy
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-b4-'));
+  try {
+    const pic = path.join(dir, 'p1.png'), pinc = path.join(dir, 'inc.png'), file = path.join(dir, 'picture-index.json');
+    fs.writeFileSync(pic, Buffer.from('89504e470d0a1a0a00', 'hex')); fs.writeFileSync(pinc, Buffer.from('89504e470d0a1a0a11', 'hex'));
+    const hist = [{ file: pic, time: 't1', prompt: '1girl, smile, outdoors, blue sky, cloud, tree, grass, long hair' }, { file: pinc, time: 't2', incog: true, prompt: 'secret' }];
+    const sent = [], st = { autoTag: false }; let isBusy = false;
+    const forge = async (m, p, body) => { sent.push([p, body?.model]); if (p === '/tagger/v1/interrogators') return { models: ['wd14-vit.v1', 'wd-vit-tagger-v3'] }; if (p === '/tagger/v1/interrogate') return { caption: { tag: { '1girl': .99, long_hair: .9, weak: .2 } } }; };
+    const mk = () => picsSetup({ file, forge, forgeUp: async () => true, busy: () => isBusy, history: () => hist, entryOf: (f, t) => hist.find(h => h.file === f && h.time === t),
+      incognito: () => false, settings: () => st, exportDir: f => { fs.mkdirSync(f, { recursive: true }); return path.resolve(f); }, keepFolder: () => {} });
+    const call = (r, m, p, body) => r(new URL('http://x/studio/pics/' + p), { method: m }, body ? JSON.stringify(body) : '');
+    let r = mk(), s1 = await call(r, 'GET', 'tags');
+    assert.equal(s1.state, 'off'); assert.equal(s1.tagger, true); assert.equal(s1.total, 1); assert.equal(s1.done, 0); // the incognito picture is not counted
+    const wait = ms => new Promise(ok => setTimeout(ok, ms));
+    isBusy = true; await assert.rejects(call(r, 'POST', 'tag', { file: pic, time: 't1' }), e => e.code === 409); // never while a picture is being made
+    st.autoTag = true; assert.equal((await call(r, 'GET', 'tags')).state, 'working'); await wait(100); // the background run starts, and waits
+    assert.ok(!sent.some(([p]) => p === '/tagger/v1/interrogate')); isBusy = false;
+    await assert.rejects(call(r, 'POST', 'tag', { file: pinc, time: 't2' }), e => e.code === 409); // never an incognito picture
+    for (let i = 0; i < 50 && (await call(r, 'GET', 'tags')).state !== 'done'; i++) await wait(50); // the next kick: tagged in the background
+    assert.deepEqual(await call(r, 'POST', 'tag', { file: pic, time: 't1' }), { tags: '1girl, long hair' }); // known: not asked again
+    assert.equal(sent.filter(([p]) => p === '/tagger/v1/interrogate').length, 1);
+    assert.deepEqual(sent.find(([p]) => p === '/tagger/v1/interrogate'), ['/tagger/v1/interrogate', 'wd-vit-tagger-v3']);
+    const s2 = await call(r, 'GET', 'tags'); assert.equal(s2.state, 'done'); assert.deepEqual(s2.tags, { [pic]: '1girl, long hair' });
+    assert.deepEqual(await call(r, 'POST', 'hashes', { rows: [{ file: pic, time: 't1', dh: '0123456789abcdef' }, { file: pinc, time: 't2', dh: '0123456789abcdef' }, { file: pic, time: 't1', dh: 'nope' }] }), { kept: 1 });
+    assert.deepEqual(await call(r, 'GET', 'hashes'), { [pic]: '0123456789abcdef' });
+    r.flush();
+    const disk = JSON.parse(fs.readFileSync(file, 'utf8')); assert.equal(disk.v, 1); assert.deepEqual(Object.keys(disk.files), [pic.toLowerCase()]); assert.equal(disk.files[pic.toLowerCase()].tags, '1girl, long hair');
+    assert.ok(!fs.readFileSync(file, 'utf8').includes('inc.png') && !fs.readFileSync(file, 'utf8').includes('secret'));
+    fs.appendFileSync(pic, 'more'); // the file changed: a new run of Studio starts its row over
+    r = mk(); const s3 = await call(r, 'GET', 'tags'); assert.equal(s3.done, 0); assert.deepEqual(s3.tags, {}); assert.deepEqual(await call(r, 'GET', 'hashes'), {});
+    // exact copies: same bytes, grouped; another size is not
+    const cp = path.join(dir, 'p1 copy.png'); fs.copyFileSync(pic, cp); hist.push({ file: cp, time: 't3', prompt: hist[0].prompt });
+    const other = path.join(dir, 'p2.png'); fs.writeFileSync(other, 'xx'); hist.push({ file: other, time: 't4' });
+    assert.deepEqual(await call(r, 'POST', 'exact', {}), { groups: [[{ file: pic, time: 't1' }, { file: cp, time: 't3' }]] });
+    // the dataset: 001.png + 001.txt "trigger, tags"; tags from the tagger, the clip skipped; the same folder again is refused
+    hist.push({ file: path.join(dir, 'c.mp4'), time: 't5', kind: 'video' });
+    const ds = path.join(dir, 'ds1'), files = [{ file: pic, time: 't1' }, { file: path.join(dir, 'c.mp4'), time: 't5' }, { file: 'C:\\nope.png', time: 'x' }];
+    await assert.rejects(call(r, 'POST', 'dataset', { files, folder: ds, trigger: 'a\nb' }), e => e.code === 400);
+    await assert.rejects(call(r, 'POST', 'dataset', { files, folder: ds, max: 4 }), e => e.code === 400);
+    let v = await call(r, 'POST', 'dataset', { files, folder: ds, trigger: 'mika', drop: ['long_hair'] });
+    for (let i = 0; v.busy && i < 100; i++) { await new Promise(ok => setTimeout(ok, 20)); v = await call(r, 'GET', 'dataset'); }
+    assert.equal(v.busy, false); assert.equal(v.images, 1); assert.equal(v.skipped, 2); assert.equal(v.error, '');
+    assert.deepEqual(fs.readdirSync(ds).sort(), ['001.png', '001.txt']); assert.equal(fs.readFileSync(path.join(ds, '001.txt'), 'utf8'), 'mika, 1girl');
+    await assert.rejects(call(r, 'POST', 'dataset', { files, folder: ds, trigger: 'mika' }), e => e.code === 409 && /already has files/.test(e.message));
+    // without the tagger: the prompt's own tags (it reads like tags)
+    const ds2 = path.join(dir, 'ds2'); v = await call(r, 'POST', 'dataset', { files: [{ file: cp, time: 't3' }], folder: ds2, trigger: 'mika', tagger: false, max: 5 });
+    for (let i = 0; v.busy && i < 100; i++) { await new Promise(ok => setTimeout(ok, 20)); v = await call(r, 'GET', 'dataset'); }
+    assert.equal(fs.readFileSync(path.join(ds2, '001.txt'), 'utf8'), 'mika, 1girl, smile, outdoors, blue sky, cloud');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  console.log('batch 4 ok');
 }

@@ -11,6 +11,7 @@ import { once } from 'node:events';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { setup as civitaiSetup } from './civitai.mjs';
+import { setup as picsSetup } from './picindex.mjs';
 import { route as danbooru } from './danbooru.mjs';
 import { scan as scanModels, planRename, planDelete, planMerge, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
@@ -790,15 +791,49 @@ export function discordAnswer(status, text) {
 // A still's bytes for posting without its settings. A PNG loses its text chunks. Any other kind (Forge set to jpg or webp keeps the prompt,
 // seed, model and LoRAs in EXIF, even under a .png name: the magic bytes decide) is re-encoded with ffmpeg in its own format with the
 // metadata left out (a PNG would be several times bigger and could pass Discord's size limit); no ffmpeg → 409.
-const CLEAN_AS = { jpg: ['.jpg', ['-c:v', 'mjpeg', '-q:v', '2']], webp: ['.webp', ['-c:v', 'libwebp', '-q:v', '90']] }; // anything else becomes a PNG
-export async function cleanStill(file, dir) {
+// Re-encodes for a picture without its settings, best quality first: a step down when the copy would pass the size cap.
+// bitexact: ffmpeg leaves out its own name (a JPEG comment "Lavc…"), so a clean copy has no comment at all.
+const EXACT = ['-fflags', '+bitexact', '-flags:v', '+bitexact'];
+const CLEAN_AS = { jpg: ['.jpg', [2, 5, 9].map(q => ['-c:v', 'mjpeg', '-q:v', String(q), ...EXACT])], webp: ['.webp', [90, 75, 60].map(q => ['-c:v', 'libwebp', '-q:v', String(q), ...EXACT])] };
+const APP_OK = { 0xe0: ['JFIF\0', 'JFXX\0'], 0xe2: ['ICC_PROFILE\0'], 0xee: ['Adobe'] }; // JPEG segments that hold no text: format, color profile
+// Anything in a JPEG or WebP that can carry text (the prompt): a JPEG's EXIF / XMP (APP1), other APPn segments and comments (COM);
+// a WebP's EXIF and XMP chunks. true when some is left; a file that can't be read through counts as not clean.
+export function metaLeft(b, type = imageType(b)) {
+  if (type === 'jpg') {
+    for (let i = 2; i + 4 <= b.length;) {
+      if (b[i] !== 0xff) return true;
+      const m = b[i + 1]; if (m === 0xff) { i++; continue; }
+      if (m === 0xda || m === 0xd9) return false; // the picture data starts: no more segments before it
+      if (m >= 0xd0 && m <= 0xd7) { i += 2; continue; }
+      const len = b.readUInt16BE(i + 2), body = b.toString('latin1', i + 4, Math.min(b.length, i + 2 + len));
+      if (m === 0xfe || (m >= 0xe0 && m <= 0xef && !(APP_OK[m] || []).some(t => body.startsWith(t)))) return true;
+      i += 2 + len;
+    }
+    return true;
+  }
+  if (type === 'webp') {
+    for (let i = 12; i + 8 <= b.length; i += 8 + b.readUInt32LE(i + 4) + (b.readUInt32LE(i + 4) & 1)) if (['EXIF', 'XMP '].includes(b.toString('latin1', i, i + 4))) return true;
+    return false;
+  }
+  return type !== 'png';
+}
+// A still without its settings: a PNG without its text chunks, or a JPEG / WebP encoded again (a step down while over cap). If anything
+// that can hold text is still in the copy, it becomes a PNG without text instead (fail closed). left: for tests.
+export async function cleanStill(file, dir, { cap = Infinity, left = metaLeft } = {}) {
   const type = imageType(headOf(file));
   if (type === 'png') return { bytes: stripPngText(fs.readFileSync(file)), ext: '.png' };
   if (!ffmpegOk()) throw Object.assign(new Error('This picture is not a PNG, so its settings can’t be taken out without ffmpeg. ' + NO_FFMPEG), { code: 409 });
-  const [ext, codec] = CLEAN_AS[type] || ['.png', []], out = path.join(dir, 'clean' + ext);
-  await ffmpeg([...HEAD, '-i', file, '-map_metadata', '-1', ...codec, '-frames:v', '1', out]);
-  const bytes = fs.readFileSync(out);
-  return { bytes: ext === '.png' ? stripPngText(bytes) : bytes, ext }; // newer ffmpeg builds can write an eXIf chunk into a PNG: stripped too
+  const [ext, tries] = CLEAN_AS[type] || ['.png', [[]]];
+  if (ext !== '.png') for (const codec of tries) {
+    const out = path.join(dir, 'clean' + ext);
+    await ffmpeg([...HEAD, '-i', file, '-map_metadata', '-1', ...codec, '-frames:v', '1', out]);
+    const bytes = fs.readFileSync(out);
+    if (left(bytes, type)) break; // not proven clean: the PNG below
+    if (bytes.length <= cap || codec === tries.at(-1)) return { bytes, ext };
+  }
+  const out = path.join(dir, 'clean.png');
+  await ffmpeg([...HEAD, '-i', file, '-map_metadata', '-1', '-frames:v', '1', out]);
+  return { bytes: stripPngText(fs.readFileSync(out)), ext: '.png' }; // newer ffmpeg builds can write an eXIf chunk into a PNG: stripped too
 }
 // One POST to the saved address (checked by webhookOk), no redirect followed. Errors carry no address.
 // readAnswer: settles once, with the status already received, when the answer ends or the connection drops (a dropped one must not
@@ -835,10 +870,10 @@ async function discordSend({ file, time, prompt, note, mark }) {
       await ffmpeg([...HEAD, '-i', en.file, '-map_metadata', '-1', '-c', 'copy', src]);
     }
     const size = fs.statSync(src).size;
-    if (size > DISCORD_MAX + 65536) throw no(`Discord takes files up to 10 MB: this one is ${mb(size)} MB`, 413); // a PNG's settings text can still make up the last few KB
+    if (size > DISCORD_MAX + 65536 && (clip || withPrompt || src !== en.file || imageType(headOf(src)) === 'png')) throw no(`Discord takes files up to 10 MB: this one is ${mb(size)} MB`, 413); // a PNG's settings text can still make up the last few KB; a JPEG or WebP is encoded again (a step down when too big)
     let bytes, ext = path.extname(en.file).toLowerCase();
     if (clip || withPrompt) bytes = fs.readFileSync(src);
-    else { const dir = tmpFor(en); dirs.push(dir); ({ bytes, ext } = await cleanStill(src, dir)); } // a picture without its prompt: a PNG's text chunks, or a clean re-encode
+    else { const dir = tmpFor(en); dirs.push(dir); ({ bytes, ext } = await cleanStill(src, dir, { cap: DISCORD_MAX })); } // a picture without its prompt: a PNG's text chunks, or a clean re-encode
     if (bytes.length > DISCORD_MAX) throw no(`Discord takes files up to 10 MB: this one is ${mb(bytes.length)} MB`, 413);
     const content = [typeof note === 'string' ? note.slice(0, 500) : '', withPrompt ? String(en.prompt || '').slice(0, 1500) : ''].filter(Boolean).join('\n').slice(0, 2000);
     const { status, text } = await postWebhook(url, discordBody({ name: (clip ? 'clip' : 'picture') + ext, type: MEDIA[ext] || 'application/octet-stream', bytes, content }));
@@ -931,6 +966,16 @@ async function setWallpaper({ file, time }) {
 }
 const headOf = (f, n = 16) => { const b = Buffer.alloc(n), fd = fs.openSync(f, 'r'); try { return b.subarray(0, fs.readSync(fd, b, 0, n, 0)); } finally { fs.closeSync(fd); } }; // a file's first bytes
 
+// A folder to copy into (Export…, the LoRA dataset): checked, made if new, and checked again as the disk sees it. Answers its full path.
+function exportDir(folder) {
+  const no = msg => { throw Object.assign(new Error(msg), { code: 400 }); };
+  if (!exportOk(folder)) no('Pick a folder on this PC, outside Studio’s and Forge’s own folders');
+  const dir = path.win32.resolve(folder);
+  fs.mkdirSync(dir, { recursive: true });
+  const real = fs.realpathSync.native(dir), roots = [ROOT, forgeDir()].flatMap(r => { try { return [r, fs.realpathSync.native(r)]; } catch { return [r]; } });
+  if (!exportOk(real, roots)) no('Pick a folder on this PC, outside Studio’s and Forge’s own folders'); // a link or short name into them
+  return dir;
+}
 // POST /studio/bulk { op, files: [{ file, time }], album?, to?, folder? }: each goes through entryOf(); unknown ones are skipped and counted.
 async function bulk({ op, files, album, to, folder, mark }) {
   const found = (Array.isArray(files) ? files : []).filter(x => typeof x?.file === 'string').map(x => entryOf(x.file, x.time)), hits = [...new Set(found.filter(Boolean))];
@@ -957,11 +1002,7 @@ async function bulk({ op, files, album, to, folder, mark }) {
     for (const h of hits) { setAlbum(h, album, op === 'album-add'); out.done++; }
   } else if (op === 'forget') { forget(hits); out.done = hits.length; }
   else if (op === 'export') { // copies (a clip: its mp4) under a free name: nothing there is ever overwritten
-    if (!exportOk(folder)) no('Pick a folder on this PC, outside Studio’s and Forge’s own folders');
-    const dir = path.win32.resolve(folder);
-    fs.mkdirSync(dir, { recursive: true });
-    const real = fs.realpathSync.native(dir), roots = [ROOT, forgeDir()].flatMap(r => { try { return [r, fs.realpathSync.native(r)]; } catch { return [r]; } });
-    if (!exportOk(real, roots)) no('Pick a folder on this PC, outside Studio’s and Forge’s own folders'); // a link or short name into them
+    const dir = exportDir(folder);
     const m = wantMark(typeof mark === 'boolean' ? mark : undefined); // the watermark goes on the copies only; a file that can't carry it is copied as it is and counted
     if (m) out.unmarked = 0;
     for (const h of hits) {
@@ -1113,8 +1154,14 @@ async function modelPreview({ file, time, rel, replace }) {
   if (incog || en.incog) no('Model previews are off while incognito: the picture would be kept', 409);
   if (renaming) no(busyMsg(), 409);
   if (fs.statSync(file).size > BG_MAX) no('That picture is too big: 15 MB at most', 413);
-  const buf = fs.readFileSync(file);
-  if (imageType(buf) !== 'png') no('Only a PNG picture can be a preview', 400);
+  let buf = fs.readFileSync(file);
+  const type = imageType(buf);
+  if (type === 'jpg' || type === 'webp') { // Forge set to save JPEG or WebP: the preview becomes a PNG copy (ffmpeg)
+    if (!ffmpegOk()) no('Only a PNG picture can be a preview, and turning this one into a PNG needs ffmpeg. ' + NO_FFMPEG, 400);
+    const tmp = tmpFor(en);
+    try { await ffmpeg([...HEAD, '-i', file, '-frames:v', '1', path.join(tmp, 'pv.png')]); buf = fs.readFileSync(path.join(tmp, 'pv.png')); } finally { rmTree(tmp); }
+  } else if (type !== 'png') no('Only a PNG, JPEG or WebP picture can be a preview', 400);
+  if (renaming) no(busyMsg(), 409); // again: the copy took a moment
   const models = path.join(forgeDir(), 'models');
   const c = typeof rel === 'string' && Object.values(scanModels(models, path.join(ROOT, 'model-cache.json'), extraModelDirs())).find(x => x.rel === rel && (x.kind === 'ckpt' || x.kind === 'lora'));
   if (!c) no('That model is not in Forge’s model folders any more', 404);
@@ -1345,6 +1392,9 @@ async function civitaiModels() {
 }
 const civitai = civitaiSetup({ forgeDir, forge, getKey: () => data.settings.civitaiKey || '', listModels: civitaiModels, canAuto: () => !incog && data.settings.civitaiUpdates === true,
   incognito: () => !!incog, cacheFile: path.join(ROOT, 'civitai-cache.json') });
+// What is in each gallery picture (picindex.mjs): tags from the WD14 Tagger, look-alike and exact fingerprints, the LoRA dataset export.
+const pics = picsSetup({ file: path.join(ROOT, 'picture-index.json'), forge, forgeUp, busy: () => !!(making() || renaming), history: () => data.history, entryOf: (f, t) => entryOf(f, t), incognito: () => !!incog,
+  settings: () => data.settings, exportDir, keepFolder: dir => { data.settings.datasetFolder = dir; saveData(); } });
 // Pictures deleted outside Studio (in Explorer): their gallery entries go too. Only while their drive is there, so an unplugged
 // drive keeps them; never while a picture is being made, saved or renamed. Answers the files forgotten.
 function forgetMissing() {
@@ -1682,7 +1732,7 @@ async function quit(why, code = 0) {
   if (quitting) return; quitting = true;
   console.log(`Studio is closing: ${why}`);
   try { if (forgeCtl.managed()) await forgeCtl.stop(); } catch (e) { console.error('Could not stop Forge:', e.message); }
-  wipeIncog();
+  wipeIncog(); pics.flush(); // the last tags of picture search
   if (code === 75 && BG) { server.close(); startBackground({ STUDIO_RESTARTED: '1' }); process.exit(0); } // no .bat to start it again: a new background copy
   process.exit(code);
 }
@@ -1727,8 +1777,8 @@ const readBody = req => new Promise((ok, bad) => {
 // What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
 // folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
 const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'ckptSettings', 'catalog', 'manga'];
-const SERVER_ONLY = ['civitaiKey', 'discordWebhook', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
-// guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
+const SERVER_ONLY = ['civitaiKey', 'discordWebhook', 'forgeOutdirs', 'exportFolder', 'datasetFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
+// guardForgeDirs; exportFolder by bulk; datasetFolder by the LoRA dataset (picindex.mjs); forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
 // Explorer on a folder or file (an argument made here, never text from the page).
 const explorer = arg => spawn('explorer.exe', [arg], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
 const FORGE_FOLDERS = { forge: '.', ckpt: 'models/Stable-diffusion', lora: 'models/Lora', vae: 'models/VAE', te: 'models/text_encoder', controlnet: 'models/ControlNet', esrgan: 'models/ESRGAN' };
@@ -1978,6 +2028,10 @@ export const server = http.createServer(async (req, res) => {
       const out = await civitai(url, req, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '');
       return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
     }
+    if (url.pathname.startsWith('/studio/pics/')) { // picture search, duplicates, the LoRA dataset (picindex.mjs)
+      const out = await pics(url, req, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '');
+      return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
+    }
     if (url.pathname.startsWith('/studio/danbooru/') && req.method === 'GET') { // danbooru.mjs: posts, tag autocomplete, pictures streamed through
       const out = await danbooru(url, req, res);
       return out === true ? undefined : out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
@@ -2041,12 +2095,13 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // clear only once we own the port, so a second copy that fails to start can't touch the first one's images
   // Closing Studio (Ctrl+C, the console window's X, Ctrl+Break, a stop): the incognito pictures go first.
   // A Forge that Studio started goes with it (Windows would end it anyway: it is Studio's child).
-  for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} wipeIncog(); process.exit(0); });
+  for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} wipeIncog(); pics.flush(); process.exit(0); });
   server.listen(PORT, '127.0.0.1', () => {
     clearUnsaved();
     console.log(`Forge Studio: ${page}  (Forge: ${FORGE.origin})`);
     openPage();
     scanSaveFolder(); // pictures already in the save folder
+    pics.start(); // picture search: looks at pictures in the background while Forge is idle, once switched on
     // Forge's output folders, checked once Forge answers (it may still be starting): see guardForgeDirs.
     const check = () => ensureGuard().catch(() => setTimeout(check, 15e3));
     check();

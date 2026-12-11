@@ -19,14 +19,20 @@ export function nineSeeds(seed, rand = Math.random) {
 }
 
 // Compare checkpoints: what one checkpoint's picture changes in the form. Same model type: only the checkpoint. Another type: its
-// type, text encoder / VAE, sampler, scheduler, steps, CFG and shift from the type's saved defaults (never its size or checkpoint);
-// then what was remembered for that checkpoint (modelnotes.js) on top. arch: the checkpoint's type; f.arch: the form's.
-const OTHER_TYPE = ['modules', 'sampler', 'scheduler', 'steps', 'cfg', 'shift'], MEMORY = ['sampler', 'scheduler', 'steps', 'cfg', 'shift', 'clipSkip'];
-export function shootoutForm(f, ckpt, arch, defaults = {}, memory) {
-  const out = { checkpoint: ckpt };
-  if (arch && arch !== f.arch) { out.arch = arch; for (const k of OTHER_TYPE) if (defaults?.[k] !== undefined) out[k] = defaults[k]; }
+// type, sampler, scheduler, steps, CFG and shift from the type's saved defaults (never its size or checkpoint); then what was
+// remembered for that checkpoint (modelnotes.js) on top. arch: the checkpoint's type; f.arch: the form's.
+// Text encoder / VAE: the checkpoint's own (its .json's vae_te, as Browse uses), else the type's saved ones when there are any,
+// else the form's (same type only). null: a type that needs them has none, so its picture can't be made.
+const OTHER_TYPE = ['sampler', 'scheduler', 'steps', 'cfg', 'shift'], MEMORY = ['sampler', 'scheduler', 'steps', 'cfg', 'shift', 'clipSkip'];
+export const NEEDS_PARTS = ['anima', 'qwen', 'qwen21', 'zit', 'lumina', 'klein']; // checkpoints of these types hold no text encoder or VAE
+export function shootoutForm(f, ckpt, arch, defaults = {}, memory, own = []) {
+  const out = { checkpoint: ckpt }, other = !!arch && arch !== f.arch, mine = Array.isArray(own) ? own.filter(Boolean) : [];
+  if (other) { out.arch = arch; for (const k of OTHER_TYPE) if (defaults?.[k] !== undefined) out[k] = defaults[k]; }
+  if (mine.length) out.modules = mine;
+  else if (other && defaults?.modules?.length) out.modules = defaults.modules;
   for (const k of MEMORY) if (memory?.[k] !== undefined && memory[k] !== null && memory[k] !== '') out[k] = memory[k];
-  return out;
+  const mods = out.modules || (other ? [] : f.modules || []);
+  return NEEDS_PARTS.includes(arch || f.arch) && !mods.length ? null : out;
 }
 
 // Make missing LoRA previews: the LoRA at its weight, its first six trigger words, then the test prompt. Commas tidied.
@@ -57,7 +63,6 @@ if (globalThis.document) setup();
 function setup() {
   const sets = new Map(); // id → { id, kind, title, cells: [{ jobId, cap, data, entry }], cell?, finish, quiet, … }
   let nid = 0;
-  const NO_THEN = { recFace: false, recHands: false, recUp: false, recCut: false }; // Create's "Then" steps would run on every picture of a set
   const ending = () => !forgeUp ? '. It starts when Forge is back' : qPaused ? ' (paused: press Resume in Queue)' : '';
   const dlg = $('#setDlg');
 
@@ -70,9 +75,9 @@ function setup() {
     if (queue.length + cells.length > Q_MAX) { toast(`The queue holds ${Q_MAX} waiting jobs at most: ${title} needs ${plural(cells.length, 'place')}`, 'bad'); return null; }
     const id = ++nid, jobs = [], set = { ...opts, id, kind, title, cells: [] };
     for (const [i, c] of cells.entries()) {
-      const job = withMode(opts.mode || mode, () => (opts.shot ? shot : snapshot)({ ...NO_THEN, ...c.over }, 1));
+      const job = withMode(opts.mode || mode, () => (opts.shot ? shot : snapshot)(c.over, 1)); // Create's "Then" steps never run on a set's pictures (app.js recipeAfter)
       if (!job) return null; // snapshot said why
-      if (c.draft) { job.body.draft = draftOf(c.draft); job.form = { ...c.draft, ...NO_THEN }; }
+      if (c.draft) { job.body.draft = draftOf(c.draft); job.form = c.draft; }
       Object.assign(job, { per: 0, set: { id, i }, label: `${job.body.draft ? 'Draft · ' : ''}${title} · ${c.cap}` });
       if (!opts.keep) job.body.autoSave = false; // kept unsaved, like a sheet's cells
       set.cells.push({ jobId: job.id, cap: c.cap, data: c.data }); jobs.push(job);
@@ -89,7 +94,13 @@ function setup() {
     try { s.cell?.(c, s); } catch (e) { console.error(e); } // never into run()'s own error handling
   }
   // From syncDock() and when a dialog closes: a set whose jobs are all over goes to its kind's finish, once.
+  const finishing = new Set(); // Pick from 9 tiles whose Finish job runs or waits
   function tick() {
+    for (const c of finishing) { // a Finish job that left without a picture (skipped, stopped, removed, failed): the tile can finish again
+      if (c.state !== 'busy') { finishing.delete(c); continue; }
+      if (c.finJob === running?.id || queue.some(j => j.id === c.finJob)) continue;
+      finishing.delete(c); c.state = ''; if (dlg.open) drawSet();
+    }
     for (const s of [...sets.values()]) {
       if (!setOver(s.cells, running?.id, queue.map(j => j.id)) || (!s.quiet && $('dialog[open]'))) continue;
       sets.delete(s.id);
@@ -142,7 +153,7 @@ function setup() {
         if (queue.length >= Q_MAX) return toast(`The queue holds ${Q_MAX} waiting jobs at most. Let some finish first.`, 'bad');
         const job = finishJob(c.entry); if (!job) return;
         job.onDone = en => { c.fin = en.find(x => !x.grid) || en[0]; c.state = 'fin'; if (dlg.open) drawSet(); };
-        c.state = 'busy'; drawSet(); start(job);
+        c.state = 'busy'; c.finJob = job.id; finishing.add(c); drawSet(); start(job);
       },
       finish: (s, made) => openSet(s, made),
     });
@@ -176,11 +187,15 @@ function setup() {
     if (await dlgResult($('#shootDlg')) !== 'ok') return;
     const list = chosen(); if (list.length < 2 || list.length > 6) return;
     const seed = typeof f.seed === 'number' && f.seed >= 0 ? f.seed : Math.floor(Math.random() * 2 ** 32);
-    const mixed = list.some(x => x.arch && formA && x.arch !== formA), memory = D.settings.ckptMemory !== false ? D.ckptSettings || {} : {};
-    const cells = list.map(x => {
-      const arch = x.arch || formA, use = shootoutForm({ ...f, arch: formA }, x.value, arch, arch ? typeDefaults(arch) : {}, memory[x.value]);
-      return { over: { ...use, seed, batch: 1, script: '' }, cap: mixed && x.arch ? `${x.label} · ${archLabel(x.arch)}` : x.label, data: { use } };
+    const mixed = list.some(x => x.arch && formA && x.arch !== formA), memory = D.settings.ckptMemory !== false ? D.ckptSettings || {} : {}, missing = [];
+    const cells = list.flatMap(x => {
+      const arch = x.arch || formA, m = lists.models.find(y => ckptName(y) === x.value), own = netMeta(m?.filename || '').json?.vae_te;
+      const use = shootoutForm({ ...f, arch: formA }, x.value, arch, arch ? typeDefaults(arch) : {}, memory[x.value], Array.isArray(own) ? own.map(fileName) : []);
+      if (!use) { missing.push(x.label); return []; }
+      return [{ over: { ...use, seed, batch: 1, script: '' }, cap: mixed && x.arch ? `${x.label} · ${archLabel(x.arch)}` : x.label, data: { use } }];
     });
+    if (missing.length) toast(`Left out ${missing.join(', ')}: ${missing.length === 1 ? 'it needs' : 'they need'} a text encoder and VAE, and none is set for ${missing.length === 1 ? 'its' : 'their'} model type. Pick them once in Create with that type, or in Browse.`, 'bad');
+    if (cells.length < 2) return cells.length ? toast('Only one checkpoint is left to make: nothing to compare', 'bad') : undefined;
     make('shoot', 'Compare checkpoints', cells, {
       shot: true, hint: `Same prompt, same seed (${seed}), one picture per checkpoint.${mixed ? ' A checkpoint of another type used that type’s saved defaults.' : ''}`,
       btns: (c, i) => btn(i, 'use', 'Use this checkpoint', 'primary') + (c.state === 'saved' || c.entry.saved !== false ? '<span class="hint">Saved ✓</span>' : btn(i, 'save', 'Save')),
@@ -298,12 +313,13 @@ function setup() {
       cell(c, s) {
         s.pending.push((async () => {
           const en = c.entry;
+          if (en.incog || incog) { s.priv = (s.priv || 0) + 1; return; } // incognito came on while the set ran: nothing is kept
           if (en.saved === false && !await saveImage(en, true)) return; // the catalog's pictures must last
           D.catalog = catalogPut(cat(), { id: 's-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: c.data.kind, name: c.data.name, add: c.data.add, arch: a, file: en.file, time: en.time });
           s.made++; await persist('catalog'); if ($('#catDlg').open) drawCat();
         })().catch(e => toast('Could not add a style: ' + e.message, 'bad')));
       },
-      async finish(s) { await Promise.all(s.pending); if ($('#catDlg').open) drawCat(); toast(`${plural(s.made, 'style')} added to the catalog`); },
+      async finish(s) { await Promise.all(s.pending); if ($('#catDlg').open) drawCat(); toast(`${plural(s.made, 'style')} added to the catalog${s.priv ? `. ${plural(s.priv, 'picture')} made while incognito ${s.priv === 1 ? 'was' : 'were'} not added` : ''}`, s.priv ? 'bad' : ''); },
     });
   }
   async function addStyles() {

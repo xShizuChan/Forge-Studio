@@ -26,6 +26,9 @@ let gFilter = 'all', lbIndex = -1, lbItems = [];
 // Gallery: the album on show ('' = all pictures); Select mode and the picked entry objects (Save moves a file: read h.file when acting)
 let gAlbum = '', gSelMode = false, gSel = new Set(), gAnchor = null, selNote = '';
 let gF = { model: '', lora: '', mode: '', shape: '', date: '', char: '', outfit: '', expr: '' }; // the Filters row (galfilter.js): '' = any
+// Picture search (pics.js): what the WD14 Tagger saw in each picture (file → "tag, tag"), and Find similar's result
+// ({ name, rank: Map(file → place) }: only those pictures, best first) or null.
+let picTags = new Map(), gSimilar = null;
 let shown = null, stripItems = [], justSaved = '', pinned = false; // preview: the entry on show, the recent strip, the last file the Save button wrote; pinned: picked from the strip while a job runs, so the live preview leaves it alone
 // Mode: txt2img, img2img, inpaint or video. Per browser (not in presets). <html data-mode> switches the layout (style.css).
 const MODES = { txt2img: 'Text → Image', img2img: 'Image → Image', inpaint: 'Inpaint', video: 'Video' };
@@ -1266,7 +1269,7 @@ async function run(job) {
 // Recipes (recipe.js, the "Then" boxes under Generate): after a new picture, the selected steps run on it in turn, each on the
 // picture the step before it made (or the same one, when a fix found nothing). Follow-up jobs (fixes, upscales) never start more.
 function recipeAfter(job, entries) {
-  if (job.kind !== 'gen' || job.body?.from || !job.form) return; // upscales, cutouts and fixes never start more
+  if (job.kind !== 'gen' || job.body?.from || !job.form || job.set) return; // upscales, cutouts and fixes never start more; nor a picture set's jobs
   const steps = window.Recipe?.steps(job.form) || []; if (!steps.length) return;
   for (const en of entries) if (!isVid(en) && !en.error) recipeOn(en, steps);
 }
@@ -1727,8 +1730,10 @@ $('#autoSave').onchange = $('#sAutoSave').onchange = async e => {
 function galleryItems() {
   const q = $('#gSearch').value.toLowerCase();
   const fl = window.GalFilter, on = fl.active(gF), now = new Date();
-  return D.history.filter(h => (gFilter === 'all' || (gFilter === 'fav' ? h.fav : gFilter === 'video' ? isVid(h) : gFilter === 'draft' ? !!h.draft : h.saved === false)) && (!gAlbum || h.albums?.includes(gAlbum))
-    && (!q || (h.prompt + ' ' + h.preset + ' ' + modeName(h)).toLowerCase().includes(q)) && (!on || fl.match(h, gF, sizeOf(h), now, whoOf(h))));
+  const list = D.history.filter(h => (gFilter === 'all' || (gFilter === 'fav' ? h.fav : gFilter === 'video' ? isVid(h) : gFilter === 'draft' ? !!h.draft : h.saved === false)) && (!gAlbum || h.albums?.includes(gAlbum))
+    && (!q || (h.prompt + ' ' + h.preset + ' ' + modeName(h) + ' ' + (picTags.get(h.file) || '')).toLowerCase().includes(q)) && (!on || fl.match(h, gF, sizeOf(h), now, whoOf(h)))
+    && (!gSimilar || gSimilar.rank.has(h.file)));
+  return gSimilar ? list.sort((a, b) => gSimilar.rank.get(a.file) - gSimilar.rank.get(b.file)) : list;
 }
 // The character cards a picture shows: kept with it (server.mjs), else worked out from its prompt (cards.js whoIn) for older
 // pictures, once per change of the cards; never written back.
@@ -1775,7 +1780,8 @@ function renderGallery() {
   const drafts = D.history.some(h => h.draft); $('#gDrafts').hidden = !drafts; if (!drafts && gFilter === 'draft') setGFilter('all');
   drawFilters();
   const all = galleryItems(), items = all.slice(0, 400), days = new Map(), q = $('#gSearch').value;
-  items.forEach((h, i) => { const d = dayOf(h.time); if (!days.has(d)) days.set(d, []); days.get(d).push([h, i]); });
+  // by day; Find similar: one list in its own order
+  items.forEach((h, i) => { const d = gSimilar ? 'Most alike first' : dayOf(h.time); if (!days.has(d)) days.set(d, []); days.get(d).push([h, i]); });
   $('#grid').innerHTML = [...days].map(([day, list]) => `<h3 class="day">${esc(day)}<span>${list.every(([h]) => isVid(h)) ? plural(list.length, 'video') : plural(list.length, 'picture')}</span></h3><div class="grid">` + list.map(([h, i]) => { const [w, hh] = dims(h); return (
     `<figure data-i="${i}" tabindex="0" data-tint="${MODES[h.mode] ? h.mode : 'txt2img'}" class="${isVid(h) ? 'vid' : ''}${gSel.has(h) ? ' sel' : ''}"${isVid(h) ? ` data-file="${esc(h.file)}"` : ''}` +
     `${gSelMode ? ` role="checkbox" aria-checked="${gSel.has(h)}"` : ''} style="--r:${(w / hh).toFixed(3)}" title="${esc([(h.prompt || '').split('\n')[0].slice(0, 140), h.seed != null && 'seed ' + h.seed].filter(Boolean).join(' · '))}"><img loading="lazy" src="${stillUrl(h)}" alt="">` +
@@ -1791,7 +1797,7 @@ function renderGallery() {
   $('#gEmptyText').textContent = q ? 'Try a different word, or clear the search.' : nf ? 'Change the filters, or clear them to see everything again.' : gFilter === 'fav' ? 'Press the heart on an image to keep it here.'
     : gFilter === 'video' ? 'Make one in Create → Video, or press “Animate” under a picture.' : gAlbum ? `Press Select, pick pictures, then Album… → Add to “${gAlbum}”.` : 'Every picture you make lands here, newest first. Right-click one for everything you can do with it.';
   $('#gEmptyGo').hidden = !!(q || nf || gAlbum || ['fav', 'video'].includes(gFilter));
-  drawAlbums(); drawSel();
+  drawAlbums(); drawSel(); window.Pics?.pull(); // pics.js: the tags for the search (once per 30 s at most)
   if (document.activeElement !== $('#gSize')) $('#gSize').value = parseInt(getComputedStyle($('#grid')).getPropertyValue('--gh')) || 250; // the stored size, or the default for this width
 }
 // Filters row (galfilter.js): a menu for each choice, built from what the gallery holds now, with how many pictures each has.
@@ -1811,10 +1817,12 @@ function drawFilters() {
   }
   if (!gF.char) gF.outfit = gF.expr = ''; // outfits and expressions are a character's
   $('#gFilters [data-f="outfit"]').hidden = $('#gFilters [data-f="expr"]').hidden = !gF.char;
-  const n = window.GalFilter.active(gF);
+  $('#gSimChip').hidden = !gSimilar; if (gSimilar) $('#gSimChip span').textContent = `Similar to ${gSimilar.name}`;
+  const n = window.GalFilter.active(gF) + !!gSimilar;
   $('#gFilterBtn span').textContent = n ? `Filters (${n})` : 'Filters'; $('#gFilterBtn').classList.toggle('on', n > 0); $('#gfClear').disabled = !n;
 }
-function clearFilters() { gF = { ...window.GalFilter.BLANK }; renderGallery(); }
+function clearFilters() { gF = { ...window.GalFilter.BLANK }; gSimilar = null; renderGallery(); }
+$('#gSimChip').onclick = () => { gSimilar = null; renderGallery(); };
 $('#gFilterBtn').onclick = () => { const row = $('#gFilters'); row.hidden = !row.hidden; $('#gFilterBtn').setAttribute('aria-expanded', !row.hidden); };
 $('#gFilters').onchange = e => { const k = e.target.dataset.f; if (k) { gF[k] = e.target.value; renderGallery(); } };
 $('#gfClear').onclick = $('#gEmptyClear').onclick = clearFilters;
@@ -1882,7 +1890,7 @@ function drawSel() {
   $('#selBar').hidden = !gSelMode;
   $('#selCount').textContent = n ? `${n} selected` : 'Click pictures to pick them';
   $('#selNote').textContent = selNote; $('#selNote').hidden = !selNote;
-  for (const b of ['#selNone', '#selFav', '#selAlbum', '#selExport', '#selForget', '#selDelete']) $(b).disabled = !n;
+  for (const b of ['#selNone', '#selFav', '#selAlbum', '#selExport', '#selDataset', '#selForget', '#selDelete']) $(b).disabled = !n;
   $('#selFav').innerHTML = icon('heart') + (n && hs.every(h => h.fav) ? 'Unfavorite' : 'Favorite');
   $('#selCmp').disabled = n < 2 || n > 4 || hs.some(isVid); $('#selGrid').disabled = hs.filter(h => !isVid(h)).length < 2;
   const nd = hs.filter(canFinish).length; $('#selFinish').textContent = `Finish drafts (${nd})`; $('#selFinish').disabled = !nd;
@@ -1955,14 +1963,23 @@ $('#selForget').onclick = async () => {
   const r = await bulk('forget', hs); if (!r) return;
   dropGone(r.gone); doneSel(`Removed ${plural(r.done, 'picture')} from the gallery`, r);
 };
-$('#selDelete').onclick = async () => {
-  const hs = selected(), temp = hs.filter(h => h.saved === false).length, kept = hs.length - temp; // unsaved ones are Studio's own temp files: deleted for good (server.mjs bulk recycle)
+// Delete (Select mode, the duplicate finder): the same question, then saved pictures to the Recycle Bin and unsaved ones gone, 200 at
+// a time (the Recycle Bin call stops after 60 s). Answers the files that went, or null when not asked through or nothing went.
+async function deletePictures(hs) {
+  const temp = hs.filter(h => h.saved === false).length, kept = hs.length - temp; // unsaved ones are Studio's own temp files: deleted for good (server.mjs bulk recycle)
   if (!hs.length || !await ask([kept && `${plural(kept, 'saved picture')} will move to the Windows Recycle Bin, where you can put ${kept === 1 ? 'it' : 'them'} back. Files on a USB stick or network drive have no Recycle Bin, so they are left alone.`,
-    temp && `${plural(temp, 'unsaved picture')} will be gone for good.`].filter(Boolean).join('\n\n'), { title: `Delete ${plural(hs.length, 'picture')}?`, ok: 'Delete', danger: true })) return;
-  const r = await bulk('recycle', hs); if (!r) return;
-  dropGone(r.gone); doneSel(`${plural(r.done, 'picture')} deleted${r.done - temp > 0 ? `: ${r.done - temp === 1 ? 'it is' : 'they are'} in the Recycle Bin` : ''}`, r);
-  if (r.failed.length) toast(`Not deleted: ${someNames(r.failed)}${r.why ? ` (${r.why})` : ''}`, 'bad');
-};
+    temp && `${plural(temp, 'unsaved picture')} will be gone for good.`].filter(Boolean).join('\n\n'), { title: `Delete ${plural(hs.length, 'picture')}?`, ok: 'Delete', danger: true })) return null;
+  const all = { done: 0, skipped: 0, failed: [], gone: [], why: '' };
+  for (let i = 0; i < hs.length; i += 200) {
+    const r = await bulk('recycle', hs.slice(i, i + 200)); if (!r) break;
+    all.done += r.done; all.skipped += r.skipped || 0; all.failed.push(...r.failed); all.gone.push(...r.gone); all.why ||= r.why || '';
+  }
+  if (!all.done && !all.failed.length && !all.skipped) return null;
+  dropGone(all.gone); doneSel(`${plural(all.done, 'picture')} deleted${all.done - temp > 0 ? `: ${all.done - temp === 1 ? 'it is' : 'they are'} in the Recycle Bin` : ''}`, all);
+  if (all.failed.length) toast(`Not deleted: ${someNames(all.failed)}${all.why ? ` (${all.why})` : ''}`, 'bad');
+  return all.gone;
+}
+$('#selDelete').onclick = () => deletePictures(selected());
 // Compare: 2-4 pictures in equal boxes, two also with a slider; under them the settings that differ (pnginfo.js infoDiff).
 // pick: a weight test's { name, weights } (one per picture): each gets a Use button that sets that weight in the prompt.
 function openCompare(hs, pick) {
@@ -2283,6 +2300,7 @@ function renderSettings() {
   $('#sNotify').checked = store.get('notify') === '1' && window.Notification?.permission === 'granted';
   window.CkptMem?.settings(); window.Civitai?.keyState(); window.Civitai?.updates(); // civitai.js: whether an API key is saved; the new-version check's state
   window.Share?.draw(); // share.js: the Discord webhook's state, the watermark card
+  window.Pics?.settings(); // pics.js: Search inside pictures
   renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeUpdates(); drawForgeRun(); pollForgeLog(); drawBackups();
 }
 // ---------- backups (server.mjs /studio/backups): the data file once a day; Restore brings back the shared collections and settings ----------

@@ -9,6 +9,7 @@ unsaved/
 backups/
 backgrounds/
 watermark/
+picture-index.json
 logs/
 *.log
 forge.pid

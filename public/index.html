@@ -646,12 +646,14 @@
       <span class="menuwrap"><button class="ghost menubtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Cull, or import pictures from another folder"><span>More</span><svg class="i"><use href="#i-down"/></svg></button><div class="card libmenu" popover aria-label="More">
         <button id="gCull" title="Go through these pictures one at a time and sort them fast: K keeps, X rejects. Nothing is deleted until you say so.">Cull: keep or reject, one by one</button>
         <button id="gImport" title="Add pictures from another folder, like Forge's own output folder, to this gallery. The files stay where they are.">Import from another folder…</button>
+        <button id="gDupes" title="Finds pictures that are in the gallery twice, and pictures that look almost the same. Nothing is deleted until you say so.">Find duplicates…</button>
       </div></span>
     </div>
     <div class="gtools gfilters" id="gFilters" hidden>
       <select data-f="model" aria-label="Model"></select><select data-f="lora" aria-label="LoRA"></select><select data-f="mode" aria-label="Mode"></select>
       <select data-f="shape" aria-label="Shape"></select><select data-f="date" aria-label="Date"></select>
       <select data-f="char" aria-label="Character"></select><select data-f="outfit" aria-label="Outfit" hidden></select><select data-f="expr" aria-label="Expression" hidden></select>
+      <button class="chip on" id="gSimChip" type="button" hidden title="Show every picture again"><span></span> ×</button>
       <button class="ghost sm" id="gfClear">Clear filters</button>
     </div>
     <div id="grid"></div>
@@ -668,6 +670,7 @@
       <button class="ghost sm" id="selFinish" title="Makes each picked draft again in full, one job each: same seed and settings, with the Hires fix and ADetailer it left out">Finish drafts</button>
       <button class="ghost sm" id="selGrid" title="Puts the picked pictures into one grid picture and saves it (no videos)">Save as grid</button>
       <button class="ghost sm" id="selExport" title="Copy the files into a folder">Export…</button>
+      <button class="ghost sm" id="selDataset" title="Copies the pictures into a new folder, each with a text file that says what is in it, for training a LoRA">LoRA dataset…</button>
       <button class="ghost sm" id="selForget" title="The files stay in your folder">Remove from gallery</button>
       <button class="ghost sm danger" id="selDelete" title="Delete the picked pictures: saved ones go to the Recycle Bin, unsaved ones are gone for good">Delete…</button>
       <button class="primary sm" id="selDone">Done</button>
@@ -895,6 +898,12 @@
         <div class="seg" id="sReplace"><button data-v="Number Suffix">Add a number (name-1, name-2…)</button><button data-v="Override">Replace it</button></div>
         <p class="hint" id="sExample"></p>
         <div class="row"><button class="primary" id="sSave">Save folder and name</button><button class="ghost" id="sOpen"><svg class="i"><use href="#i-folder"/></svg>Open folder</button></div>
+      </details>
+      <details class="card narrow sset" data-sec="s-search" open>
+        <summary><h2>Search inside pictures</h2></summary>
+        <label class="switchrow"><span><b>Look at my pictures so search finds what is in them</b><span class="hint">Uses the WD14 Tagger extension inside Forge. While Forge is idle, Studio asks it what each gallery picture shows and keeps those tags on this PC (picture-index.json in Studio's folder). The first time, Forge downloads the tagger's model (a few hundred MB). Nothing is sent anywhere else.</span></span><input type="checkbox" class="switch" id="sAutoTag"></label>
+        <p class="hint" id="sAutoTagState" aria-live="polite"></p>
+        <div class="row" id="sTagInstall" hidden><button class="primary sm extInstall" type="button" data-ext="tagger">Install WD14 Tagger</button></div>
       </details>
       <details class="card narrow sset" data-tint="privacy" data-sec="s-privacy" open>
         <summary><h2>Privacy</h2></summary>
@@ -1279,6 +1288,39 @@
     <div class="row"><button class="primary" value="rename" id="albumRename">Rename</button><button class="ghost danger" value="delete" formnovalidate>Delete album</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
   </form>
 </dialog>
+<!-- Find duplicates (pics.js): exact copies and look-alikes, side by side; the selected ones go through the gallery's Delete -->
+<dialog id="dupDlg" class="sheet wide" aria-labelledby="dupTitle" data-tint="gallery">
+  <div class="sheethead"><h2 id="dupTitle">Find duplicates</h2>
+    <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody">
+    <p class="hint">Exact copies are the same file twice. Look-alikes are pictures that look almost the same. A draft and its finished picture, an upscale or a fixed face are steps of one picture and are not listed. Nothing is deleted until you press Delete.</p>
+    <div class="row"><span class="hint" id="dupProg" aria-live="polite"></span><button class="ghost sm" id="dupStop" type="button" hidden>Stop</button></div>
+    <div id="dupList"></div>
+  </div>
+  <div class="sheetfoot row"><button class="ghost danger" id="dupDel" type="button" disabled>Delete the selected (0)…</button></div>
+</dialog>
+<!-- LoRA dataset (pics.js, picindex.mjs): the selected pictures into a folder, each with a caption text file -->
+<dialog id="dsDlg" class="sheet small ask" aria-labelledby="dsTitle" data-tint="gallery">
+  <div class="sheetbody">
+    <h2 id="dsTitle">LoRA dataset</h2>
+    <p class="hint">Copies the selected pictures into a folder, each with a text file that says what is in it. That is the shape LoRA trainers such as OneTrainer and kohya read.</p>
+    <label class="lbl" for="dsFolder">Folder (new or empty)</label>
+    <input id="dsFolder" type="text" maxlength="400" autocomplete="off" spellcheck="false">
+    <label class="lbl" for="dsTrigger">Trigger word</label>
+    <input id="dsTrigger" type="text" maxlength="100" autocomplete="off" spellcheck="false">
+    <p class="hint">Goes first in every text file. Use the word you will type to call the LoRA.</p>
+    <label class="switchrow"><span><b>Describe each picture with WD14 tags</b></span><input type="checkbox" class="switch" id="dsTagger"></label>
+    <p class="note" id="dsNoTagger" hidden>No tagger: the text files hold the trigger word and each picture's own prompt tags.</p>
+    <div class="row" id="dsInstall" hidden><button class="primary sm extInstall" type="button" data-ext="tagger">Install WD14 Tagger</button></div>
+    <label class="lbl" for="dsDrop">Leave out these tags</label>
+    <input id="dsDrop" type="text" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="pink hair, blue eyes">
+    <p class="hint">Things the trigger word should stand for, like the character's hair and eye color: left out, the LoRA learns them as part of the word.</p>
+    <label class="lbl" for="dsMax">At most</label>
+    <div class="dsmaxrow"><input id="dsMax" type="number" min="5" max="100" step="1" value="40" class="dsmax"><span class="hint">tags</span></div>
+    <div id="dsRun" hidden><progress id="dsBar" class="dsbar" max="1" value="0"></progress><p class="hint" id="dsCount" aria-live="polite"></p></div>
+    <div class="row"><button class="primary" type="button" id="dsGo">Export</button><button class="ghost" type="button" id="dsCancel">Cancel</button></div>
+  </div>
+</dialog>
 <!-- Export… (app.js selExport): the folder, and the watermark box when a watermark is saved -->
 <dialog id="expDlg" class="sheet small ask" aria-labelledby="expTitle" data-tint="gallery">
   <form method="dialog" class="sheetbody">
@@ -1548,6 +1590,7 @@
           <button class="ghost sm" id="lbPv" title="Shows this picture on the card of a checkpoint or LoRA it was made with, in Browse">Use as preview…</button>
           <button class="ghost sm" id="lbWall" title="Windows shows this picture behind your desktop icons">Set as wallpaper</button>
           <button class="ghost sm" id="lbShare" title="Sends this picture to a Discord channel, with a webhook you saved in Settings">Post to Discord…</button>
+          <button class="ghost sm" id="lbSimilar" title="Shows the gallery pictures most like this one: what is in them and their prompts">Find similar</button>
         </div>
         <div class="row">
           <button class="ghost sm danger" id="lbForget" title="Deletes the picture's file too: a saved one goes to the Recycle Bin  ( Delete )">Delete</button>
@@ -1636,6 +1679,7 @@
 <script type="module" src="learn.js"></script>
 <script type="module" src="zoom.js"></script>
 <script type="module" src="sets.js"></script>
+<script type="module" src="pics.js"></script>
 <script type="module" src="cmdk.js"></script>
 </body>
 </html>

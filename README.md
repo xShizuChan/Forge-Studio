@@ -38,7 +38,7 @@ Made in Studio with ordinary community models through Forge Neo, the same models
 | | | |
 |---|---|---|
 | ![](docs/samples/01-anime-cafe.jpg) | ![](docs/samples/10-real-neon-tokyo.jpg) | ![](docs/samples/08-anime-magical-girl.jpg) |
-| ![](docs/samples/15-3d-fox-inventor.jpg) | ![](docs/samples/17-anime-chibi.jpg) | ![](docs/samples/11-real-sunflowers.jpg) |
+| ![](docs/samples/15-3d-inventor.jpg) | ![](docs/samples/17-anime-chibi.jpg) | ![](docs/samples/11-real-sunflowers.jpg) |
 | ![](docs/samples/06-anime-dragon.jpg) | ![](docs/samples/13-real-gamer-room.jpg) | ![](docs/samples/18-anime-retro-90s.jpg) |
 
 More in [docs/samples](docs/samples).

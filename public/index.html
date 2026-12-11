@@ -90,7 +90,9 @@
     <button class="ghost sm" id="forgeSettingsBtn"><svg class="i"><use href="#i-gear"/></svg>Forge settings…</button>
   </div>
   <button class="icon ghost" id="arrangeBtn" aria-pressed="false" title="Arrange: move the tabs and sections around, swap the prompt and the picture, resize the panels" aria-label="Arrange the layout"><svg class="i"><use href="#i-grip"/></svg></button>
-  <button class="icon ghost" id="helpBtn" title="Keyboard shortcuts  ( ? )" aria-label="Keyboard shortcuts">?</button>
+  <button class="icon ghost" id="helpBtn" aria-haspopup="menu" aria-expanded="false" title="Help: a guided look at this tab, the keyboard shortcuts, the lessons" aria-label="Help">?</button>
+  <!-- Help (app.js): the tour of the tab on show (tour.js), the shortcuts (the ? key opens them straight away), Learn, the set-up guide -->
+  <div class="card libmenu" id="helpPop" popover aria-label="Help"><button data-tour title="Points out the parts of this tab one at a time">Show me around this tab</button><button id="hpKeys">Keyboard shortcuts</button><button id="hpLearn" title="Short lessons, in the Learn tab">Lessons</button><button id="hpWelcome" title="Forge’s folder, the save folder and a first picture">Set-up guide</button></div>
   <button class="icon ghost" id="incogBtn" aria-pressed="false" aria-label="Incognito" title="Incognito: Studio remembers nothing new"><svg class="i"><use href="#i-incog"/></svg></button>
   <button class="icon ghost" id="themeBtn" title="Theme and colors (Settings → Appearance)" aria-label="Theme and colors"><svg class="i"><use href="#i-palette"/></svg></button>
   <button class="icon ghost" id="settingsBtn" data-view="settings" data-tint="settings" title="Settings  ( 9 )" aria-label="Settings"><svg class="i"><use href="#i-gear"/></svg></button>
@@ -1765,5 +1767,6 @@
 <script type="module" src="surprise.js"></script>
 <script type="module" src="train.js"></script>
 <script type="module" src="cmdk.js"></script>
+<script type="module" src="tour.js"></script>
 </body>
 </html>

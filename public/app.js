@@ -2515,7 +2515,7 @@ async function openWelcome() {
     D.settings = { ...D.settings, welcome: false };
     try { await persist('settings'); } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
   }
-  if (v === 'finish') firstPicture();
+  if (v === 'finish') window.Tour ? window.Tour.start('create', firstPicture) : firstPicture(); // a look around Create, then the first picture
 }
 async function wSaveFolder() { // Next on step 2: saved like Settings → Saving (the server refuses network folders)
   const f = $('#wFolder').value.trim(), st = $('#wFolderState');
@@ -2847,6 +2847,7 @@ function show(v) {
   for (const g of $$('.navgroup')) { const a = g.querySelector('[data-view].on'), m = g.querySelector('.navmenu'); m.classList.toggle('on', !!a); m.firstElementChild.textContent = a ? a.textContent : m.dataset.label; }
   $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
   if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown(); if (v === 'danbooru') window.Danbooru?.shown(); if (v === 'extbrowse') window.ExtBrowse?.shown(); if (v === 'learn') window.Learn?.shown(); if (v === 'merge') window.Merge?.shown(); if (v === 'manga') window.Manga?.shown(); if (v === 'train') window.Train?.shown();
+  window.Tour?.shown(v); // the first visit offers a tour
   store.set('view', v);
   requestAnimationFrame(() => scrollTo(0, viewScroll[v] || 0));
 }
@@ -2943,7 +2944,13 @@ $('#themeBtn').onclick = () => openSetting('#sBg');
 // The Color-coded legend lists every section by its own title, so a section added later shows up by itself.
 const drawLegend = () => { $('#legendSecs').innerHTML = $$('#create [data-sec]').map(el => `<span class="chip" data-tint="${esc(el.dataset.sec)}">${esc(el.querySelector('h2').textContent)}</span>`).join(''); };
 drawLegend(); // again when extensions.js adds panels for other extensions
-$('#helpBtn').onclick = () => $('#helpDlg').showModal();
+$('#helpBtn').onclick = () => menuAt($('#helpBtn'), $('#helpPop'), true);
+$('#helpPop').addEventListener('toggle', e => $('#helpBtn').setAttribute('aria-expanded', e.newState === 'open'));
+$('#helpPop').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $('#helpPop').hidePopover();
+  if (b.id === 'hpKeys') $('#helpDlg').showModal(); else if (b.id === 'hpLearn') show('learn'); else if (b.id === 'hpWelcome') openWelcome(); else window.Tour?.start();
+};
 $$('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 // click on the dimmed area closes; a dialog that answers (dlgResult) hears it as Esc, without waiting for 'close'
 $$('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d && d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close(); }));

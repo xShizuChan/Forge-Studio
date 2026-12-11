@@ -48,6 +48,7 @@ import { metaToInfotext, metaParts, picResources, fixLoraNames } from './public/
 import { nsfwNum, slimPic, ttlCache, slimPage } from './civitai.mjs';
 import { PRESETS, trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps, loraNameTaken } from './train.mjs';
 import { trainProgressText } from './public/train.js';
+import { placeNote, TOURS } from './public/tour.js';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
 assert.equal(fillTokens('[date] [time] [seed]', t), '2026-11-29 09-05-07 42');
@@ -1100,8 +1101,24 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(L.blocks, [{ t: 'p', text: 'Intro line one line two' }, { t: 'h', text: 'Step' }, { t: 'ul', items: ['a', '**b**'] }, { t: 'try', label: 'Set it', patch: { steps: 25, mode: 'img2img' } }, { t: 'go', label: 'Gallery', view: 'gallery' }, { t: 'img', src: 'pic.png', alt: 'A caption' }, { t: 'p', text: '[try: broken | {nope}]' }]);
   assert.equal(rich('a **b** c', x => x.replace(/</g, '&lt;')), 'a <b>b</b> c');
   const ls = lessons(); assert.ok(ls.length >= 10 && ls.every(l => l.file.endsWith('.txt') && l.title && l.minutes), JSON.stringify(ls.slice(0, 2)));
-  for (const l of ls) { const P = parseLesson(fs.readFileSync(path.join('public', 'learn', l.file), 'utf8')); assert.ok(P.blocks.length > 3 && P.audio && P.video === l.file.replace(/\.txt$/, '.mp4'), l.file); for (const b of P.blocks) if (b.t === 'try') assert.ok(Object.keys(b.patch).length, l.file); }
+  // a lesson's video is its own name (or none yet: a new lesson gets one when it is recorded)
+  for (const l of ls) { const P = parseLesson(fs.readFileSync(path.join('public', 'learn', l.file), 'utf8')); assert.ok(P.blocks.length > 3 && P.audio === l.file.replace(/\.txt$/, '.mp3') && (!P.video || P.video === l.file.replace(/\.txt$/, '.mp4')), l.file); for (const b of P.blocks) if (b.t === 'try') assert.ok(Object.keys(b.patch).length, l.file); }
   assert.deepEqual(lessons('C:\\no\\such\\folder'), []);
+}
+// ---- tour.js: where the note goes, and every spot a tour points at is still in the page ----
+{
+  const at = (l, t, w, h) => ({ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h }), n = { w: 300, h: 150 };
+  assert.deepEqual(placeNote(null, n, 1000, 800), { x: 350, y: 325 }); // no spot: the middle
+  assert.deepEqual(placeNote(at(400, 100, 200, 40), n, 1000, 800), { x: 350, y: 152 }); // under it
+  assert.deepEqual(placeNote(at(400, 700, 200, 40), n, 1000, 800), { x: 350, y: 538 }); // no room under: over it
+  assert.deepEqual(placeNote(at(10, 10, 300, 780), n, 1000, 800), { x: 322, y: 325 }); // tall: beside it
+  assert.deepEqual(placeNote(at(0, 0, 1000, 800), n, 1000, 800), { x: 350, y: 642 }); // fills the window: at the bottom
+  assert.deepEqual(placeNote(at(950, 100, 40, 40), n, 1000, 800), { x: 692, y: 152 }); // kept inside the window
+  const html = fs.readFileSync('public/index.html', 'utf8');
+  for (const [v, steps] of Object.entries(TOURS)) {
+    assert.ok(html.includes(`id="${v}" class="view`), v);
+    for (const s of steps) for (const id of (s.at || '').match(/#[\w-]+/g) || []) assert.ok(html.includes(`id="${id.slice(1)}"`), `${v}: ${id}`);
+  }
 }
 console.log('ok');
 

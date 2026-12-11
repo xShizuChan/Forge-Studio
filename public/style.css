@@ -1615,3 +1615,15 @@ header .arrangebar > span { flex: 1 1 320px; }
 .dsbar { width: 100%; accent-color: var(--accent); margin-top: 10px; }
 .dsmaxrow { display: flex; gap: 8px; align-items: center; }
 input.dsmax { width: 90px; flex: none; }
+/* The guide (tour.js): the page dimmed around one spot with a note beside it; the offer on a tab's first visit */
+.tour { position: fixed; inset: 0; z-index: 10000; }
+.tourblock { position: absolute; inset: 0; }
+.tour.dim .tourblock { background: var(--backdrop); }
+.tourspot { position: fixed; border-radius: 12px; pointer-events: none; box-shadow: 0 0 0 3px var(--accent), 0 0 0 200vmax var(--backdrop);
+  transition: left .25s var(--ease), top .25s var(--ease), width .25s var(--ease), height .25s var(--ease); }
+.tournote { position: fixed; width: min(340px, calc(100vw - 16px)); padding: 14px 16px; box-shadow: var(--pop); transition: left .25s var(--ease), top .25s var(--ease); }
+.tournote h3 { margin: 4px 0 6px; }
+.tournote p { margin: 0 0 12px; line-height: 1.45; }
+.touroffer { position: fixed; left: 16px; bottom: 16px; z-index: 900; max-width: min(400px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; box-shadow: var(--pop); animation: pop .2s var(--ease); }
+.touroffer .row { flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) { .tourspot, .tournote { transition: none; } .touroffer { animation: none; } }

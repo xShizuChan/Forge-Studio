@@ -15,5 +15,5 @@ Press **Generate** (or Ctrl+Enter). The bar fills, the picture appears, and a st
 [try: A good first size and step count | {"width":832,"height":1216,"steps":25,"cfg":5}]
 
 ## Saving
-The **save switch** under Generate decides whether pictures go to your folder straight away or stay in Studio until you press Save on one. Unsaved pictures say so in the Gallery and vanish when Studio closes.
+The **Auto-save** switch under Generate decides whether pictures go to your folder straight away or stay in Studio until you press Save on one. Unsaved pictures say so in the Gallery and vanish when Studio closes.
 [go: Try it now | create]

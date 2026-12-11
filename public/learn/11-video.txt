@@ -5,16 +5,16 @@ video: 11-video.mp4
 The **Video** mode uses Wan 2.2 to make short clips. It needs the Wan models installed; the section says which are missing.
 
 ## Four ways
-- **Animate image**: drop a picture and describe the motion. The picture comes to life. Under any finished picture, **Animate** sends it here.
+- **Animate image**: drop a picture and describe the motion. The picture comes to life. Under any finished picture, **Use in → Animate** sends it here.
 - **Text → video**: a clip from the prompt alone.
-- **First + last frame**: two pictures; the clip moves from one to the other. **Last frame** under a picture sets the second one.
+- **First + last frame**: two pictures; the clip moves from one to the other. **Use in → Last frame** under a picture sets the second one.
 - **Copy a dance**: your character copies the moves of a dance video. It has its own set-up; lesson 18 covers it.
 
 ## What to write
 Describe motion, not the scene: `she turns her head and smiles, hair moving in the wind, camera slowly pushes in`. The picture already holds the scene.
 
 ## Length and speed
-Frames and frames per second set the length; the section shows the seconds. Start short (2 to 3 seconds) while you test. The speed LoRA makes clips in far fewer steps; keep it on unless you know why not.
+The **Length** slider sets the number of frames; clips play at 16 frames per second, and the section shows the seconds. Start short (2 to 3 seconds) while you test. The speed LoRA makes clips in far fewer steps; keep it on unless you know why not.
 
 ## Going on
 **Continue** under a finished clip uses its last frame as the start of the next clip, so a longer story is several clips in a row. The Gallery keeps clips with the pictures and plays them. Open a clip there to export it as a GIF, WebP or MP4, smooth or as a ping-pong loop (lesson 18).

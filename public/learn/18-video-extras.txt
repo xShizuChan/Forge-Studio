@@ -6,7 +6,7 @@ Lesson 11 covers the Wan 2.2 video modes. Two more things work with clips.
 
 ## Copy a dance
 In **Video** mode, **Copy a dance** makes your character copy the moves of a dance video you give it. Here is how it goes.
-- Drop your **character picture** in the start image box.
+- Drop your character in the **Character picture** box.
 - Drop the **dance video** in the Dance video box (MP4, WebM, MOV, MKV or AVI, up to 500 MB).
 - Choose **Seconds to copy**: 3, 5, 8 or 10, counted from the start.
 - Press **Generate**.

@@ -9,7 +9,7 @@ Every picture, newest first, grouped by day. Search by prompt word (and, once yo
 Delete sends the file to the Windows Recycle Bin, so a mistake can be undone there. Unsaved pictures are gone for good: they were never on disk.
 
 ## The open picture
-Click a picture to open it big. **Enter** or a double-click goes fullscreen; the arrow keys step through; **Delete** deletes. Under it are the same buttons as in Create: Vary, Fix, Upscale, Use in. It also has **Find similar**, **Post to Discord…** and **Set as wallpaper** (lesson 21).
+Click a picture to open it big. **Enter** or a double-click goes fullscreen; the arrow keys step through; **Delete** deletes. Under it are the same buttons as in Create: Vary (with Fix inside), Upscale, Use in. It also has **Find similar**, **Post to Discord…** and **Set as wallpaper** (lesson 21).
 
 ## Keyboard
 - **Ctrl+Enter** generates. **1** to **9** switch tabs in the order they are in. **L** opens the LoRA browser. **/** jumps to the search box on tabs that have one. **Q** shows the queue.
@@ -21,5 +21,5 @@ Click a picture to open it big. **Enter** or a double-click goes fullscreen; the
 - **Arrange** (the grip in the top bar) lets you drag tabs into a new order, move the sections of Create, swap the prompt and the picture, and drag the handles between panels to resize them. Everything is remembered.
 - **Theme and colors** (the palette) sets light or dark, an accent color, and a background.
 - **Customize** in the settings panel hides sections you never use. **Simple / Advanced** is the quick version of that.
-- **Incognito** (the mask) makes pictures that are not kept and not remembered, for when you lend the screen.
+- **Incognito** (the crossed-out eye) makes pictures that are not kept and not remembered, for when you lend the screen.
 [go: Open the Gallery | gallery]

@@ -6,7 +6,7 @@ video: 16-models-and-ideas.mp4
 In the Model section, **Compare checkpoints…** makes one picture per checkpoint with the same prompt and seed. Select 2 to 6 checkpoints and **Make pictures**. Forge loads each in turn, so it takes a while. The pictures appear side by side in one window; click one to see it big.
 
 ## Settings remembered for each checkpoint
-Every checkpoint likes its own sampler, steps and CFG. Studio notes the ones you used and puts them back when you pick that checkpoint again, with a short message. **Forget** under the checkpoint list clears them for that one. Settings → Models has the switch.
+Every checkpoint likes its own sampler, steps and CFG. Studio notes the ones you used and puts them back when you pick that checkpoint again, with a short message. **Forget** under the checkpoint list clears them for that one. Settings → Models & CivitAI has the switch.
 
 ## Missing LoRA previews
 In **Add a LoRA…**, **Make missing previews…** makes one picture for each LoRA that has none, so every card shows what it does.

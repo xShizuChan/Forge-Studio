@@ -11,7 +11,7 @@ Press **Add a LoRA…** under the prompt (or L). Click a card and `<lora:name:0.
 Many LoRAs need a word in the prompt to wake up. The card shows them; they are not added for you. The **pencil** on a card opens the LoRA editor: give it a shorter name, a default weight, and select which of its words go in with it, every time.
 
 ## Characters
-A **Character card** (on the left, under Presets) keeps a character's LoRA, its trigger words, its hair and eyes and clothes, and the negative that goes with it. Apply it and all of that lands in the prompt in one go. Make one from a preset you already have, or from scratch.
+A **Character card** (on the left, under Presets) keeps a character's LoRA, trigger words, outfits and expressions, and the negative that goes with it. Click it and press **Insert**, and the LoRA, words and negative land in the prompt in one go; pick an outfit or expression to add those. Make one from a preset you already have, or from scratch.
 
 ## Presets
 A **preset** is the whole form: model, size, steps, prompt, everything. **+ New** saves what is on screen; clicking a preset loads it. Folders keep them tidy. The Starter presets are a good base for each model type.

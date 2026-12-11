@@ -1361,6 +1361,8 @@ async function run(job, queued) {
     // Forge went away: the job waits at the front and the queue carries on when Forge is back. Else it is dropped, and
     // the waiting ones pause so nothing starts by surprise.
     if (x.offline && !stopReq) { queue.unshift(job); qRound(job, job.done); } else qPaused = queue.length > 0; // stopped or skipped: not again
+    // a Generate forever round that failed would fail the same way next round, over and over: forever stops (Forge gone: it waits instead)
+    if (forever && !queued && !x.offline) { forever = false; msg += ' · Generate forever stopped'; }
   } finally {
     clearInterval(poll); running = null; busy = false; curJob = ''; liveBtn();
     $('#bar').style.width = '0'; document.body.style.setProperty('--p', 0); document.body.classList.remove('busy');

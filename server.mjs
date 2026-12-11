@@ -414,9 +414,12 @@ export function exportArgs({ kind, src, out, w = 0, h = 0, fps = 16, at = 'top',
 }
 // The watermark on a still picture: overlay's format=auto and a fixed pixel format leave every pixel outside the mark as it was
 // (without format=auto the whole picture goes through YUV and changes). alpha: keep a see-through background (a cutout).
-export function markArgs({ src, stamp, out, box, alpha }) {
+// as: 'png', or 'jpg' / 'webp' for a JPEG or WebP picture, written in its own format at a high quality, with no metadata (as a clean copy).
+export function markArgs({ src, stamp, out, box, alpha, as = 'png' }) {
+  const enc = as === 'jpg' ? ['-map_metadata', '-1', '-c:v', 'mjpeg', '-q:v', '2', '-pix_fmt', 'yuvj444p'] : as === 'webp' ? ['-map_metadata', '-1', '-c:v', 'libwebp', '-q:v', '90', '-pix_fmt', alpha ? 'yuva420p' : 'yuv420p']
+    : ['-update', '1', '-pix_fmt', alpha ? 'rgba' : 'rgb24'];
   return [...HEAD, '-i', src, '-i', stamp, '-filter_complex', `[1:v]scale=${box.tw}:${box.th}:flags=lanczos[wm];[0:v][wm]overlay=x=${box.x}:y=${box.y}:format=auto`,
-    '-frames:v', '1', '-update', '1', '-pix_fmt', alpha ? 'rgba' : 'rgb24', out];
+    '-frames:v', '1', ...enc, out];
 }
 // The watermark on a whole clip (a copy for Export… or a post): re-encoded as the clips are, no sound.
 export function markClipArgs({ src, stamp, out, box, strip }) {
@@ -496,7 +499,7 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
   if (video) await ensureGuard().catch(() => {}); // learn Forge's real video folder before the first clip changes it
   const tmp = video && path.join(dir, `forge-${Date.now()}`);
   payload.override_settings = { ...payload.override_settings, ...overridesFor(mode, tmp) };
-  if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409 }); // checked after the request's body arrived
+  if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409, wait: true }); // checked after the request's body arrived; wait: a queued job waits (app.js run)
   generating++;
   try {
     const res = splitImages(await forge('POST', `/sdapi/v1/${route}`, payload, true));
@@ -549,7 +552,7 @@ async function upscale({ file, time, scale, upscaler, priv: asked }) {
   const img = fs.readFileSync(file), [w, h] = pngSize(img) || [src.w, src.h];
   if (w * h * scale * scale > 67e6) throw Object.assign(new Error(`That would be ${Math.round(w * scale)} × ${Math.round(h * scale)}: too big (67 megapixels at most)`), { code: 400 });
   const priv = !!incog || asked === true || !!src.incog;
-  if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409 }); // checked after the request's body arrived
+  if (renaming) throw Object.assign(new Error(busyMsg()), { code: 409, wait: true }); // checked after the request's body arrived; wait: a queued job waits (app.js run)
   upscaling++;
   let res; try { res = await forge('POST', '/sdapi/v1/extra-single-image', { image: img.toString('base64'), resize_mode: 0, upscaling_resize: scale, upscaler_1: upscaler }); } finally { upscaling--; }
   return derived(src, res, priv, 'up', { upscaled: { by: scale, with: upscaler } });
@@ -732,19 +735,23 @@ function wantMark(asked) {
   if (!m && asked === true) throw Object.assign(new Error(ffmpegOk() ? 'No watermark is saved: make one in Settings → Saving first' : 'Watermarks need ffmpeg (the same program Video uses). ' + NO_FFMPEG), { code: 409 });
   return m;
 }
-// A marked copy of a PNG picture or a clip in a new temp folder: { dir, file } (the caller removes dir), or null for any other kind of
-// file. The picture's settings text is put back (ffmpeg's PNG has none); strip: a clip leaves its metadata out.
+// A marked copy of a picture (PNG, JPEG, WebP) or a clip in a new temp folder: { dir, file } (the caller removes dir), or null for any
+// other kind of file. A PNG gets its settings text back (ffmpeg's PNG has none); a JPEG or WebP stays in its format, without metadata
+// (Studio can't write its settings back in there); strip: a clip leaves its metadata out.
 async function markedCopy(en, m, strip = false) {
-  const clip = en.kind === 'video', buf = clip ? null : fs.readFileSync(en.file);
-  if (!clip && imageType(buf) !== 'png') return null;
-  const size = clip ? [en.w, en.h] : pngSize(buf);
-  if (!size || !size[0] || !size[1]) throw Object.assign(new Error('The size of this clip is not known, so it can’t get a watermark'), { code: 409 });
-  const box = markBox(size[0], size[1], m.sw, m.sh, m.spec), dir = tmpFor(en), file = path.join(dir, clip ? 'm.mp4' : 'm.png');
+  const clip = en.kind === 'video', buf = clip ? null : fs.readFileSync(en.file), type = clip ? 'mp4' : imageType(buf);
+  if (!['mp4', 'png', 'jpg', 'webp'].includes(type)) return null;
+  const dir = tmpFor(en), file = path.join(dir, 'm.' + type);
   try {
+    let src = en.file, head = buf;
+    if (type === 'jpg' || type === 'webp') { src = path.join(dir, 's.png'); await ffmpeg([...HEAD, '-i', en.file, '-frames:v', '1', src]); head = headOf(src, 32); } // its size and see-through, as a PNG
+    const size = clip ? [en.w, en.h] : pngSize(head);
+    if (!size || !size[0] || !size[1]) throw Object.assign(new Error('The size of this clip is not known, so it can’t get a watermark'), { code: 409 });
+    const box = markBox(size[0], size[1], m.sw, m.sh, m.spec);
     if (clip) await ffmpeg(markClipArgs({ src: en.file, stamp: m.file, out: file, box, strip }));
     else {
-      await ffmpeg(markArgs({ src: en.file, stamp: m.file, out: file, box, alpha: buf[25] === 4 || buf[25] === 6 })); // byte 25: the PNG's color type (4 and 6 have see-through)
-      fs.writeFileSync(file, pngText(fs.readFileSync(file), en.infotext || (await pngHead(buf))?.infotext || ''));
+      await ffmpeg(markArgs({ src, stamp: m.file, out: file, box, alpha: head[25] === 4 || head[25] === 6, as: type })); // byte 25: the PNG's color type (4 and 6 have see-through)
+      if (type === 'png') fs.writeFileSync(file, pngText(fs.readFileSync(file), en.infotext || (await pngHead(buf))?.infotext || ''));
     }
     return { dir, file };
   } catch (e) { rmTree(dir); throw e; }
@@ -1737,6 +1744,9 @@ const forgeCtl = makeForge({ root: ROOT, dir: () => forgePulling || forgeDir(), 
 const pages = new Map(), pagesGone = new Set(); // gone: pages that said bye (a closing tab also says sleep, and that may arrive second)
 let hadPage = false, emptySince = 0, quitting = false;
 const BUSY = { error: 'A picture is being made (maybe in another tab). Wait until it is finished, or confirm to stop it.', busy: true };
+// Quit and Restart: what is under way, for the page's question (app.js askFirst). A training is a child of Studio: closing Studio ends it.
+const busyNow = () => making() ? BUSY : forgePulling ? { ...BUSY, error: 'Forge is being updated. Wait until it is finished, or confirm to stop it.' }
+  : { ...BUSY, training: true, error: 'A LoRA is being trained. Closing Studio stops it, and nothing is added to Forge.' };
 function watchPages() { // HIDDEN only: no page open for a while → Studio was closed
   const now = Date.now();
   for (const [id, p] of pages) if (!p.live && !pageOpen(p, now)) pages.delete(id);
@@ -1751,9 +1761,11 @@ function watchPages() { // HIDDEN only: no page open for a while → Studio was 
 const QDIR = path.join(ROOT, 'queue'), QINDEX = path.join(QDIR, 'index.json');
 let qIdx = { token: '', page: '', startAt: 0, order: [], done: {} };
 const qMem = new Map();
-// May the tab with this token take and change the kept jobs? Yes when none wait, when it owns them (a reload keeps the token), or
-// when the owner's page is gone (alive(page): that page is open). Then it becomes the owner. Two tabs never run the same jobs.
-export const queueFor = (q, token, alive) => !q.order.length || !q.token || q.token === token || !alive(q.page);
+// May the tab with this token use the kept jobs? Yes when none wait, or when it owns them (a reload keeps the token). take: the GET
+// that hands the jobs over, which may also move them to a new tab when the owner's page is gone (alive(page): that page is open) or
+// nobody owns them (a Studio restart keeps the owner). A POST never takes them: a tab that never got the jobs must not reorder or drop
+// them. Two tabs never run the same jobs.
+export const queueFor = (q, token, alive, take = false) => !q.order.length || q.token === token || (take && (!q.token || !alive(q.page)));
 const qFile = id => path.join(QDIR, id + '.json');
 function qSave() {
   if (!qIdx.order.length && !fs.existsSync(QDIR)) return; // nothing ever kept: no folder
@@ -1775,25 +1787,26 @@ function qLoad() { // at start: the index, and nothing in the folder that it doe
   const keepNames = new Set(['index.json', ...qIdx.order.map(id => id + '.json')]);
   for (const n of names) if (!keepNames.has(n)) rm(path.join(QDIR, n));
 }
-// GET ?token=&page= → { jobs, startAt, lost } for the owner (who takes them), else { jobs: [], held: true }. POST { token, page, op, … }:
-// put { job } · order { ids } (the jobs kept, in order; any other goes) · drop { ids } · round { id, done } · clear · at { startAt }.
+// GET ?token=&page= → { ids, startAt } for the tab that may take them (it becomes the owner), else { ids: [], held: true }. Then
+// GET ?token=&page=&id= → { job } (or { lost: true }), one at a time: 30 jobs with start images are hundreds of MB, too big for one answer.
+// POST { token, page, op, … }, the owner only: put { job } · order { ids } (the jobs kept, in order; any other goes) · drop { ids } ·
+// round { id, done } · clear · at { startAt }.
 function queueRoute(req, url, body) {
   const alive = id => { const p = pages.get(id); return !!p && (p.live || pageOpen(p, Date.now())); };
   const b = req.method === 'POST' ? JSON.parse(body || '{}') : { token: url.searchParams.get('token'), page: url.searchParams.get('page') };
-  const token = String(b.token || ''), page = String(b.page || '');
+  const token = String(b.token || ''), page = String(b.page || ''), one = req.method !== 'POST' && url.searchParams.has('id');
   if (!/^[\w-]{8,64}$/.test(token) || !/^[\w-]{8,64}$/.test(page)) throw Object.assign(new Error('bad page'), { code: 400 });
-  if (!queueFor(qIdx, token, alive)) return req.method === 'POST' ? { held: true } : { jobs: [], held: true };
+  if (!queueFor(qIdx, token, alive, req.method !== 'POST' && !one)) return req.method === 'POST' || one ? { held: true } : { ids: [], held: true };
   Object.assign(qIdx, { token, page });
-  if (req.method !== 'POST') {
-    const jobs = []; let lost = 0;
-    for (const id of [...qIdx.order]) {
-      let j = qMem.get(id); if (!j) try { j = JSON.parse(fs.readFileSync(qFile(id), 'utf8')); } catch {}
-      const from = j?.body?.from?.file; // a picture in unsaved\ is gone after a restart
-      if (!j || typeof j !== 'object' || (from && !(localPath(from) && fs.existsSync(from)))) { qDrop([id]); lost++; continue; }
-      jobs.push({ ...j, done: qIdx.done[id] ?? j.done ?? 0 });
-    }
-    qSave(); return { jobs, startAt: qIdx.startAt, lost };
+  if (one) {
+    const id = Number(url.searchParams.get('id'));
+    if (!qIdx.order.includes(id)) return { lost: true };
+    let j = qMem.get(id); if (!j) try { j = JSON.parse(fs.readFileSync(qFile(id), 'utf8')); } catch {}
+    const from = j?.body?.from?.file; // a picture in unsaved\ is gone after a restart
+    if (!j || typeof j !== 'object' || (from && !(localPath(from) && fs.existsSync(from)))) { qDrop([id]); qSave(); return { lost: true }; }
+    return { job: { ...j, done: qIdx.done[id] ?? j.done ?? 0 } };
   }
+  if (req.method !== 'POST') { qSave(); return { ids: [...qIdx.order], startAt: qIdx.startAt }; }
   const ids = v => (Array.isArray(v) ? v : []).filter(Number.isSafeInteger);
   if (b.op === 'put') {
     const j = b.job;
@@ -1909,6 +1922,7 @@ export const server = http.createServer(async (req, res) => {
       if (['stop', 'restart'].includes(op) && !forgeCtl.managed()) return send(res, 409, { error: 'Studio did not start this Forge, so it will not stop it' });
       if (['stop', 'restart'].includes(op) && making() && force !== true) return send(res, 409, BUSY); // maybe another tab's picture: the page asks, then sends force
       if (['start', 'restart'].includes(op) && forgePulling) return send(res, 409, { error: 'Forge is being updated: it starts again by itself' });
+      if (['start', 'restart'].includes(op) && train.busy()) return send(res, 409, { error: 'A LoRA is being trained and needs the graphics card to itself: start Forge when it is done (a Forge that Studio stopped for it starts again by itself)' });
       if (op === 'start') await forgeCtl.start();
       else if (op === 'stop') await forgeCtl.stop();
       else if (op === 'restart') await forgeCtl.restart();
@@ -1942,14 +1956,14 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/restart' && req.method === 'POST') { // Settings → About: the .bat that started Studio starts it again (exit code 75)
       if (!LAUNCHER && !BG) return send(res, 409, { error: 'Studio was not started with “Start Forge Studio.bat” or its desktop shortcut, so it can’t start itself again. Close it and start it again.' });
       const b = await readBody(req);
-      if ((making() || forgePulling) && (b.length ? JSON.parse(b) : {}).force !== true) return send(res, 409, BUSY);
+      if ((making() || forgePulling || train.busy()) && (b.length ? JSON.parse(b) : {}).force !== true) return send(res, 409, busyNow());
       send(res, 200, { ok: true });
       setTimeout(() => quit('restarting', 75), 200); // the answer goes out first
       return;
     }
     if (url.pathname === '/studio/quit' && req.method === 'POST') {
       const b = await readBody(req);
-      if ((making() || forgePulling) && (b.length ? JSON.parse(b) : {}).force !== true) return send(res, 409, forgePulling ? { ...BUSY, error: 'Forge is being updated. Wait until it is finished, or confirm to stop it.' } : BUSY);
+      if ((making() || forgePulling || train.busy()) && (b.length ? JSON.parse(b) : {}).force !== true) return send(res, 409, busyNow());
       send(res, 200, { ok: true }); return void setTimeout(() => quit('Quit was pressed'), 100);
     }
     if (url.pathname === '/studio/shortcut' && req.method === 'POST') return send(res, 200, { path: makeShortcut() });
@@ -2161,7 +2175,7 @@ export const server = http.createServer(async (req, res) => {
     send(res, 200, fs.readFileSync(p), type);
   } catch (e) {
     console.error(e);
-    send(res, [400, 404, 409, 413, 501].includes(e.code) ? e.code : 500, { error: e.message });
+    send(res, [400, 404, 409, 413, 501].includes(e.code) ? e.code : 500, { error: e.message, ...(e.wait && { wait: true }) });
   }
 });
 server.requestTimeout = 0; // generations can take many minutes

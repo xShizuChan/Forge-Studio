@@ -71,8 +71,8 @@ export function sdVersion(base = '') {
   if (/^moss/.test(b)) return 'moss';
   return 'Unknown';
 }
-// Pictures CivitAI rates PG or PG-13 (nsfwLevel 1 and 2) count as SFW, like CivitAI's own SFW filter.
-export const isMature = img => (+img?.nsfwLevel || 0) > 2;
+// Pictures CivitAI rates PG or PG-13 (nsfwLevel 1 and 2) count as SFW, like CivitAI's own SFW filter. Unrated (0) or unknown: mature (nsfwNum).
+export const isMature = img => nsfwNum(img?.nsfwLevel) > 2;
 // The Pictures feed gives nsfwLevel as a word: CivitAI's levels as numbers. Anything unknown counts as mature (32), also 0 (not rated
 // yet) and any number that is not one of CivitAI's levels.
 const LEVELS = { None: 1, Soft: 2, Mature: 4, X: 8, XXX: 16 };
@@ -213,7 +213,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
   const remark = (m, have) => { for (const v of m.versions || []) for (const f of v.files || []) f.installed = onDisk(have, f, m.type); m.installed = (m.versions || []).some(v => (v.files || []).some(f => f.installed)); return m; };
 
   // Only what the page shows, with mature pictures left out unless asked for, and each file marked if it's on disk.
-  const slimImg = i => ({ url: i.url, type: i.type, nsfwLevel: i.nsfwLevel, w: i.width, h: i.height });
+  const slimImg = i => ({ url: i.url, type: i.type, nsfwLevel: nsfwNum(i.nsfwLevel), w: i.width, h: i.height });
   function slim(m, mature, have) {
     const versions = (m.modelVersions || []).map(v => ({
       id: v.id, name: v.name, baseModel: v.baseModel, publishedAt: v.publishedAt, trainedWords: v.trainedWords || [], description: v.description || '',

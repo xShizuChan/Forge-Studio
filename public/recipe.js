@@ -10,7 +10,14 @@ export const recipeLabel = f => STEPS.filter(([k]) => f?.[k]).map(([, , l]) => l
 // is a closure and can't be written: a job that needs one is marked pageOnly (weight tests, sheets, upscales, cutouts, fixes), and
 // Manga's panels are known by their kind. → the job without onDone, or null when it stays in this page only.
 // ponytail: upscale, cutout and fix jobs are not kept; turn their follow-ups into named steps if that is missed
-export const jobForDisk = j => { if (!j || j.pageOnly || j.kind === 'manga') return null; const { onDone, ...rest } = j; return rest; };
+// An Image → Image job's thumb is its start image (the same string): kept once, and put back on the way in (jobFromDisk).
+export const jobForDisk = j => {
+  if (!j || j.pageOnly || j.kind === 'manga') return null;
+  const { onDone, ...rest } = j; if (rest.thumb && rest.thumb === startOf(rest)) delete rest.thumb;
+  return rest;
+};
+const startOf = j => { const s = j?.body?.payload?.init_images?.[0]; return typeof s === 'string' && s.startsWith('data:image/') ? s : ''; };
+export const jobFromDisk = j => j && !j.thumb && startOf(j) ? { ...j, thumb: startOf(j) } : j;
 // "Start at": ms from now until the clock next shows hh:mm (today if it is still to come, else tomorrow). null: not a time.
 export function dueAt(hhmm, now = new Date()) {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm || ''); if (!m) return null;
@@ -19,4 +26,4 @@ export function dueAt(hhmm, now = new Date()) {
   return t - now;
 }
 
-if (globalThis.document) window.Recipe = { steps: recipeSteps, label: recipeLabel, jobForDisk, dueAt };
+if (globalThis.document) window.Recipe = { steps: recipeSteps, label: recipeLabel, jobForDisk, jobFromDisk, dueAt };

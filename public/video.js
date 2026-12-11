@@ -227,6 +227,16 @@ function setup() {
     btn.disabled = false; btn.textContent = 'Export'; if (exOn === h) drawExports(h);
   };
 
+  // Ctrl+K: the clip in the lightbox, else the one in Create, else the newest; its Export block set to smooth 60 fps (MP4 unless WebP was picked)
+  (window.COMMANDS ||= []).push({ name: 'Export a clip smoothly…', hint: 'Video: 60 fps MP4 or WebP, the frames in between drawn by Studio', keys: 'smooth video fps 60 32 interpolate clip',
+    run: () => {
+      const h = [$('#lightbox').open && lbItems[lbIndex], shown, ...galleryItems()].find(x => x?.kind === 'video');
+      if (!h) return toast('Make a clip first: smooth export is for clips');
+      if (exKind === 'gif') { exKind = 'mp4'; store.set('exKind', exKind); } // a GIF can't go above 16 fps
+      store.set('exFps', '60'); openLb(h); drawExports(h);
+      $('#lbVideo').scrollIntoView({ block: 'nearest' }); toast('Smooth 60 fps is set: press Export');
+    } });
+
   // the queue (app.js) builds a clip's request at the click and hands its record back when the job starts
   const getJob = () => job, setJob = j => { job = j; };
   window.Video = { seedFor, switched, stash, attr, sync, summary, size, check, fields, stitch, what, eta, done, wantImage, useAsLast, drawExports, getJob, setJob, prompt, SWAP };

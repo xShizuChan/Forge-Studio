@@ -1,6 +1,6 @@
 // Forge Studio: the Train a LoRA tab (server side). OneTrainer (a separate free program) does the training; Studio finds it, never
 // installs it, and runs its own command line: scripts\train.py with one of OneTrainer's built-in LoRA presets plus a small config of
-// Studio's (train\<name>\config.json, concepts.json in Studio's folder). SDXL-family and SD 1.5 checkpoints only. The finished file
+// Studio's (train\<number>\config.json, concepts.json in Studio's folder, a new folder per run). SDXL-family and SD 1.5 checkpoints only. The finished file
 // is moved into Forge's Lora folder (never over a LoRA that is there) with a sidecar that names its trigger word. Node stdlib only.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,6 +33,13 @@ export const trainConfig = ({ base, out, concepts, work, epochs, rank, lr }) => 
   base_model_name: base, output_model_destination: out, concept_file_name: concepts, workspace_dir: path.join(work, 'workspace'), cache_dir: path.join(work, 'cache'),
   epochs, lora_rank: rank, lora_alpha: rank / 2, learning_rate: lr, tensorboard: false, samples: [] });
 // One concept: the dataset folder, each picture's caption from the .txt beside it (prompt_source "sample"), repeated per epoch.
+// Is a LoRA name taken? Forge lists a LoRA by its file name without the extension, in any of its LoRA folders and their subfolders, so
+// a .pt or .ckpt of that name counts. loras: the full paths of every LoRA file (the model scan); here: the names in the folder the new
+// file goes to, where its sidecar (<name>.json) and previews (<name>.preview.png, <name>.png…) would land too. Windows: case does not count.
+export function loraNameTaken(name, loras, here) {
+  const n = String(name).toLowerCase(), stem = f => path.win32.basename(f).replace(/\.[^.]+$/, '').toLowerCase();
+  return loras.some(f => stem(f) === n) || here.some(f => f.toLowerCase().startsWith(n + '.'));
+}
 export const trainConcepts = ({ name, path: dir, repeats }) => [{ name, path: dir, enabled: true, include_subdirectories: false, balancing: repeats,
   balancing_strategy: 'REPEATS', text: { prompt_source: 'sample' } }];
 // root: Studio's folder. forgeDir(): Forge's. models(): a fresh model scan. busy(): a picture, merge, rename or Forge start / stop is under
@@ -70,7 +77,9 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     if (!PRESETS[c.arch]) throw no('Studio can set up training for SDXL-family and SD 1.5 checkpoints. For other model types, use OneTrainer itself.');
     const name = typeof b.name === 'string' ? b.name.trim() : '', bad = nameProblem(name); if (bad) throw no(bad);
     const loraDir = path.join(forgeDir(), 'models', 'Lora'), target = path.join(loraDir, name + '.safetensors');
-    if (fs.existsSync(target)) throw no(`There is already a LoRA called ${name}: pick another name`, 409);
+    let here = []; try { here = fs.readdirSync(loraDir); } catch {}
+    if (loraNameTaken(name, Object.entries(models()).filter(([, x]) => x.kind === 'lora').map(([f]) => f), here))
+      throw no(`Forge already has a LoRA called ${name}, or files of that name in its Lora folder: pick another name`, 409);
     const trigger = typeof b.trigger === 'string' ? b.trigger.trim() : '';
     if (trigger.length > 100 || /[\r\n]/.test(trigger)) throw no('The trigger word is one line of 100 characters at most');
     const { epochs, rank, lr, repeats } = b;
@@ -87,8 +96,10 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     }
     if (run?.p || busy()) { if (restart) forgeCtl.start().catch(() => {}); throw no('Something else started meanwhile: try again in a moment', 409); }
 
-    const home = path.join(root, 'train', name), outDir = path.join(home, 'out'), out = path.join(outDir, name + '.safetensors');
-    for (const d of ['out', 'workspace', 'cache']) rmTree(path.join(home, d));
+    // A folder of its own per run, named by Studio (D4: no page text in OneTrainer's arguments): an earlier run's folder, with a LoRA it
+    // kept after a name clash, is never touched.
+    let id = Date.now(); while (fs.existsSync(path.join(root, 'train', String(id)))) id++;
+    const home = path.join(root, 'train', String(id)), outDir = path.join(home, 'out'), out = path.join(outDir, name + '.safetensors');
     fs.mkdirSync(outDir, { recursive: true });
     const base = path.win32.isAbsolute(c.rel) ? c.rel : path.join(forgeDir(), 'models', ...c.rel.split('/'));
     const cfg = path.join(home, 'config.json'), concepts = path.join(home, 'concepts.json');
@@ -114,13 +125,12 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     p.stdout.on('data', take); p.stderr.on('data', take);
     const finish = async why => {
       if (me.p !== p) return; me.p = null; hold(false); log.end();
-      let keepOut = false;
       try {
         if (me.stopped) me.error = 'Stopped';
         else if (why) me.error = why;
         else if (!fs.existsSync(out)) me.error = 'OneTrainer ended without writing the LoRA file';
         else {
-          try { move(out, target, false); } catch (e) { keepOut = true; throw e.code === 'EEXIST' ? no(`A LoRA called ${name} appeared in Forge’s Lora folder meanwhile: the new one is kept in ${out}`) : e; }
+          try { move(out, target, false); } catch (e) { throw no(`${e.code === 'EEXIST' ? `A LoRA called ${name} appeared in Forge’s Lora folder meanwhile` : `Could not move the LoRA into Forge’s Lora folder (${e.message})`}: the new one is kept in ${out}`); }
           const side = target.replace(/\.safetensors$/, '.json');
           try { fs.writeFileSync(side, JSON.stringify({ description: `Trained with OneTrainer on ${path.basename(base)}`, 'sd version': c.arch, 'activation text': trigger,
             'preferred weight': 0, 'negative text': '', notes: `${epochs} epochs, rank ${rank}, learning rate ${lr}, ${repeats} repeats per picture` }, null, 4), { flag: 'wx' }); } catch {}
@@ -129,7 +139,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
         }
       } catch (e) { me.error = e.message; console.error('Training:', e.message); }
       finally {
-        rmTree(path.join(home, 'workspace')); rmTree(path.join(home, 'cache')); if (!keepOut) rmTree(outDir); // the config and the log stay
+        rmTree(path.join(home, 'workspace')); rmTree(path.join(home, 'cache')); if (!fs.existsSync(out)) rmTree(outDir); // the config and the log stay; a finished LoRA that could not move too
         if (restart) forgeCtl.start().catch(e => console.error('Could not start Forge again:', e.message));
       }
     };

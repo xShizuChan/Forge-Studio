@@ -74,6 +74,9 @@ if (globalThis.document) { setup(); voice(); }
 function setup() {
   let wikiT = 0; // the timer for the meaning line under the suggestions (Settings → Prompt box → Show what a tag means)
   const sw = $('#sTagWiki'); if (sw) { sw.checked = store.get('tagWiki') === '1'; sw.onchange = e => store.set('tagWiki', e.target.checked ? '1' : '0'); }
+  (window.COMMANDS ||= []).push({ name: 'Danbooru tag meanings: on or off', hint: 'What a tag means, in the suggestion list (asks Danbooru)', keys: 'wiki explain tag meaning danbooru', run: () => {
+    const on = store.get('tagWiki') !== '1'; store.set('tagWiki', on ? '1' : '0'); if (sw) sw.checked = on;
+    toast(on ? 'Tag meanings are on: the suggestion list shows what a tag means (Studio asks Danbooru)' : 'Tag meanings are off: nothing is asked'); } });
   // ---------- chips: box → chips from syncUI() (every change, writeForm, undo); chips → box through the edits above ----------
   const box = $('#prompt'), el = $('#loraChips');
   let sig = null, held = null; // held: the slider being dragged

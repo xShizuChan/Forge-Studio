@@ -717,11 +717,13 @@ async function forgeOp(op, value, force) { // start, stop, restart, args, reveal
 }
 async function forgeStart() { if (await forgeOp('start')) toast(forgeInfo.state === 'external' ? 'A Forge is already running: Studio uses that one' : forgeInfo.state === 'needs-setup' ? SETUP_TEXT : 'Starting Forge…'); }
 const busyAsk = what => ask(`A picture is being made. ${what} Forge now? The picture is lost.`, { title: `${what} Forge?`, ok: what, danger: true });
-// Stop, Restart, Quit while a picture is being made, in this tab or another (the server then answers 'busy'): ask, then send force.
+const trainAsk = what => ask(`A LoRA is being trained. ${what} Studio now? The training stops and nothing is added to Forge.`, { title: `${what} Studio?`, ok: what, danger: true });
+// Stop, Restart, Quit while a picture is being made, in this tab or another (the server then answers 'busy'), or while a LoRA trains
+// (Quit and Restart of Studio: 'training'): ask, then send force.
 async function askFirst(what, go) {
   if (running && !await busyAsk(what)) return false;
   const r = await go(!!running);
-  return r === 'busy' ? await busyAsk(what) && await go(true) === true : r;
+  return r === 'busy' || r === 'training' ? await (r === 'training' ? trainAsk : busyAsk)(what) && await go(true) === true : r;
 }
 $('#sForgeStart').onclick = forgeStart;
 $('#bannerClose').onclick = () => { bannerHid = $('#forgeBannerText').textContent; $('#forgeBanner').hidden = true; };
@@ -755,7 +757,7 @@ $('#sShortcut').onclick = async () => {
 // Restart Studio: the server ends with code 75 and its .bat starts it again (Forge too); this page reloads once the new one answers.
 async function restartStudio(asked) {
   if (!running && !asked && !await ask('Restart Studio? Forge restarts with it. Unsaved pictures are deleted, as when Studio closes.', { title: 'Restart Studio?', ok: 'Restart' })) return;
-  const go = async force => { try { await api('/studio/restart', { method: 'POST', body: { force } }); } catch (e) { if (e.body?.busy) return 'busy'; toast(e.message, 'bad'); return false; } return true; };
+  const go = async force => { try { await api('/studio/restart', { method: 'POST', body: { force } }); } catch (e) { if (e.body?.busy) return e.body.training ? 'training' : 'busy'; toast(e.message, 'bad'); return false; } return true; };
   if (!await askFirst('Restart', go)) return;
   toast('Restarting Studio…'); const was = D.boot;
   for (let i = 0; i < 120; i++) { await new Promise(r => setTimeout(r, 1000)); try { if ((await api('/studio/forge')).boot !== was) return location.reload(); } catch {} }
@@ -764,7 +766,7 @@ async function restartStudio(asked) {
 $('#sRestart').onclick = () => restartStudio();
 $('#sQuit').onclick = async () => {
   if (!running && !await ask('Quit Studio and the Forge it started? Unsaved pictures are deleted, as when Studio closes.', { title: 'Quit Studio?', ok: 'Quit' })) return;
-  const quit = async force => { try { await api('/studio/quit', { method: 'POST', body: { force } }); } catch (e) { if (e.body?.busy) return 'busy'; } return true; };
+  const quit = async force => { try { await api('/studio/quit', { method: 'POST', body: { force } }); } catch (e) { if (e.body?.busy) return e.body.training ? 'training' : 'busy'; } return true; };
   if (await askFirst('Quit', quit)) toast('Studio has ended. You can close this tab.');
 };
 
@@ -1169,7 +1171,8 @@ let curJob = '', tImg = 0, curWhat = 'Image';
 // Studio finds them again. Jobs with a follow-up in this page (pageOnly: weight tests, sheets, upscales, cutouts, fixes) and
 // Manga's panels live in this page only.
 // Job: { id, kind, url, body: { payload, preset, mode, vmode }, count, per, seed, what, vjob, label, thumb, form, done, onDone?, pageOnly? }
-let queue = [], running = null, qPaused = false, qid = 0, forever = false; // forever: Generate forever (the Forever button, or a right-click on Generate)
+// qid: job ids start at a random multiple of 2^32, so ids of other tabs and of earlier visits (kept jobs) never meet this tab's.
+let queue = [], running = null, qPaused = false, qid = Math.floor(Math.random() * 2 ** 20) * 2 ** 32, forever = false; // forever: Generate forever (the Forever button, or a right-click on Generate)
 const Q_MAX = 30;
 // ---------- the saved queue: the server keeps the waiting jobs (server.mjs queueRoute); this page still runs them ----------
 // The tab's token lives in sessionStorage only between pagehide and the next load, so a reload is the same tab and a duplicated
@@ -1183,7 +1186,14 @@ let qReady = false, qHeld = false, qHeldTold = false, qSent = new Set(), qOrder 
 const forDisk = j => window.Recipe?.jobForDisk(j) || null;
 function qPost(body) { // one after another, in order
   qChain = qChain.then(() => api('/studio/queue', { method: 'POST', body: { token: qToken, page: PAGE_ID, ...body } }))
-    .then(r => { if (r?.held) { qHeld = true; heldToast(); } }, () => {});
+    .then(r => { if (r?.held) { qHeld = true; qGone(); } }, () => {});
+}
+// The server gave this tab's kept jobs to another tab (this one was away, say back from the browser's page cache): they run there, not here.
+function qGone() {
+  const gone = queue.filter(j => qSent.has(j.id));
+  if (!gone.length) return heldToast();
+  queue = queue.filter(j => !qSent.has(j.id)); qHeldTold = true;
+  toast(`${plural(gone.length, 'waiting job')} moved to another Studio tab, which runs ${gone.length === 1 ? 'it' : 'them'} now`, 'bad'); syncDock();
 }
 const heldToast = () => { if (!qHeldTold && queue.length) { qHeldTold = true; toast('Another Studio tab keeps its waiting jobs, so the jobs in this tab are not kept over a reload'); } };
 // The jobs worth keeping: the waiting ones, and the running one while it has rounds to come.
@@ -1207,23 +1217,33 @@ function qHold(on) {
 const hhmm = t => new Date(t).toTimeString().slice(0, 5);
 function qAt(t) { // "Start at": t in ms, 0 = none. The waiting jobs wait for it; Generate still runs at once.
   qStartAt = t; clearTimeout(qAtTimer);
-  if (t) { qPaused = false; qAtTimer = setTimeout(() => { qAt(0); toast('Start time reached: the queue starts'); pump(); }, Math.max(0, t - Date.now())); }
+  // The start time is the user's own instruction: it runs the queue even when a Stop or a failed job paused it meanwhile.
+  if (t) { qPaused = false; qAtTimer = setTimeout(() => { qAt(0); qPaused = false; toast('Start time reached: the queue starts'); pump(); }, Math.max(0, t - Date.now())); }
   if (qReady && !qHeld) qPost({ op: 'at', startAt: t });
 }
-// At start: the kept jobs come back in order, paused (nothing starts by itself), unless a start time still to come was set.
+// At start: the kept jobs come back in order, paused (nothing starts by itself), unless a start time still to come was set (the user
+// set it: they start then, and a note says so with Cancel). One request per job (a queue of start images is too big for one answer);
+// a job that can't be read is counted as lost, and the order sent next takes it off the server, files and all.
 async function restoreQueue() {
-  let r; try { r = await api(`/studio/queue?token=${encodeURIComponent(qToken)}&page=${encodeURIComponent(PAGE_ID)}`); } catch { qHeld = true; return; }
+  const q = `/studio/queue?token=${encodeURIComponent(qToken)}&page=${encodeURIComponent(PAGE_ID)}`;
+  let r; try { r = await api(q); } catch { qHeld = true; return; }
+  if (r.held) { qReady = true; qHeld = true; return; }
+  const back = []; let lost = 0;
+  for (const id of r.ids || []) {
+    let j = null; try { j = (await api(`${q}&id=${id}`)).job; } catch {}
+    if (!j || typeof j !== 'object') { lost++; continue; }
+    qSent.add(j.id); qid = Math.max(qid, j.id || 0);
+    if (j.done < j.count) back.push(window.Recipe?.jobFromDisk(j) || j);
+  }
   qReady = true;
-  if (r.held) { qHeld = true; return; }
-  const back = (r.jobs || []).filter(j => j && j.done < j.count);
-  for (const j of r.jobs || []) qSent.add(j.id);
-  qid = Math.max(qid, ...(r.jobs || []).map(j => j.id || 0));
   queue.push(...back);
+  const gone = lost ? ` ${lost} could not come back: ${lost === 1 ? 'its picture is' : 'their pictures are'} gone.` : '';
   if (back.length) {
     if (r.startAt > Date.now()) qAt(r.startAt); else qPaused = true;
-    toast(`${plural(back.length, 'job')} ${back.length === 1 ? 'was' : 'were'} still waiting. ${qStartAt ? `${back.length === 1 ? 'It starts' : 'They start'} at ${hhmm(qStartAt)}, or open` : 'Open'} Queue to resume or clear them.${r.lost ? ` ${r.lost} could not come back: ${r.lost === 1 ? 'its picture is' : 'their pictures are'} gone.` : ''}`);
-  } else if (r.lost) toast(`${plural(r.lost, 'waiting job')} could not come back: ${r.lost === 1 ? 'its picture is' : 'their pictures are'} gone.`, 'bad');
-  qOrder = (r.jobs || []).map(j => j.id).join(); // what the server holds now; syncDock sends the order without the finished ones
+    toast(qStartAt ? `${plural(back.length, 'waiting job')} will start at ${hhmm(qStartAt)}. To stop that, press Cancel on the note in Create or in Queue.${gone}`
+      : `${plural(back.length, 'job')} ${back.length === 1 ? 'was' : 'were'} still waiting. Open Queue to resume or clear them.${gone}`);
+  } else if (lost) toast(`${plural(lost, 'waiting job')} could not come back: ${lost === 1 ? 'its picture is' : 'their pictures are'} gone.`, 'bad');
+  qOrder = (r.ids || []).join(); // what the server holds now; syncDock sends the order without the finished and lost ones
   syncDock();
 }
 let tests = []; // LoRA weight tests waiting for their pictures (testWeights): { name, cells: [{ w, job, entry }] }
@@ -1264,10 +1284,12 @@ function queueJob(job) {
   queue.push(job); pump();
   if (running !== job) toast(`Added to the queue, ${queue.length} waiting${!forgeUp ? ': it starts when Forge is back' : qPaused ? ' (paused: press Resume in Queue)' : ''}`);
 }
+// qWait: a queued job found Studio busy with a LoRA training, a merge or a rename (server 409 with wait): the queue tries again in 30 s.
+let qWait = 0, qWaitTold = false;
 function pump() {
-  if (running || qPaused || !forgeUp) return syncDock();
+  if (running || qPaused || !forgeUp || qWait) return syncDock();
   if (queue.length && qStartAt > Date.now()) return syncDock(); // "Start at": the waiting jobs wait for it
-  if (queue.length) return run(queue.shift());
+  if (queue.length) return run(queue.shift(), true);
   if (forever) { const job = shot(); if (job) return run(job); forever = false; } // forever: the form as it is now, each round; no prompt ends it
   syncDock();
 }
@@ -1282,7 +1304,7 @@ function start(job) {
   queueJob(job);
 }
 const generate = () => { const job = shot(); if (job) window.CkptMem?.remember(job.form); start(job); };
-async function run(job) {
+async function run(job, queued) {
   running = job; busy = true; stopReq = false; pinned = false; liveBtn(); addRecentPrompt(job.form, job.body.priv);
   const p = job.body.payload; // what needed Forge's lists: VAE / text encoder paths, and Video's speed LoRA and Wan LoRAs (none for an upscale)
   if (job.form?.modules && p?.override_settings) p.override_settings.forge_additional_modules = modPaths(job.form.modules);
@@ -1296,7 +1318,7 @@ async function run(job) {
       curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); status(up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
       qRound(job, job.done + 1); // this round ends in the gallery even when the page goes away meanwhile
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
-      const entries = await api(job.url, { method: 'POST', body: job.body });
+      const entries = await api(job.url, { method: 'POST', body: job.body }); qWaitTold = false;
       for (const en of entries) {
         en.secs = Math.round((Date.now() - tImg) / 100) / 10; D.history.unshift(en); lastSeed = en.seed; made++; showResult(en);
         if (!isVid(en) && !up && !stopReq && await checkBroken(en, job)) fix = true; // a stopped picture is half-made noise on purpose
@@ -1315,6 +1337,11 @@ async function run(job) {
       toast(msg);
     }
   } catch (e) {
+    if (queued && e.body?.wait && !stopReq) { // a job from the queue (a start time, say) while a LoRA trains: it waits at the front
+      queue.unshift(job); qRound(job, job.done); msg = e.message; qWait = setTimeout(() => { qWait = 0; pump(); }, 30e3);
+      if (!qWaitTold) { qWaitTold = true; toast(`${e.message}. The queue waits and tries again every 30 seconds.`); }
+      return;
+    }
     const x = fail(e); msg = x.title;
     // Forge went away: the job waits at the front and the queue carries on when Forge is back. Else it is dropped, and
     // the waiting ones pause so nothing starts by surprise.
@@ -1347,6 +1374,7 @@ function syncDock() {
   $('#archSave').disabled = !!running; $('#stop').disabled = !running && !forever;
   $('#forever').classList.toggle('on', forever); $('#forever').setAttribute('aria-pressed', forever);
   qb.hidden = !n && !running; qb.textContent = `Queue (${n})${qPaused && n ? ' · paused' : qStartAt && n ? ' · at ' + hhmm(qStartAt) : ''}`; if (n) firstLook('queueBtn');
+  $('#qAtNote').hidden = !(qStartAt && n); if (qStartAt && n) $('#qAtNoteText').textContent = `${plural(n, 'waiting job')} will start at ${hhmm(qStartAt)}`;
   if ($('#queuePop').matches(':popover-open')) { drawQueue(); placePop($('#queuePop'), qb, true); }
   window.Cards?.tick(); // cards.js: a sheet whose cells are all done is put together; one with a lost cell is dropped
   tickTests(); // a LoRA weight test that is done opens in Compare
@@ -1367,13 +1395,15 @@ function drawQueue() {
   $('#qAtRow').hidden = !!qStartAt || !queue.length; $('#qAtOn').hidden = !qStartAt; $('#qAtText').textContent = qStartAt ? `Starts at ${hhmm(qStartAt)}` : '';
 }
 $('#queuePop').addEventListener('toggle', e => { if (e.newState === 'open') syncDock(); });
+const qAtCancel = () => { qAt(0); qPaused = queue.length > 0; toast('Start time canceled: the queue is paused. Press Resume to start it now'); syncDock(); };
+$('#qAtNoteCancel').onclick = qAtCancel;
 $('#queuePop').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.id === 'qPause') { qPaused = !qPaused; toast(qPaused ? 'Queue paused: the running job finishes, nothing new starts' : 'Queue resumed'); return pump(); }
   if (b.id === 'qClear') { const n = queue.length; queue = []; qPaused = false; toast(`${plural(n, 'waiting job')} cleared`); return syncDock(); }
   if (b.id === 'qAtSet') { const ms = window.Recipe?.dueAt($('#qAt').value); if (ms == null) return toast('Pick a time first'); qAt(Date.now() + ms); toast(`The waiting jobs start at ${hhmm(qStartAt)}`); return pump(); }
   if (b.id === 'qAtNow') { qAt(0); qPaused = false; return pump(); }
-  if (b.id === 'qAtOff') { qAt(0); qPaused = queue.length > 0; toast('Start time canceled: the queue is paused. Press Resume to start it now'); return syncDock(); }
+  if (b.id === 'qAtOff') return qAtCancel();
   const id = +b.closest('li[data-id]')?.dataset.id, i = queue.findIndex(j => j.id === id), j = i < 0 ? running : queue[i];
   if (!j || j.id !== id) return;
   const act = b.dataset.act;
@@ -2023,7 +2053,7 @@ $('#selExport').onclick = async () => {
   const folder = a.folder, r = await bulk('export', hs, { folder, ...(a.mark !== undefined && { mark: a.mark }) }); if (!r) return;
   D.settings.exportFolder = folder; // the server keeps it (not while incognito)
   doneSel(`Copied ${plural(r.done, 'picture')} to ${folder}`, r);
-  if (r.unmarked) toast(`${plural(r.unmarked, 'file')} ${r.unmarked === 1 ? 'was' : 'were'} copied without the watermark (only PNG pictures and clips can be marked)`);
+  if (r.unmarked) toast(`${plural(r.unmarked, 'file')} ${r.unmarked === 1 ? 'was' : 'were'} copied without the watermark (only PNG, JPEG and WebP pictures and clips can be marked)`);
   if (r.failed.length) toast(`Could not copy ${someNames(r.failed)}`, 'bad');
 };
 $('#selForget').onclick = async () => {

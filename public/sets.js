@@ -7,6 +7,9 @@
 import { poseForm, hasParts, removeParts } from './poses.js';
 import { findLoras, removeLora, sureType, loraClash } from './prompttools.js';
 
+// The set's cell a finished job belongs to, or null. A job restored from the saved queue keeps its old job.set, so the set id alone
+// is not enough: the cell must name this very job (a picture never lands in another set's cell).
+export const cellOf = (sets, job) => { const c = job?.set && sets.get(job.set.id)?.cells[job.set.i]; return c && c.jobId === job.id ? c : null; };
 // A set is over when none of its jobs runs or waits (a stopped, skipped or removed job with no picture counts as over).
 export const setOver = (cells, runningId, queuedIds) => cells.every(c => c.jobId !== runningId && !queuedIds.includes(c.jobId));
 
@@ -63,7 +66,7 @@ if (globalThis.document) setup();
 
 function setup() {
   const sets = new Map(); // id → { id, kind, title, cells: [{ jobId, cap, data, entry }], cell?, finish, quiet, … }
-  let nid = 0;
+  let nid = 0; // set ids: this page's id and a counter, so a kept job of an earlier visit never names a set of this one
   const ending = () => !forgeUp ? '. It starts when Forge is back' : qPaused ? ' (paused: press Resume in Queue)' : '';
   const dlg = $('#setDlg');
 
@@ -74,7 +77,7 @@ function setup() {
   function make(kind, title, cells, opts = {}) {
     if (!cells.length) return null;
     if (queue.length + cells.length > Q_MAX) { toast(`The queue holds ${Q_MAX} waiting jobs at most: ${title} needs ${plural(cells.length, 'place')}`, 'bad'); return null; }
-    const id = ++nid, jobs = [], set = { ...opts, id, kind, title, cells: [] };
+    const id = `${PAGE_ID}-${++nid}`, jobs = [], set = { ...opts, id, kind, title, cells: [] };
     for (const [i, c] of cells.entries()) {
       const job = withMode(opts.mode || mode, () => (opts.shot ? shot : snapshot)(c.over, 1)); // Create's "Then" steps never run on a set's pictures (app.js recipeAfter)
       if (!job) return null; // snapshot said why
@@ -89,7 +92,7 @@ function setup() {
   }
   // From run() (app.js), after a job's pictures came in (not for a stopped one).
   function done(job, entries) {
-    const s = job.set && sets.get(job.set.id), c = s?.cells[job.set.i], en = entries.find(x => !x.grid) || entries[0];
+    const s = job.set && sets.get(job.set.id), c = cellOf(sets, job), en = entries.find(x => !x.grid) || entries[0];
     if (!c || !en) return;
     c.entry = en;
     try { s.cell?.(c, s); } catch (e) { console.error(e); } // never into run()'s own error handling

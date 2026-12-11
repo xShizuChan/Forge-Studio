@@ -191,6 +191,10 @@ function setup() {
   $('#selDataset').onclick = () => openDataset(selected());
 
   (window.COMMANDS ||= []).push(
+    { name: 'Find similar pictures', hint: 'The open picture, else the one in Create', keys: 'similar alike look-alikes like this', run: () => {
+      const lb = $('#lightbox').open && lbItems[lbIndex], h = lb || shown;
+      if (!h || h.kind === 'video') return toast('Open a picture first (in the gallery or Create), then run Find similar again');
+      if (!lb) openLb(h); $('#lbSimilar').click(); } },
     { name: 'Find duplicates', hint: 'Gallery', keys: 'duplicates copies look-alikes same picture twice', run: () => { show('gallery'); findDupes(); } },
     { name: 'LoRA dataset', hint: 'Gallery › Select', keys: 'training captions export kohya onetrainer', run: () => {
       show('gallery'); const hs = gSelMode ? selected() : [];

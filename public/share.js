@@ -30,7 +30,7 @@ function setup() {
     toast('Posting to Discord…');
     try {
       const r = await api('/studio/discord/send', { method: 'POST', body: { file: h.file, time: h.time, prompt: $('#shPrompt').checked, note: $('#shNote').value, ...(markReady() && { mark: $('#shMark').checked }) } });
-      toast('Posted to Discord ✓'); if (r.unmarked) toast('Posted without the watermark (only PNG pictures and clips can be marked)');
+      toast('Posted to Discord ✓'); if (r.unmarked) toast('Posted without the watermark (only PNG, JPEG and WebP pictures and clips can be marked)');
     } catch (e) { toast(e.message, 'bad'); }
   };
 

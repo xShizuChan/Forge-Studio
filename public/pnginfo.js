@@ -121,11 +121,14 @@ export function infotextToForm(text, ctx = {}) {
       if (num(g(key)) !== undefined) f[`ad${n}${k}`] = num(g(key));
     f[`ad${n}UseSteps`] = yes(g('use separate steps')); f[`ad${n}UseCfg`] = yes(g('use separate CFG scale'));
   }
+  if (f.width > MAX_SIDE || f.height > MAX_SIDE) { const k = MAX_SIDE / Math.max(f.width, f.height); f.width = Math.round(f.width * k / 8) * 8; f.height = Math.round(f.height * k / 8) * 8; } // too big: smaller, same shape
   for (const [k, [lo, hi]] of Object.entries(LIMITS)) if (typeof f[k] === 'number') f[k] = Math.min(hi, Math.max(lo, f[k])); // a picture from outside may hold anything
   return { form: f, notes, loras: loraList(prompt, p, ctx), checkpoint, empty: false };
 }
 // What the form's boxes accept (their min / max, and Forge's own limits where a box has none), for settings read from a picture.
-const LIMITS = { steps: [1, 150], width: [64, 2048], height: [64, 2048], cfg: [1, 30], shift: [0, 30], clipSkip: [1, 12], subseedStrength: [0, 1], i2iDenoise: [0, 1],
+// The size boxes have no max: 8192 a side is far past what any model makes, and a bigger size is scaled down keeping its shape.
+const MAX_SIDE = 8192;
+const LIMITS = { steps: [1, 150], width: [64, MAX_SIDE], height: [64, MAX_SIDE], cfg: [1, 30], shift: [0, 30], clipSkip: [1, 12], subseedStrength: [0, 1], i2iDenoise: [0, 1],
   hrScale: [1, 4], hrSteps: [0, 150], hrResizeX: [0, 4096], hrResizeY: [0, 4096], hrDenoise: [0, 1], hrCfg: [1, 30],
   ad1Conf: [0, 1], ad2Conf: [0, 1], ad1Denoise: [0, 1], ad2Denoise: [0, 1], ad1Steps: [1, 150], ad2Steps: [1, 150], ad1Cfg: [1, 30], ad2Cfg: [1, 30] };
 // Vary (app.js): the size to redraw a w × h picture at. Its first-pass size (Size in its settings) when that has the picture's

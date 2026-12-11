@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
-import { setOver, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
+import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES } from './public/emote.js';
 import { markBox, stampSpec } from './public/mark.js';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, planMerge, renameFiles, sameFile } from './models.mjs';
@@ -22,7 +22,7 @@ import { tagsToText, isMature as dbMature } from './public/danbooru.js';
 import { repoFrom } from './extinstall.mjs';
 import { filterExts, toggled, groupExts } from './public/extbrowse.js';
 import { lastTags, rankRelated } from './public/suggest.js';
-import { recipeSteps, recipeLabel, jobForDisk, dueAt } from './public/recipe.js';
+import { recipeSteps, recipeLabel, jobForDisk, jobFromDisk, dueAt } from './public/recipe.js';
 import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords } from './public/modelnotes.js';
 import { notesFrom } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
@@ -45,7 +45,7 @@ import { helperStyle, protect, restore } from './public/helper.js';
 import { surprise, swapSurprise, OUTFITS, SCENES, LOOKS } from './public/surprise.js';
 import { metaToInfotext, metaParts, picResources, fixLoraNames } from './public/civitai.js';
 import { nsfwNum, slimPic, ttlCache, slimPage } from './civitai.mjs';
-import { PRESETS, trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps } from './train.mjs';
+import { PRESETS, trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps, loraNameTaken } from './train.mjs';
 import { trainProgressText } from './public/train.js';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
@@ -1606,7 +1606,7 @@ console.log('ok');
   assert.equal(metaParts({ comfy: 'x' }), null); assert.equal(infotextToForm(metaParts({ prompt: 'only a prompt' })).form.prompt, 'only a prompt');
   assert.equal(metaToInfotext({ prompt: 'p', steps: 28, sampler: 'Euler a' }), 'p\nSteps: 28, Sampler: Euler a');
   const big = infotextToForm('a\nSteps: 999, Size: 99999x10, CFG scale: 100, Seed: 1, Clip skip: 40, Hires upscale: 9, Denoising strength: 3').form;
-  assert.deepEqual([big.steps, big.width, big.height, big.cfg, big.clipSkip, big.hrScale, big.hrDenoise, big.seed], [150, 2048, 64, 30, 12, 4, 1, 1]);
+  assert.deepEqual([big.steps, big.width, big.height, big.cfg, big.clipSkip, big.hrScale, big.hrDenoise, big.seed], [150, 8192, 64, 30, 12, 4, 1, 1]);
   assert.equal(infotextToForm('a\nSteps: 28, Size: 832x1216, CFG scale: 5').form.width, 832); // within the limits: as it was
   assert.equal(cleanAnswer('1girl, <lora:made_up:0.8>, smile, <lyco:x:1>, <hypernet:y:1>', 'tags'), '1girl, smile');
   assert.equal(cleanAnswer('A girl <lora:x:1> smiles.', 'sentences'), 'A girl smiles.');
@@ -1632,8 +1632,8 @@ console.log('ok');
   const q = { token: 'tabA', page: 'pageA', order: [1, 2] }, alive = id => id === 'pageA', gone = () => false;
   assert.equal(queueFor(q, 'tabA', alive), true); // a reload of the owner (same token, new page)
   assert.equal(queueFor(q, 'tabB', alive), false); // another tab while the owner's page lives
-  assert.equal(queueFor(q, 'tabB', gone), true); // the owner's page is gone: the next one takes them
-  assert.equal(queueFor({ ...q, order: [] }, 'tabB', alive), true); assert.equal(queueFor({ ...q, token: '' }, 'tabB', alive), true); // nothing kept, or no owner yet
+  assert.equal(queueFor(q, 'tabB', gone, true), true); // the owner's page is gone: the next one takes them (by the GET that hands them over)
+  assert.equal(queueFor({ ...q, order: [] }, 'tabB', alive), true); assert.equal(queueFor({ ...q, token: '' }, 'tabB', alive, true), true); // nothing kept, or no owner yet
   // OneTrainer
   assert.deepEqual(PRESETS, { xl: 'training_presets/SDXL/#sdxl 1.0 LoRA.json', sd: 'training_presets/SD1.5/#sd 1.5 LoRA.json' });
   assert.deepEqual(trainProgress('epoch:  30%|███       | 3/10 [05:00<11:40, 100.00s/it]'), { epoch: 3, epochs: 10 });
@@ -1658,4 +1658,38 @@ console.log('ok');
   assert.match(trainerProblem('C:\\OneTrainer', has(new Set([...full].filter(f => !f.includes('venv'))))), /install\.bat/);
   assert.match(trainerProblem('C:\\OneTrainer', has(new Set([...full].filter(f => !f.endsWith('train.py'))))), /not OneTrainer’s folder/);
   console.log('batch 6 ok');
+}
+{ // batch 6 review fixes: queue ownership, unique ids, set cells, the thumb kept once, training names, sizes from outside, unrated pictures, marked JPEG / WebP
+  const q = { token: 'tabA', page: 'pageA', order: [1, 2] }, gone = () => false, alive = id => id === 'pageA';
+  assert.equal(queueFor(q, 'tabB', gone), false); // a POST from a tab that never got the jobs: refused, even with the owner's page gone
+  assert.equal(queueFor({ ...q, page: '' }, 'tabB', gone), false); // the same after a Studio restart (the page comes back as '')
+  assert.equal(queueFor(q, 'tabA', gone), true); assert.equal(queueFor(q, 'tabB', alive, true), false); // the owner's own POST; a GET while the owner lives
+  assert.equal(queueFor({ ...q, token: '' }, 'tabB', alive), false); assert.equal(queueFor({ ...q, order: [] }, 'tabB', gone), true); // no owner: only a GET takes them; nothing kept: anyone
+  // a restored set job never lands in a new set that has the same index
+  const sets = new Map([['p1-1', { cells: [{ jobId: 50 }, { jobId: 51 }] }]]);
+  assert.equal(cellOf(sets, { id: 51, set: { id: 'p1-1', i: 1 } }), sets.get('p1-1').cells[1]);
+  assert.equal(cellOf(sets, { id: 7, set: { id: 'p1-1', i: 1 } }), null); assert.equal(cellOf(sets, { id: 50, set: { id: 'p0-1', i: 0 } }), null); assert.equal(cellOf(sets, { id: 50 }), null);
+  // an Image → Image job keeps its start image once; the thumb comes back on the way in
+  const img = 'data:image/png;base64,AAAA', i2i = { id: 9, kind: 'gen', body: { payload: { init_images: [img] } }, thumb: img, count: 1, done: 0 };
+  const disk = jobForDisk(i2i); assert.equal('thumb' in disk, false); assert.equal(i2i.thumb, img); assert.equal(JSON.stringify(disk).split(img).length, 2);
+  assert.equal(jobFromDisk(JSON.parse(JSON.stringify(disk))).thumb, img);
+  const own = jobForDisk({ ...i2i, thumb: 'data:image/png;base64,BBBB' }); assert.equal(own.thumb, 'data:image/png;base64,BBBB'); assert.equal(jobFromDisk(own).thumb, own.thumb);
+  assert.equal(jobFromDisk({ id: 1, body: { payload: { prompt: 'x' } } }).thumb, undefined); assert.equal(jobFromDisk(null), null);
+  // a LoRA name is taken by any LoRA Forge lists (other folders, subfolders, .pt / .ckpt) and by sidecars and previews where it goes
+  assert.equal(loraNameTaken('Mika', ['c:\\f\\models\\lora\\chars\\mika.pt'], []), true);
+  assert.equal(loraNameTaken('mika', ['d:\\more loras\\Mika.ckpt'], []), true);
+  assert.equal(loraNameTaken('mika', [], ['Mika.json']), true); assert.equal(loraNameTaken('mika', [], ['mika.preview.png']), true);
+  assert.equal(loraNameTaken('mika', ['c:\\f\\models\\lora\\mika2.safetensors', 'c:\\f\\models\\lora\\mika.v2.safetensors'], ['mika2.json', 'mikan.png']), false);
+  // sizes read from a picture: a big one keeps its shape, inside 8192 a side
+  assert.deepEqual(['width', 'height'].map(k => infotextToForm('a\nSteps: 20, Size: 2560x1440, CFG scale: 5').form[k]), [2560, 1440]);
+  assert.deepEqual(['width', 'height'].map(k => infotextToForm('a\nSteps: 20, Size: 16384x9216, CFG scale: 5').form[k]), [8192, 4608]);
+  // model-version pictures: unrated (0) or unknown is mature, as in the feed
+  assert.ok(isMature({ nsfwLevel: 0 }) && isMature({}) && isMature({ nsfwLevel: 'X' }) && !isMature({ nsfwLevel: 1 }) && !isMature({ nsfwLevel: 'Soft' }));
+  // the watermark on a JPEG or WebP: its own format, no metadata; a PNG as before
+  const box = { tw: 20, th: 10, x: 5, y: 5 }, at = (a, k) => a[a.indexOf(k) + 1];
+  const mj = markArgs({ src: 's.png', stamp: 'w.png', out: 'm.jpg', box, as: 'jpg' }), mw = markArgs({ src: 's.png', stamp: 'w.png', out: 'm.webp', box, alpha: true, as: 'webp' });
+  assert.ok(at(mj, '-c:v') === 'mjpeg' && at(mj, '-map_metadata') === '-1' && at(mj, '-filter_complex').includes('format=auto') && mj.at(-1) === 'm.jpg' && !mj.includes('-update'));
+  assert.ok(at(mw, '-c:v') === 'libwebp' && at(mw, '-pix_fmt') === 'yuva420p' && at(mw, '-map_metadata') === '-1');
+  assert.ok(!markArgs({ src: 'a', stamp: 'w', out: 'o.png', box }).includes('-map_metadata'));
+  console.log('batch 6 review ok');
 }

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs } from './server.mjs';
+import { markBox, stampSpec } from './public/mark.js';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, planMerge, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
@@ -951,7 +952,7 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   for (const id of ('settings updNote updNoteText updOpen updClose stabs sAutoSave sFolder sName sReplace sExample sSave sOpen sIncog sIncogForge sIncogPurge sStartup shareExport shareImport shareFile sTags ' +
     'sBg sBgKind sBgColor sBgDrop sBgFit sBgReset sChimeTest sChime sNotify sCivKey sCivSave sCivClear sCivState sForge sForgeRun sForgeWhy sForgeStart sForgeRestart sForgeStop sForgePage ' +
     'sForgeAuto sForgeWebui sOnClose sQuit sOpenAs sForgeExtra sForgeExtraSet sForgeArgs sForgeReveal sForgeLog sShortcut sFound sFoundDir sFoundUse sForgeDir sForgeSet sForgeState ' +
-    'sModelScan sModelsSeg sModelsTodo sModelSearch sModelList sVersion sUpd sUpdates sUpdState sUpdCheck sUpdShow sWelcome sBackups sBackupNow sBackupOpen sCivUpd sCivUpdState sCivUpdCheck').split(' ')) assert.ok(ids.includes(id), `#${id} is gone`);
+    'sModelScan sModelsSeg sModelsTodo sModelSearch sModelList sVersion sUpd sUpdates sUpdState sUpdCheck sUpdShow sWelcome sBackups sBackupNow sBackupOpen sCivUpd sCivUpdState sCivUpdCheck gpuMeter gpuLine lbWall lbShare shareDlg shPrompt shNote shMark shGo expDlg expFolder expMark exPing exMark sDiscUrl sDiscSave sDiscClear sDiscState sMarkSave sMarkRemove sMarkExport sMarkPrev sMarkAt').split(' ')) assert.ok(ids.includes(id), `#${id} is gone`);
   const tabs = [...html.matchAll(/<button data-tab="([\w-]+)"/g)].map(m => m[1]), panels = [...html.matchAll(/class="stab" data-tab="([\w-]+)"/g)].map(m => m[1]);
   assert.ok(tabs.length > 1); assert.deepEqual(tabs, panels);
   const secs = [...html.matchAll(/<(?:details|div)[^>]* data-sec="([^"]+)"/g)].map(m => m[1]).filter(s => s !== 'uniqueId'); // uniqueId: the how-to comment
@@ -1144,4 +1145,83 @@ console.log('ok');
   assert.equal(dv.getUint32(0, true), 0x04034b50); assert.equal(new TextDecoder().decode(z.slice(30, 37)), 'a.txthi');
   assert.equal(dv.getUint32(end, true), 0x06054b50); assert.equal(dv.getUint16(end + 10, true), 1); assert.equal(dv.getUint32(end + 16, true), 37); // one file; its directory entry after it
   console.log('manga ok');
+}
+{ // batch 1: the graphics card meter, wallpaper, Discord, smooth and ping-pong exports, the watermark
+  // secrets: the page gets a yes / no flag, never the value; a flag from the page or a backup is dropped
+  assert.deepEqual(SECRETS, { civitaiKey: 'civitaiKeySet', discordWebhook: 'discordSet' });
+  const st = { saveFolder: 'D:\\P', civitaiKey: 'ck-secret-value', discordWebhook: 'https://discord.com/api/webhooks/1/hook-secret' };
+  assert.deepEqual(pageSettings(st), { saveFolder: 'D:\\P', civitaiKeySet: true, discordSet: true });
+  assert.ok(!JSON.stringify(pageSettings(st)).includes('secret')); assert.deepEqual(pageSettings({ saveFolder: 'D:\\P' }), { saveFolder: 'D:\\P', civitaiKeySet: false, discordSet: false });
+  const rs = restoreData({ history: [], rev: {}, albums: [], presets: [], prompts: [], characters: [], settings: { saveFolder: 'C:\\Now', discordWebhook: 'https://discord.com/api/webhooks/1/now' } },
+    { presets: [], prompts: [], settings: { saveFolder: 'C:\\Now', discordSet: true, discordWebhook: 'https://discord.com/api/webhooks/2/old' } });
+  assert.deepEqual(rs.settings, { saveFolder: 'C:\\Now', discordWebhook: 'https://discord.com/api/webhooks/1/now' }); // the backup's address and flag never come back
+  // nvidia-smi's line: whole MiB, temperature rounded
+  assert.deepEqual(parseGpu('4564, 32607, 35.31, 18\n'), { used: 4564, total: 32607, temp: 35, load: 18 });
+  assert.deepEqual(parseGpu('\r\n4564, 32607, 35.6, 18\r\n1, 2, 3, 4\n'), { used: 4564, total: 32607, temp: 36, load: 18 }); // the first card, blank lines skipped
+  for (const bad of ['N/A, N/A, 35, 1', '', '4564, 32607, 35', '1, 0, 35, 1', ', 100, 35, 1', 'a,b,c,d', null, undefined]) assert.equal(parseGpu(bad), null, String(bad));
+  // wallpaper: only a saved picture on Windows
+  const pic = { file: 'D:\\a.png', saved: true };
+  assert.equal(wallpaperWhy(pic, 'win32'), '');
+  assert.deepEqual(wallpaperWhy(pic, 'linux'), { msg: 'Setting the wallpaper works on Windows only', code: 501 });
+  assert.deepEqual(wallpaperWhy(undefined, 'win32'), { msg: 'not in gallery', code: 404 });
+  assert.deepEqual(wallpaperWhy({ ...pic, kind: 'video' }, 'win32'), { msg: 'A clip can’t be a wallpaper: pick a picture', code: 400 });
+  for (const en of [{ ...pic, saved: false }, { ...pic, incog: true }]) assert.deepEqual(wallpaperWhy(en, 'win32'), { msg: 'Save the picture first: Windows needs the file to stay where it is', code: 409 });
+  // Discord: the webhook address, the file without its settings text, the message, Discord's answers
+  for (const ok of ['https://discord.com/api/webhooks/123/abc-DEF_1', 'https://discordapp.com/api/v10/webhooks/1/x', 'https://ptb.discord.com/api/webhooks/1/x', 'https://canary.discord.com/api/webhooks/1/x']) assert.ok(webhookOk(ok), ok);
+  for (const bad of ['http://discord.com/api/webhooks/1/x', 'https://discord.com.evil.io/api/webhooks/1/x', 'https://evil.io/discord.com/api/webhooks/1/x', 'https://user@discord.com/api/webhooks/1/x', 'https://user:pw@discord.com/api/webhooks/1/x',
+    'https://discord.com:8443/api/webhooks/1/x', 'https://discord.com/api/webhooks/1/x?thread_id=1', 'https://discord.com/api/webhooks/1/x#a', 'https://discord.com/api/webhooks/../x', 'https://discord.com/api/webhooks/1/x/y',
+    'https://discord.com\\@evil.io/api/webhooks/1/x', 'https://discord.com/api/webhooks/abc/x', 'https://sub.discord.com/api/webhooks/1/x', '', 'not a url', null, undefined]) assert.ok(!webhookOk(bad), String(bad));
+  const ihdr = (w, h) => { const d = Buffer.alloc(13); d.writeUInt32BE(w); d.writeUInt32BE(h, 4); d[8] = 8; d[9] = 2; return d; };
+  const png = (...extra) => Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr(4, 3)), ...extra, chunk('IDAT', zlib.deflateSync(Buffer.alloc(13 * 3, 7))), chunk('IEND', Buffer.alloc(0))]);
+  const secret = png(chunk('tEXt', Buffer.from('parameters\0secret prompt', 'latin1')), chunk('iTXt', Buffer.from('other\0\0\0\0\0more secret')), chunk('eXIf', Buffer.from('exif')), chunk('zTXt', Buffer.from('k\0\0x')));
+  const clean = stripPngText(pngText(secret, 'Mika, secret')), kinds = pngParts(clean).map(p => p.type);
+  assert.deepEqual(kinds, ['IHDR', 'IDAT', 'IEND']); assert.ok(!clean.includes('secret') && samePixels(secret, clean));
+  assert.deepEqual(await pngChunks(clean), {});
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]); assert.equal(stripPngText(jpg), jpg);
+  const bytes = Buffer.from('PNGDATA'), { boundary, body } = discordBody({ name: 'pic"ture\r\n.png', type: 'image/png', bytes, content: 'hi @everyone' });
+  const text = body.toString('latin1'), pj = /name="payload_json"[^]*?\r\n\r\n(\{.*\})\r\n--/.exec(text);
+  assert.ok(boundary.length > 20 && text.startsWith(`--${boundary}\r\n`) && text.endsWith(`\r\n--${boundary}--\r\n`));
+  assert.deepEqual(JSON.parse(pj[1]), { content: 'hi @everyone', allowed_mentions: { parse: [] } });
+  assert.ok(text.includes('name="files[0]"; filename="pic_ture__.png"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n'));
+  assert.notEqual(discordBody({ name: 'a', type: 'x', bytes, content: '' }).boundary, boundary); // a new boundary each time
+  assert.equal(discordAnswer(200, ''), null); assert.equal(discordAnswer(204, ''), null);
+  for (const s of [401, 404]) assert.deepEqual(discordAnswer(s, ''), { code: 409, msg: 'Discord says this webhook is gone: make a new one and save it in Settings' });
+  assert.deepEqual(discordAnswer(429, '{"retry_after":1}'), { code: 409, msg: 'Discord asks to wait a moment: try again' });
+  assert.equal(discordAnswer(413, '').code, 413);
+  assert.deepEqual(discordAnswer(400, '{"message":"Cannot send an empty message"}'), { code: 500, msg: 'Discord says: Cannot send an empty message' });
+  assert.deepEqual(discordAnswer(302, '<html>'), { code: 500, msg: 'Discord answered with 302' }); // a redirect is never followed
+  // smooth and ping-pong exports; the plain ones are exactly what they were (asserted above)
+  const at = (a, f) => a[a.indexOf(f) + 1], ins = a => a.filter(x => x === '-i').length;
+  const m60 = exportArgs({ kind: 'mp4', src: 's.mp4', out: 'o.mp4', w: 512, h: 512, fps: 60 }), vf60 = at(m60, '-vf');
+  assert.ok(vf60.endsWith('minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir') && vf60.startsWith('scale=512:512') && !vf60.includes(',fps=') && !vf60.startsWith('fps=') && !vf60.includes('vsbmf')); // after the size step
+  assert.equal(at(exportArgs({ kind: 'webp', src: 's', out: 'o', fps: 32 }), '-vf'), 'minterpolate=fps=32:mi_mode=mci:mc_mode=aobmc:me_mode=bidir');
+  assert.equal(at(exportArgs({ kind: 'mp4', src: 's', out: 'o', fps: 16 }), '-vf'), 'fps=16'); // 16 and under: fps first, as always
+  const pp = exportArgs({ kind: 'mp4', src: 's.mp4', out: 'o.mp4', fps: 60, loop: 'pingpong' }), gpp = at(pp, '-filter_complex');
+  assert.ok(!pp.includes('-vf') && gpp.startsWith('[0:v]split[f][b];[b]reverse,trim=start_frame=1,setpts=PTS-STARTPTS[r];[f][r]concat=n=2:v=1:a=0,minterpolate=fps=60') && ins(pp) === 1);
+  const gp = at(exportArgs({ kind: 'gif', src: 's', out: 'o.gif', w: 256, h: 256, fps: 12, loop: 'pingpong' }), '-filter_complex');
+  assert.ok(gp.includes('reverse') && gp.includes('concat=n=2') && gp.includes(',fps=12,scale=256:256') && gp.endsWith('paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle'));
+  const mk = { stamp: 'stamp.png', tw: 200, th: 50, x: 780, y: 1930 }, mm = exportArgs({ kind: 'gif', src: 's.mp4', out: 'o.gif', fps: 12, mark: mk }), gm = at(mm, '-filter_complex');
+  assert.equal(ins(mm), 2); assert.deepEqual(mm.slice(mm.indexOf('-i', 5), mm.indexOf('-i', 5) + 2), ['-i', 'stamp.png']);
+  assert.ok(gm.startsWith('[0:v]fps=12[v];[1:v]scale=200:50:flags=lanczos[wm];[v][wm]overlay=x=780:y=1930:format=auto,split[a][b];[a]palettegen') && gm.endsWith('diff_mode=rectangle')); // the mark goes on before the palette
+  const wm = exportArgs({ kind: 'webp', src: 's', out: 'o', fps: 12, loop: 'pingpong', mark: mk }); assert.ok(at(wm, '-filter_complex').includes('concat=n=2') && at(wm, '-filter_complex').includes('overlay=') && ins(wm) === 2);
+  // the watermark on one picture: every pixel outside the mark stays as it was (format=auto), a cutout keeps its see-through background
+  const box = { tw: 200, th: 50, x: 780, y: 1930 };
+  const ma = markArgs({ src: 'a.png', stamp: 's.png', out: 'o.png', box, alpha: false }), mb = markArgs({ src: 'a.png', stamp: 's.png', out: 'o.png', box, alpha: true });
+  assert.ok(at(ma, '-filter_complex').includes('format=auto') && at(ma, '-filter_complex').includes('overlay=x=780:y=1930') && at(ma, '-pix_fmt') === 'rgb24' && at(mb, '-pix_fmt') === 'rgba' && ins(ma) === 2 && at(ma, '-frames:v') === '1' && ma.at(-1) === 'o.png');
+  const mc = markClipArgs({ src: 'a.mp4', stamp: 's.png', out: 'o.mp4', box, strip: true });
+  assert.ok(mc.includes('-an') && mc.includes('libx264') && at(mc, '-map_metadata') === '-1' && !markClipArgs({ src: 'a', stamp: 's', out: 'o', box }).includes('-map_metadata'));
+  // where the stamp goes (mark.js)
+  assert.deepEqual(markBox(1000, 2000, 400, 100, { size: 5, margin: 2, at: 'br' }), { tw: 200, th: 50, x: 780, y: 1930 });
+  assert.deepEqual(markBox(1000, 2000, 400, 100, { size: 5, margin: 2, at: 'tl' }), { tw: 200, th: 50, x: 20, y: 20 });
+  assert.deepEqual(markBox(1000, 2000, 400, 100, { size: 5, margin: 2, at: 'mc' }), { tw: 200, th: 50, x: 400, y: 975 });
+  assert.deepEqual(markBox(1000, 2000, 400, 100, { size: 5, margin: 2, at: 'tc' }), { tw: 200, th: 50, x: 400, y: 20 });
+  assert.deepEqual(markBox(1000, 2000, 400, 100, { size: 5, margin: 0, at: 'mr' }), { tw: 200, th: 50, x: 800, y: 975 });
+  const wide = markBox(100, 100, 1000, 100, { size: 20, margin: 0, at: 'tl' }); assert.deepEqual(wide, { tw: 90, th: 9, x: 0, y: 0 }); // a very wide stamp: 90 % of the width
+  const tiny = markBox(40, 40, 100, 100, { size: 2, margin: 0, at: 'tl' }); assert.deepEqual(tiny, { tw: 8, th: 8, x: 0, y: 0 }); // at least 8 px high
+  const small = markBox(10, 10, 100, 100, { size: 20, margin: 0, at: 'br' }); assert.ok(small.tw <= 9 && small.th <= 9 && small.x + small.tw <= 10 && small.y + small.th <= 10); // never bigger than the picture
+  assert.deepEqual(stampSpec(null), { kind: 'text', text: '', font: 'Segoe UI', bold: false, color: '#ffffff', size: 6, opacity: 70, at: 'br', margin: 2, on: { export: false } });
+  const junk = stampSpec({ kind: 'x'.repeat(5), text: 'a'.repeat(200) + '\n', font: 7, bold: 'yes', color: 'red', size: 99, opacity: 1, at: 'zz', margin: -5, sw: 3, sh: 100, on: { export: 'true' } });
+  assert.deepEqual(junk, { kind: 'text', text: 'a'.repeat(80), font: 'Segoe UI', bold: false, color: '#ffffff', size: 20, opacity: 10, at: 'br', margin: 0, on: { export: false } });
+  assert.deepEqual(stampSpec({ kind: 'image', color: '#AbCdEf', size: 3.4, at: 'tl', sw: 400, sh: 100, on: { export: true } }), { kind: 'image', text: '', font: 'Segoe UI', bold: false, color: '#abcdef', size: 3, opacity: 70, at: 'tl', margin: 2, on: { export: true }, sw: 400, sh: 100 });
+  console.log('batch 1 ok');
 }

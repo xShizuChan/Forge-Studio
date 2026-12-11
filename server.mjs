@@ -6,7 +6,7 @@ import os from 'node:os';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import { scan as scanModels, planRename, planDelete, planMerge, renameFiles } fr
 import { renameIn } from './public/rename.mjs';
 import { whoIn } from './public/cards.js';
 import { pngChunks } from './public/pnginfo.js';
+import { markBox, stampSpec } from './public/mark.js';
 import { loadTags, searchTags, tagQuery } from './tags.mjs';
 import { makeForge, extraProblem, pageOpen, closeDue, forgePython, parseUserBat } from './forge-proc.mjs';
 import { installState, installExtension, installFromIndex, extensionIndex } from './extinstall.mjs';
@@ -39,6 +40,7 @@ export function lessons(dir = path.join(PUBLIC, 'learn')) {
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
+const SMI = process.env.NVIDIA_SMI || 'nvidia-smi'; // the graphics card meter in the header reads its numbers from NVIDIA's own program
 export const VERSION = '1.6.7';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
@@ -117,6 +119,15 @@ export const forDisk = (d, inc) => ({ ...d, history: d.history.filter(h => !h.in
 function keep(key, value) {
   for (const s of [data.settings, incog?.settings].filter(Boolean)) if (value === undefined) delete s[key]; else s[key] = structuredClone(value);
 }
+// Secrets the server keeps (each set only by its own route, through keep()): the page never gets the value, only a yes / no flag
+// under the name on the right (it is never written back either: see the PUT route and restoreData).
+export const SECRETS = { civitaiKey: 'civitaiKeySet', discordWebhook: 'discordSet' };
+export function pageSettings(settings) {
+  const out = { ...settings };
+  for (const [k, flag] of Object.entries(SECRETS)) { delete out[k]; out[flag] = !!settings[k]; }
+  return out;
+}
+const dropFlags = s => { const out = { ...s }; for (const flag of Object.values(SECRETS)) delete out[flag]; return out; };
 let backedUp = ''; // the day whose backup is there
 function saveData() {
   const day = backupDay();
@@ -141,7 +152,7 @@ const saveFolderOk = f => localPath(fillTokens(String(f ?? ''), SAMPLE));
 export function restoreData(cur, b, folderOk = saveFolderOk) {
   const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
   if (!plain(b) || !plain(b.settings) || !Array.isArray(b.presets) || !Array.isArray(b.prompts)) throw Object.assign(new Error('That backup can’t be read'), { code: 400 });
-  const out = { ...cur }, { civitaiKeySet, ...s } = b.settings;
+  const out = { ...cur }, s = dropFlags(b.settings);
   for (const k of ['presets', 'prompts', 'characters', 'poses', 'folders', 'modelTags', 'typeExtras', 'loraPrefs', 'manga']) if (b[k] !== undefined) out[k] = b[k];
   for (const x of [...SERVER_ONLY, 'background']) { delete s[x]; if (cur.settings[x] !== undefined) s[x] = cur.settings[x]; }
   if (!folderOk(s.saveFolder)) s.saveFolder = cur.settings.saveFolder;
@@ -371,17 +382,37 @@ export function videoArgs({ fps = 16, out, info = '' }) {
 }
 // w x h: scale to cover, then crop (a square pfp from a portrait clip): centered across, and at the top, middle or
 // bottom (at: top keeps a character's face). 0 x 0 keeps the clip's size.
-export function exportArgs({ kind, src, out, w = 0, h = 0, fps = 16, at = 'top' }) {
+// fps over 16: Studio draws the frames in between (minterpolate, after the size step: less work). loop 'pingpong': forward, then
+// backward, so the loop has no jump. mark { stamp, tw, th, x, y }: the user's watermark laid over the result (a second input).
+// A plain call (no loop, 16 fps or less, no mark) gives the same arguments as always.
+export function exportArgs({ kind, src, out, w = 0, h = 0, fps = 16, at = 'top', loop = '', mark }) {
   if (kind === 'mp4') { w -= w % 2; h -= h % 2; } // H.264 4:2:0 needs even sides
   const y = { top: '0', middle: '(ih-oh)/2', bottom: 'ih-oh' }[at] || '0';
-  const vf = `fps=${fps}` + (w && h ? `,scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${w}:${h}:(iw-ow)/2:${y}` : '');
+  const fit = w && h ? `scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${w}:${h}:(iw-ow)/2:${y}` : '';
+  const rate = fps > 16 ? `minterpolate=fps=${fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir` : `fps=${fps}`;
+  const vf = (fps > 16 ? [fit, rate] : [rate, fit]).filter(Boolean).join(',');
+  const complex = loop === 'pingpong' || !!mark; // a loop or a mark needs a filter graph; the plain case keeps -vf
+  // ponytail: the first frame shows twice where the loop restarts; trim it if anyone notices
+  let g = (loop === 'pingpong' ? '[0:v]split[f][b];[b]reverse,trim=start_frame=1,setpts=PTS-STARTPTS[r];[f][r]concat=n=2:v=1:a=0,' : '[0:v]') + vf;
+  if (mark) g += `[v];[1:v]scale=${mark.tw}:${mark.th}:flags=lanczos[wm];[v][wm]overlay=x=${mark.x}:y=${mark.y}:format=auto`;
   const tail = {
-    gif: ['-filter_complex', `${vf},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, '-loop', '0'],
-    webp: ['-vf', vf, '-c:v', 'libwebp_anim', '-quality', '80', '-compression_level', '5', '-loop', '0'],
-    mp4: ['-vf', vf, '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'],
+    gif: ['-filter_complex', `${complex ? g : vf},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`, '-loop', '0'],
+    webp: [...(complex ? ['-filter_complex', g] : ['-vf', vf]), '-c:v', 'libwebp_anim', '-quality', '80', '-compression_level', '5', '-loop', '0'],
+    mp4: [...(complex ? ['-filter_complex', g] : ['-vf', vf]), '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'],
   }[kind];
   if (!tail) throw new Error('Unknown export: ' + kind);
-  return [...HEAD, '-i', src, ...tail, '-an', out];
+  return [...HEAD, '-i', src, ...(mark ? ['-i', mark.stamp] : []), ...tail, '-an', out];
+}
+// The watermark on a still picture: overlay's format=auto and a fixed pixel format leave every pixel outside the mark as it was
+// (without format=auto the whole picture goes through YUV and changes). alpha: keep a see-through background (a cutout).
+export function markArgs({ src, stamp, out, box, alpha }) {
+  return [...HEAD, '-i', src, '-i', stamp, '-filter_complex', `[1:v]scale=${box.tw}:${box.th}:flags=lanczos[wm];[0:v][wm]overlay=x=${box.x}:y=${box.y}:format=auto`,
+    '-frames:v', '1', '-update', '1', '-pix_fmt', alpha ? 'rgba' : 'rgb24', out];
+}
+// The watermark on a whole clip (a copy for Export… or a post): re-encoded as the clips are, no sound.
+export function markClipArgs({ src, stamp, out, box, strip }) {
+  return [...HEAD, '-i', src, '-i', stamp, '-filter_complex', `[1:v]scale=${box.tw}:${box.th}:flags=lanczos[wm];[0:v][wm]overlay=x=${box.x}:y=${box.y}:format=auto`,
+    '-c:v', 'libx264', '-crf', '16', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', ...(strip ? ['-map_metadata', '-1'] : []), out];
 }
 let hasFfmpeg;
 const ffmpegOk = () => hasFfmpeg ??= !spawnSync(FFMPEG, ['-version'], { windowsHide: true }).error;
@@ -398,6 +429,30 @@ function ffmpeg(args, frames) {
       p.stdin.on('error', () => {}); // ffmpeg quit early: its own error comes through 'close'
       (async () => { for (const f of frames) if (!p.stdin.write(f)) await once(p.stdin, 'drain'); p.stdin.end(); })().catch(() => {});
     }
+  });
+}
+
+// ---------- the graphics card meter (header): nvidia-smi's own numbers, read at most every 2 s ----------
+// "4564, 32607, 35.31, 18" = memory used and total (MiB), temperature (°C, may have decimals), busy (%). null when a part is not a number.
+// ponytail: first card only (the first line), list all of them when someone has two
+export function parseGpu(text) {
+  const line = String(text ?? '').split(/\r?\n/).find(l => l.trim()), p = line ? line.split(',').map(x => x.trim()) : [];
+  if (p.length !== 4 || !p.every(x => /^-?\d+(\.\d+)?$/.test(x))) return null;
+  const [used, total, temp, load] = p.map(Number);
+  return total > 0 ? { used: Math.round(used), total: Math.round(total), temp: Math.round(temp), load: Math.round(load) } : null;
+}
+let gpuAt = 0, gpuLast = null, gpuFails = 0, gpuBusy = null, noGpu = false; // noGpu: no program, or three reads in a row failed: not asked again this run
+function gpuInfo() {
+  if (noGpu || Date.now() - gpuAt < 2000) return Promise.resolve(gpuLast);
+  return gpuBusy ||= new Promise(ok => {
+    execFile(SMI, ['--query-gpu=memory.used,memory.total,temperature.gpu,utilization.gpu', '--format=csv,noheader,nounits'], { windowsHide: true, timeout: 3000 }, (err, out) => {
+      gpuAt = Date.now(); gpuBusy = null;
+      gpuLast = err ? null : parseGpu(out);
+      if (err?.code === 'ENOENT') noGpu = true;
+      else if (gpuLast) gpuFails = 0;
+      else if (++gpuFails >= 3) noGpu = true;
+      ok(gpuLast);
+    });
   });
 }
 
@@ -631,20 +686,137 @@ function ensureGuard() {
   return guarded ||= guardForgeDirs(forge, data.settings, true).then(r => { if (r.learned) { keep('forgeOutdirs', data.settings.forgeOutdirs); saveData(); } return r; }, e => { guarded = null; throw e; });
 }
 // Export a clip as GIF / animated WebP / MP4, next to it. Listed on the clip's gallery entry (entry.exports).
-const FPS = [8, 12, 16];
-async function exportVideo({ file, time, kind, w = 0, h = 0, fps = 16, at }) {
+// fps 32 and 60 are "smooth" (Studio draws the frames in between); loop: '' or 'pingpong'; mark: true / false from the Add my watermark box.
+const FPS = [8, 12, 16, 32, 60];
+async function exportVideo({ file, time, kind, w = 0, h = 0, fps = 16, at, loop = '', mark }) {
   const en = entryOf(file, time);
   if (en?.kind !== 'video') throw Object.assign(new Error('not in gallery'), { code: 404 });
   const side = v => v === 0 || (Number.isInteger(v) && v >= 16 && v <= 4096);
-  if (!['gif', 'webp', 'mp4'].includes(kind) || !FPS.includes(fps) || !side(w) || !side(h) || !w !== !h) throw Object.assign(new Error('bad export settings'), { code: 400 });
+  if (!['gif', 'webp', 'mp4'].includes(kind) || !FPS.includes(fps) || !['', 'pingpong'].includes(loop) || !side(w) || !side(h) || !w !== !h) throw Object.assign(new Error('bad export settings'), { code: 400 });
+  if (kind === 'gif' && fps > 16) throw Object.assign(new Error('A GIF can’t go above 16 frames per second: pick WebP or MP4'), { code: 400 });
   if (!ffmpegOk()) throw new Error(NO_FFMPEG);
+  const m = wantMark(typeof mark === 'boolean' ? mark : undefined), ow = (w || en.w) - (kind === 'mp4' ? (w || en.w) % 2 : 0), oh = (h || en.h) - (kind === 'mp4' ? (h || en.h) % 2 : 0);
+  if (m && !(ow > 0 && oh > 0)) throw Object.assign(new Error('The size of this clip is not known, so it can’t get a watermark'), { code: 409 });
   const { dir, name } = path.parse(file);
-  const out = pickFilename(dir, [name, w && `${w}x${h}`, `${fps}fps`].filter(Boolean).join(' '), 'Number Suffix', fs.existsSync, '.' + kind);
-  if (kind === 'mp4' && !w && fps === en.fps) fs.copyFileSync(file, out, fs.constants.COPYFILE_EXCL);
-  else await ffmpeg(exportArgs({ kind, src: file, out, w, h, fps, at }));
-  en.exports = [...(en.exports || []), { file: out, kind, w: w || en.w, h: h || en.h, fps, bytes: fs.statSync(out).size, time: new Date().toISOString() }];
+  const out = pickFilename(dir, [name, w && `${w}x${h}`, `${fps}fps`, loop].filter(Boolean).join(' '), 'Number Suffix', fs.existsSync, '.' + kind);
+  if (kind === 'mp4' && !w && fps === en.fps && !loop && !m) fs.copyFileSync(file, out, fs.constants.COPYFILE_EXCL); // a plain copy: nothing to change
+  else await ffmpeg(exportArgs({ kind, src: file, out, w, h, fps, at, loop, mark: m && { stamp: m.file, ...markBox(ow, oh, m.sw, m.sh, m.spec) } }));
+  en.exports = [...(en.exports || []), { file: out, kind, w: w || en.w, h: h || en.h, fps, ...(loop && { loop }), ...(m && { marked: true }), bytes: fs.statSync(out).size, time: new Date().toISOString() }];
   saveData();
   return en;
+}
+
+// ---------- the user's own watermark (public/mark.js): on copies only (Export…, clip exports, Post to Discord), never on saved originals ----------
+// The stamp is a transparent PNG the page drew once (text or logo, opacity already in it): .\watermark\stamp.png. Its settings (size, place,
+// margin, the switch) are settings.watermark, set by the page and cleaned here through stampSpec. Every program is started with an args array.
+const MARK_DIR = path.join(ROOT, 'watermark'), STAMP = path.join(MARK_DIR, 'stamp.png'), STAMP_MAX = 2 * 2 ** 20;
+const stampSide = v => Number.isInteger(v) && v >= 16 && v <= 4096;
+// { file, sw, sh, spec } (the stamp's size is read from its own picture), or null when no watermark is saved.
+function loadMark() {
+  try { const sz = pngSize(headOf(STAMP, 24)); return sz && data.settings.watermark ? { file: STAMP, sw: sz[0], sh: sz[1], spec: stampSpec(data.settings.watermark) } : null; } catch { return null; }
+}
+// What to put on a copy: null for none. asked: true / false from a button's checkbox, else the saved switch ("Add it when I export or share").
+// A box that was selected but cannot be honored says why (409); a switch that is only on by default quietly marks nothing.
+function wantMark(asked) {
+  if (!(asked ?? stampSpec(data.settings.watermark).on.export)) return null;
+  const m = ffmpegOk() ? loadMark() : null;
+  if (!m && asked === true) throw Object.assign(new Error(ffmpegOk() ? 'No watermark is saved: make one in Settings → Saving first' : 'Watermarks need ffmpeg (the same program Video uses). ' + NO_FFMPEG), { code: 409 });
+  return m;
+}
+// A marked copy of a PNG picture or a clip in a new temp folder: { dir, file } (the caller removes dir), or null for any other kind of
+// file. The picture's settings text is put back (ffmpeg's PNG has none); strip: a clip leaves its metadata out.
+async function markedCopy(en, m, strip = false) {
+  const clip = en.kind === 'video', buf = clip ? null : fs.readFileSync(en.file);
+  if (!clip && imageType(buf) !== 'png') return null;
+  const size = clip ? [en.w, en.h] : pngSize(buf);
+  if (!size || !size[0] || !size[1]) throw Object.assign(new Error('The size of this clip is not known, so it can’t get a watermark'), { code: 409 });
+  const box = markBox(size[0], size[1], m.sw, m.sh, m.spec), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-mark-')), file = path.join(dir, clip ? 'm.mp4' : 'm.png');
+  try {
+    if (clip) await ffmpeg(markClipArgs({ src: en.file, stamp: m.file, out: file, box, strip }));
+    else {
+      await ffmpeg(markArgs({ src: en.file, stamp: m.file, out: file, box, alpha: buf[25] === 4 || buf[25] === 6 })); // byte 25: the PNG's color type (4 and 6 have see-through)
+      fs.writeFileSync(file, pngText(fs.readFileSync(file), en.infotext || (await pngHead(buf))?.infotext || ''));
+    }
+    return { dir, file };
+  } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
+}
+// POST /studio/watermark { png }: the stamp picture as a data URL ('' removes it). Not while incognito (it would be kept).
+async function setStamp(req) {
+  const { png } = JSON.parse(await readCapped(req, STAMP_MAX * 1.4, 'The watermark is too big: 2 MB at most')), no = (msg, code = 400) => Object.assign(new Error(msg), { code });
+  if (incog) throw no('Your watermark can’t be changed while incognito', 409);
+  if (png === '') { rm(STAMP); return { w: 0, h: 0 }; }
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(typeof png === 'string' ? png : ''), buf = m && Buffer.from(m[1], 'base64');
+  if (!buf || buf.length < 24 || !buf.subarray(0, 8).equals(PNG_SIG)) throw no('That is not a PNG picture');
+  if (buf.length > STAMP_MAX) throw no('The watermark is too big: 2 MB at most', 413);
+  const [w, h] = pngSize(buf);
+  if (!stampSide(w) || !stampSide(h)) throw no('The watermark must be 16 to 4096 pixels on each side');
+  fs.mkdirSync(MARK_DIR, { recursive: true }); fs.writeFileSync(STAMP + '.tmp', buf); fs.renameSync(STAMP + '.tmp', STAMP);
+  return { w, h };
+}
+
+// ---------- Post to Discord (a channel's webhook: no bot, no login). The address is a secret like the CivitAI key (SECRETS) ----------
+const DISCORD_HOSTS = ['discord.com', 'discordapp.com', 'ptb.discord.com', 'canary.discord.com'], DISCORD_MAX = 10 * 2 ** 20;
+export function webhookOk(u) {
+  let x; try { x = new URL(String(u)); } catch { return false; }
+  return x.protocol === 'https:' && DISCORD_HOSTS.includes(x.hostname) && !x.username && !x.password && !x.port && !x.search && !x.hash && /^\/api(\/v\d+)?\/webhooks\/\d+\/[\w-]+$/.test(x.pathname);
+}
+// The same PNG without any text or Exif chunk (a Forge picture's whole prompt and settings sit in one): anything else as it is.
+export function stripPngText(buf) {
+  const parts = pngParts(buf); if (!parts.length) return buf;
+  return Buffer.concat([PNG_SIG, ...parts.filter(p => !['tEXt', 'zTXt', 'iTXt', 'eXIf'].includes(p.type)).map(p => pngChunk(p.type, p.data))]);
+}
+// The multipart message: payload_json (nobody can be pinged: allowed_mentions parse is empty) and the file.
+export function discordBody({ name, type, bytes, content }) {
+  const boundary = 'studio' + globalThis.crypto.randomUUID().replace(/-/g, ''), part = (n, extra, ct) => `--${boundary}\r\nContent-Disposition: form-data; name="${n}"${extra}\r\nContent-Type: ${ct}\r\n\r\n`;
+  const body = Buffer.concat([Buffer.from(part('payload_json', '', 'application/json') + JSON.stringify({ content: String(content ?? ''), allowed_mentions: { parse: [] } }) + '\r\n'),
+    Buffer.from(part('files[0]', `; filename="${String(name).replace(/["\r\n\\]/g, '_')}"`, type)), bytes, Buffer.from(`\r\n--${boundary}--\r\n`)]);
+  return { boundary, body };
+}
+// What Discord's answer means, in words for the user: null when it went through.
+export function discordAnswer(status, text) {
+  if (status >= 200 && status < 300) return null;
+  if (status === 401 || status === 404) return { code: 409, msg: 'Discord says this webhook is gone: make a new one and save it in Settings' };
+  if (status === 413) return { code: 413, msg: 'Discord says this file is too big' };
+  if (status === 429) return { code: 409, msg: 'Discord asks to wait a moment: try again' };
+  let m = ''; try { m = String(JSON.parse(text).message || ''); } catch {}
+  return { code: 500, msg: m ? `Discord says: ${m.slice(0, 200)}` : `Discord answered with ${status}` };
+}
+// One POST to the saved address (checked by webhookOk), no redirect followed. Errors carry no address.
+function postWebhook(address, { boundary, body }) {
+  return new Promise((ok, bad) => {
+    const req = https.request(new URL(address + '?wait=true'), { method: 'POST', headers: { 'content-type': `multipart/form-data; boundary=${boundary}`, 'content-length': body.length }, timeout: 30e3 }, res => {
+      let text = ''; res.on('data', d => { if (text.length < 4000) text += d; }); res.on('end', () => ok({ status: res.statusCode, text }));
+    });
+    req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })));
+    req.on('error', e => bad(new Error(`Could not reach Discord (${e.code || 'network error'}): check your connection and try again`)));
+    req.end(body);
+  });
+}
+// POST /studio/discord/send { file, time, prompt, note, mark }: a gallery picture or clip. Without prompt === true, the settings text inside
+// a PNG and the metadata of a clip are taken out first. Studio keeps no list of what was posted.
+async function discordSend({ file, time, prompt, note, mark }) {
+  const en = entryOf(file, time), no = (msg, code) => Object.assign(new Error(msg), { code }), url = data.settings.discordWebhook;
+  if (!en || !fs.existsSync(en.file)) throw no('not in gallery', 404);
+  if (!webhookOk(url)) throw no('Add a Discord webhook in Settings first', 409);
+  const withPrompt = prompt === true, clip = en.kind === 'video', png = !clip && imageType(headOf(en.file)) === 'png', m = wantMark(typeof mark === 'boolean' ? mark : undefined);
+  const dirs = [], mb = n => (n / 2 ** 20).toFixed(1);
+  try {
+    const copy = m && (clip || png) ? await markedCopy(en, m, !withPrompt) : null; if (copy) dirs.push(copy.dir);
+    let src = copy?.file || en.file;
+    if (clip && !withPrompt && !copy) { // a clip's own metadata holds its prompt: copy the streams into a new file without it
+      if (!ffmpegOk()) throw no(NO_FFMPEG, 409);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-post-')); dirs.push(dir); src = path.join(dir, 'c.mp4');
+      await ffmpeg([...HEAD, '-i', en.file, '-map_metadata', '-1', '-c', 'copy', src]);
+    }
+    const size = fs.statSync(src).size;
+    if (size > DISCORD_MAX + 65536) throw no(`Discord takes files up to 10 MB: this one is ${mb(size)} MB`, 413); // a PNG's settings text can still make up the last few KB
+    let bytes = fs.readFileSync(src); if (png && !withPrompt) bytes = stripPngText(bytes);
+    if (bytes.length > DISCORD_MAX) throw no(`Discord takes files up to 10 MB: this one is ${mb(bytes.length)} MB`, 413);
+    const ext = path.extname(en.file).toLowerCase(), content = [typeof note === 'string' ? note.slice(0, 500) : '', withPrompt ? String(en.prompt || '').slice(0, 1500) : ''].filter(Boolean).join('\n').slice(0, 2000);
+    const { status, text } = await postWebhook(url, discordBody({ name: (clip ? 'clip' : 'picture') + ext, type: MEDIA[ext] || 'application/octet-stream', bytes, content }));
+    const bad = discordAnswer(status, text); if (bad) throw no(bad.msg, bad.code);
+    return { ok: true, ...(m && !copy && { unmarked: true }) };
+  } finally { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); }
 }
 
 // ---------- gallery: many pictures at once (the gallery's Select), albums ----------
@@ -692,8 +864,47 @@ function toRecycleBin(paths) { // resolves with PowerShell's error text ('' when
     p.stdin.end(psJson(paths));
   });
 }
+// ---------- Set as wallpaper (the lightbox): Windows keeps the file's own path, so only a saved picture qualifies ----------
+// '' when this entry can be a wallpaper, else { msg, code } in words for the user.
+export function wallpaperWhy(en, platform = process.platform) {
+  if (platform !== 'win32') return { msg: 'Setting the wallpaper works on Windows only', code: 501 };
+  if (!en) return { msg: 'not in gallery', code: 404 };
+  if (en.kind === 'video') return { msg: 'A clip can’t be a wallpaper: pick a picture', code: 400 };
+  if (en.incog || en.saved === false) return { msg: 'Save the picture first: Windows needs the file to stay where it is', code: 409 };
+  return '';
+}
+// The path arrives on stdin (psJson), never in the command text. Fill, not tiled: WallpaperStyle 10, TileWallpaper 0. SPI_SETDESKWALLPAPER = 20,
+// updated and broadcast (3) so the desktop changes now and the choice is kept.
+const WALLPAPER_PS = [
+  "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
+  '$f = ([Console]::In.ReadToEnd() | ConvertFrom-Json).file',
+  "if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw 'The file is gone' }",
+  "Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '10'",
+  "Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '0'",
+  "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class StudioWall { [DllImport(\"user32.dll\", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SystemParametersInfo(int a, int b, string c, int d); }'",
+  "if (-not [StudioWall]::SystemParametersInfo(20, 0, $f, 3)) { throw 'Windows did not accept this picture' }",
+  "'ok'",
+].join('\n');
+// POST /studio/wallpaper { file, time }: a saved PNG or JPEG. Studio keeps no note of it.
+async function setWallpaper({ file, time }) {
+  const en = entryOf(file, time), why = wallpaperWhy(en), no = (msg, code) => Object.assign(new Error(msg), { code });
+  if (why) throw no(why.msg, why.code);
+  if (!fs.existsSync(en.file)) throw no('not in gallery', 404);
+  if (!['png', 'jpg'].includes(imageType(headOf(en.file)))) throw no('Windows can’t use this kind of file as wallpaper', 400);
+  const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  await new Promise((ok, bad) => {
+    const p = spawn(ps, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(WALLPAPER_PS, 'utf16le').toString('base64')], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 15e3 });
+    let out = '', err = '';
+    p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err = (err + d).slice(-2000); });
+    p.on('error', e => bad(new Error(e.message))); p.on('close', code => code === 0 && /\bok\b/.test(out) ? ok() : bad(new Error(`Windows did not set the wallpaper${err.trim() ? ': ' + err.trim().split(/\r?\n/)[0] : ''}`)));
+    p.stdin.on('error', () => {}); p.stdin.end(psJson({ file: en.file }));
+  });
+  return { ok: true };
+}
+const headOf = (f, n = 16) => { const b = Buffer.alloc(n), fd = fs.openSync(f, 'r'); try { return b.subarray(0, fs.readSync(fd, b, 0, n, 0)); } finally { fs.closeSync(fd); } }; // a file's first bytes
+
 // POST /studio/bulk { op, files: [{ file, time }], album?, to?, folder? }: each goes through entryOf(); unknown ones are skipped and counted.
-async function bulk({ op, files, album, to, folder }) {
+async function bulk({ op, files, album, to, folder, mark }) {
   const found = (Array.isArray(files) ? files : []).filter(x => typeof x?.file === 'string').map(x => entryOf(x.file, x.time)), hits = [...new Set(found.filter(Boolean))];
   const out = { done: 0, skipped: found.filter(x => !x).length, failed: [], gone: [] };
   const no = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
@@ -723,10 +934,16 @@ async function bulk({ op, files, album, to, folder }) {
     fs.mkdirSync(dir, { recursive: true });
     const real = fs.realpathSync.native(dir), roots = [ROOT, forgeDir()].flatMap(r => { try { return [r, fs.realpathSync.native(r)]; } catch { return [r]; } });
     if (!exportOk(real, roots)) no('Pick a folder on this PC, outside Studio’s and Forge’s own folders'); // a link or short name into them
+    const m = wantMark(typeof mark === 'boolean' ? mark : undefined); // the watermark goes on the copies only; a file that can't carry it is copied as it is and counted
+    if (m) out.unmarked = 0;
     for (const h of hits) {
-      const { name, ext } = path.parse(h.file);
-      for (let n = 0; ; n++) try { fs.copyFileSync(h.file, pickFilename(dir, name, 'Number Suffix', fs.existsSync, ext), fs.constants.COPYFILE_EXCL); out.done++; break; }
-      catch (e) { if (e.code !== 'EEXIST' || n > 20) { out.failed.push(path.basename(h.file)); break; } }
+      const { name, ext } = path.parse(h.file); let copy = null;
+      try {
+        if (m) { copy = await markedCopy(h, m); if (!copy) out.unmarked++; }
+        for (let n = 0; ; n++) try { fs.copyFileSync(copy?.file || h.file, pickFilename(dir, name, 'Number Suffix', fs.existsSync, ext), fs.constants.COPYFILE_EXCL); out.done++; break; }
+        catch (e) { if (e.code !== 'EEXIST' || n > 20) { out.failed.push(path.basename(h.file)); break; } }
+      } catch (e) { console.error('Export:', e.message); out.failed.push(path.basename(h.file)); }
+      finally { if (copy) fs.rmSync(copy.dir, { recursive: true, force: true }); }
     }
     data.settings.exportFolder = dir; // SERVER_ONLY; in incognito only in memory (saveData writes the settings from before)
   } else if (op === 'recycle') {
@@ -1111,7 +1328,7 @@ function forgetMissing() {
   console.log(`${gone.length} picture${gone.length > 1 ? 's were' : ' was'} deleted outside Studio: removed from the gallery`);
   return gone.map(h => h.file);
 }
-const forPage = () => { const { civitaiKey, ...settings } = data.settings; return { ...data, settings: { ...settings, civitaiKeySet: !!civitaiKey }, ffmpeg: ffmpegOk(), incognito: !!incog, boot: BOOT, saveSuggestion: saveSuggestion(), ...(loadNote && { notice: loadNote }) }; };
+const forPage = () => ({ ...data, settings: pageSettings(data.settings), ffmpeg: ffmpegOk(), incognito: !!incog, boot: BOOT, saveSuggestion: saveSuggestion(), ...(loadNote && { notice: loadNote }) });
 
 // ---------- Forge's folder (Settings → Forge, the welcome guide): settings.forgeDir, set only through POST /studio/forge-dir ----------
 // What is wrong with a folder the user typed ('' = nothing). A local path first (no file call at all for \\server\…), then
@@ -1482,7 +1699,7 @@ const readBody = req => new Promise((ok, bad) => {
 // What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
 // folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
 const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'manga'];
-const SERVER_ONLY = ['civitaiKey', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
+const SERVER_ONLY = ['civitaiKey', 'discordWebhook', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
 // guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
 // Explorer on a folder or file (an argument made here, never text from the page).
 const explorer = arg => spawn('explorer.exe', [arg], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
@@ -1515,6 +1732,10 @@ export const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/studio/forge' && req.method === 'GET') // the page asks every few seconds
       return send(res, 200, { up: await forgeUp(), boot: BOOT, ...forgeCtl.info(), extra: data.settings.forgeArgs || '', hidden: HIDDEN, restartable: LAUNCHER || BG, url: FORGE.origin, pages: pages.size, scan: lastScan });
+    if (url.pathname === '/studio/gpu' && req.method === 'GET') { // the header's graphics card meter: { gpu } (null: this read failed), or { none: true } for good
+      const gpu = await gpuInfo();
+      return send(res, 200, noGpu ? { none: true } : { gpu });
+    }
     if (url.pathname === '/studio/forge' && req.method === 'POST') { // { op: start | stop | restart | args | reveal-log, value }
       const { op, value, force } = JSON.parse(await readBody(req));
       if (['stop', 'restart'].includes(op) && !forgeCtl.managed()) return send(res, 409, { error: 'Studio did not start this Forge, so it will not stop it' });
@@ -1580,7 +1801,7 @@ export const server = http.createServer(async (req, res) => {
         return send(res, 400, { error: 'The save folder must be on a drive of this PC, like D:\\Pictures\\Forge Studio' });
       for (const k of sent) {
         if (k === 'settings') {
-          const { civitaiKeySet, ...s } = b.settings;
+          const s = dropFlags(b.settings);
           for (const x of SERVER_ONLY) { delete s[x]; if (data.settings[x] !== undefined) s[x] = data.settings[x]; }
           const bg = data.settings.background; // checked; its picture's name stays the server's
           if (s.background !== undefined || bg) s.background = cleanBackground(s.background ?? bg, bg?.file);
@@ -1706,6 +1927,19 @@ export const server = http.createServer(async (req, res) => {
       if (!priv && !req.headers.range && req.headers['if-none-match'] === etag) { res.writeHead(304, { etag, 'cache-control': 'no-cache' }); return res.end(); }
       return sendRange(req, res, f, head);
     }
+    if (url.pathname === '/studio/wallpaper' && req.method === 'POST') return send(res, 200, await setWallpaper(JSON.parse(await readBody(req)))); // { file, time }
+    if (url.pathname === '/studio/watermark' && req.method === 'POST') return send(res, 200, await setStamp(req)); // { png }: the stamp picture ('' removes it)
+    if (url.pathname === '/studio/watermark/stamp' && req.method === 'GET') { // the stamp, for the preview in Settings
+      if (!loadMark()) return send(res, 404, { error: 'no watermark saved' });
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }); return stream(fs.createReadStream(STAMP), res);
+    }
+    if (url.pathname === '/studio/discord/webhook' && req.method === 'POST') { // { url }: empty removes it. Like the CivitAI key: kept here, never sent to the page
+      const u = String(JSON.parse(await readBody(req)).url || '').trim();
+      if (u && !webhookOk(u)) return send(res, 400, { error: 'That is not a Discord webhook address' });
+      keep('discordWebhook', u ? new URL(u).origin + new URL(u).pathname : undefined);
+      saveData(); return send(res, 200, { ok: true, discordSet: !!u });
+    }
+    if (url.pathname === '/studio/discord/send' && req.method === 'POST') return send(res, 200, await discordSend(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/civitai/key' && req.method === 'POST') { // set or clear (empty) the CivitAI API key
       const key = String(JSON.parse(await readBody(req)).key || '').trim();
       if (key && !/^[\w-]{16,128}$/.test(key)) return send(res, 400, { error: 'That doesn’t look like a CivitAI API key' });

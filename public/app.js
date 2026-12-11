@@ -617,7 +617,30 @@ async function watchForge() {
   }
   watchForge.t = setTimeout(watchForge, document.hidden ? 10000 : forgeUp ? 6000 : 2500);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) watchForge(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { watchForge(); watchGpu(); } });
+// The graphics card meter beside the Forge pill (server.mjs /studio/gpu): its own 3 s timer, only while this tab is on screen, during a job too.
+// No NVIDIA card or program: the server says { none: true } once and the meter stays away for good. Nothing is stored.
+let gpuOff = false;
+async function watchGpu() {
+  clearTimeout(watchGpu.t);
+  if (gpuOff || watchGpu.busy) return; // one read at a time; the one running sets the next timer
+  watchGpu.busy = true;
+  const el = $('#gpuMeter'), line = $('#gpuLine');
+  try {
+    if (!document.hidden) {
+      const r = await api('/studio/gpu'), g = r.gpu;
+      if (r.none) { gpuOff = true; el.hidden = line.hidden = true; return; }
+      el.hidden = line.hidden = !g;
+      if (g) {
+        const used = (g.used / 1024).toFixed(1), total = Math.round(g.total / 1024);
+        el.textContent = `${used} / ${total} GB · ${g.temp} °C`; el.classList.toggle('hot', g.used / g.total > .92);
+        line.textContent = el.title = `Graphics card: ${used} of ${total} GB memory in use, ${g.temp} °C, ${g.load}% busy`;
+      }
+    }
+  } catch { el.hidden = line.hidden = true; } // Studio's own program is not answering: the Forge pill says so
+  finally { watchGpu.busy = false; }
+  watchGpu.t = setTimeout(watchGpu, 3000);
+}
 
 // ---------- which pages are open (server.mjs /studio/page): started by the desktop shortcut, closing the last one ends Studio ----------
 // hello when loaded or visible again, ping every 20 s while visible, sleep when hidden (a hidden tab keeps counting), bye when it goes.
@@ -1914,12 +1937,12 @@ $('#albumMenu').onclick = async e => {
 };
 $('#selExport').onclick = async () => {
   const hs = selected(), s = D.settings, base = String(s.saveFolder || '').replace(/\\[^\\]*\[.*$/, ''); // the save folder up to its first [token]
-  const folder = (await ask(`Copy ${plural(hs.length, 'picture')} into this folder (a video as its mp4). Nothing there is overwritten: a name that is taken gets a number.`,
-    { input: true, title: 'Export', ok: 'Copy', max: 400, value: s.exportFolder || (base ? base.replace(/\\$/, '') + '\\Export' : '') }))?.trim();
-  if (!folder) return;
-  const r = await bulk('export', hs, { folder }); if (!r) return;
+  const a = await window.Share.exportAsk(`Copy ${plural(hs.length, 'picture')} into this folder (a video as its mp4). Nothing there is overwritten: a name that is taken gets a number.`, s.exportFolder || (base ? base.replace(/\\$/, '') + '\\Export' : ''));
+  if (!a?.folder) return;
+  const folder = a.folder, r = await bulk('export', hs, { folder, ...(a.mark !== undefined && { mark: a.mark }) }); if (!r) return;
   D.settings.exportFolder = folder; // the server keeps it (not while incognito)
   doneSel(`Copied ${plural(r.done, 'picture')} to ${folder}`, r);
+  if (r.unmarked) toast(`${plural(r.unmarked, 'file')} ${r.unmarked === 1 ? 'was' : 'were'} copied without the watermark (only PNG pictures and clips can be marked)`);
   if (r.failed.length) toast(`Could not copy ${someNames(r.failed)}`, 'bad');
 };
 $('#selForget').onclick = async () => {
@@ -2065,7 +2088,7 @@ function drawLb() {
       : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
   window.Video?.drawExports(h);
   $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);
-  $('#lbSave').hidden = !uns; $('#lbAll').classList.toggle('primary', !uns); $('#lbAll').classList.toggle('ghost', uns); $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); requestAnimationFrame(() => firstLook('lbFinish')); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); upLabel();
+  $('#lbSave').hidden = !uns; $('#lbAll').classList.toggle('primary', !uns); $('#lbAll').classList.toggle('ghost', uns); $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); requestAnimationFrame(() => firstLook('lbFinish')); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); $('#lbWall').hidden = isVid(h) || !/Windows/.test(navigator.userAgent); upLabel();
   $('#lbUnsaved').textContent = !h.incog ? 'Not saved yet. It disappears when Studio closes.' : uns ? 'Incognito: not saved. Deleted when Studio closes.' : 'Incognito: the file stays in your folder; the gallery forgets it when Studio closes.';
   $('#lbPrompt').textContent = h.prompt; $('#lbInfo').textContent = h.infotext || h.prompt;
   $('#lbFile').textContent = uns ? '' : (h.file === justSaved ? 'Saved ✓ ' : '') + fileName(h.file); $('#lbFile').title = uns ? '' : h.file;
@@ -2255,6 +2278,7 @@ function renderSettings() {
   $('#sChime').checked = store.get('chime', '1') === '1'; $('#sTags').checked = store.get('tags', '1') === '1'; $('#sFit').checked = store.get('fit', '1') === '1';
   $('#sNotify').checked = store.get('notify') === '1' && window.Notification?.permission === 'granted';
   window.Civitai?.keyState(); window.Civitai?.updates(); // civitai.js: whether an API key is saved; the new-version check's state
+  window.Share?.draw(); // share.js: the Discord webhook's state, the watermark card
   renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeUpdates(); drawForgeRun(); pollForgeLog(); drawBackups();
 }
 // ---------- backups (server.mjs /studio/backups): the data file once a day; Restore brings back the shared collections and settings ----------
@@ -2550,6 +2574,14 @@ document.addEventListener('paste', e => { // only on Settings (inpaint.js takes 
 });
 $('#sBgReset').onclick = () => setBg({ reset: true });
 $('#lbBg').onclick = () => { const h = lbItems[lbIndex]; setBg({ from: h.poster || h.file, time: h.time }); };
+// Set as wallpaper: Windows keeps the file's own path, so only a saved picture (never an incognito or unsaved one: Studio deletes those files). Studio keeps no note of it.
+$('#lbWall').onclick = async () => {
+  const h = lbItems[lbIndex];
+  if (h.incog || h.saved === false) return toast('Save the picture first: Windows needs the file to stay where it is', 'bad');
+  if (!await ask('Set this picture as your Windows desktop wallpaper?', { title: 'Wallpaper', ok: 'Set as wallpaper' })) return;
+  try { await api('/studio/wallpaper', { method: 'POST', body: { file: h.file, time: h.time } }); toast('Wallpaper set ✓ Windows Settings → Personalization → Background changes how it fits'); }
+  catch (e) { toast(e.message, 'bad'); }
+};
 // Use as preview: the checkpoint and LoRAs a picture was made with that are installed now → [{ label, rel }] (rel: server.mjs looks it up)
 function previewTargets(h) {
   const G = window.GalFilter, ck = G.modelOf(h), m = ck && lists.models.find(x => x.title.replace(/ \[[0-9a-f]+\]$/, '') === ck), out = [];
@@ -2827,7 +2859,7 @@ addEventListener('DOMContentLoaded', async () => {
   if (!blank) { stripItems = D.history.slice(0, 8); shown = D.history[0] || null; }
   drawPreview();
   show(store.get('view', 'create')); setTab(store.get('stab'));
-  watchForge();
+  watchForge(); watchGpu();
   const updates = () => { checkUpdates(); checkForgeUpdates(); window.Civitai?.updates(); };
   updates(); setInterval(updates, 6 * 36e5); // the server asks GitHub at most once a day (and only with a repository set)
   if (D.settings.welcome) openWelcome(); // fresh installs only: default-data.json has it, existing data never got it

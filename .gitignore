@@ -8,6 +8,7 @@ scan-cache.json
 unsaved/
 backups/
 backgrounds/
+watermark/
 logs/
 *.log
 forge.pid

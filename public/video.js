@@ -194,28 +194,33 @@ function setup() {
     const sel = $('#exSize'), keep = sel.value;
     sel.innerHTML = sizes(h).map(([n, w, hh], i) => `<option value="${i}">${esc(n)}${w ? ` · ${w} × ${hh}` : ` · ${h.w} × ${h.h}`}</option>`).join('');
     sel.value = sel.options[keep] ? keep : store.get('exSize', '0'); if (!sel.value) sel.value = '0';
-    $('#exFps').value = store.get('exFps', exKind === 'mp4' ? '16' : '12'); $('#exAt').value = store.get('exAt', 'top');
+    for (const o of $('#exFps').options) o.hidden = o.disabled = exKind === 'gif' && +o.value > 16; // a GIF's frame times are whole hundredths of a second: no 32 or 60
+    $('#exFps').value = store.get('exFps', exKind === 'mp4' ? '16' : '12'); if ($('#exFps').selectedOptions[0]?.disabled || !$('#exFps').value) $('#exFps').value = '12';
+    $('#exAt').value = store.get('exAt', 'top'); $('#exPing').checked = store.get('exPing') === '1';
+    $('#exMarkRow').hidden = !window.Share?.markReady(); $('#exMark').checked = !!D.settings.watermark?.on?.export; // the Settings switch sets the box; this export's answer is the box
     exNote();
-    $('#exList').innerHTML = (h.exports || []).slice().reverse().map(x => `<li><span><b>${esc(x.kind.toUpperCase())}</b> ${x.w} × ${x.h} · ${x.fps} fps · ${mb(x.bytes)}${x.bytes > MB * 1048576 ? ' <span class="no">over 10 MB</span>' : ''}</span>` +
+    $('#exList').innerHTML = (h.exports || []).slice().reverse().map(x => `<li><span><b>${esc(x.kind.toUpperCase())}</b> ${x.w} × ${x.h} · ${x.fps} fps${x.fps > 16 ? ' · smooth' : ''}${x.loop ? ' · ping-pong' : ''}${x.marked ? ' · watermark' : ''} · ${mb(x.bytes)}${x.bytes > MB * 1048576 ? ' <span class="no">over 10 MB</span>' : ''}</span>` +
       `<a class="mini" href="${imgUrl(x.file)}" target="_blank" rel="noopener">Open</a><button class="mini" data-exopen="${esc(x.file)}" title="${esc(x.file)}">${icon('folder')}Show in folder</button></li>`).join('');
   }
   function exNote() {
     const h = exOn, s = sizes(h)[+$('#exSize').value] || sizes(h)[0], lim = s[3];
     $('#exNote').textContent = [lim && `Target: ${lim} < ${MB} MB.`, exKind === 'gif' && 'GIFs grow fast: 12 or 8 fps and a smaller size keep them small.',
       exKind === 'webp' && 'Animated WebP: much smaller than GIF, full color; Discord and browsers play it.', exKind === 'mp4' && 'MP4: smallest and sharpest; for messages and posts, not for profile pictures.',
+      +$('#exFps').value > 16 && 'Smooth: Studio draws the frames in between. It takes longer (about a minute for a 5 second clip) and fast motion can smear.',
       s[1] && (s[1] / s[2]).toFixed(2) !== (h.w / h.h).toFixed(2) && 'Cropped to this shape.'].filter(Boolean).join(' ');
     $('.excrop').hidden = !s[1] || (s[1] / s[2]).toFixed(2) === (h.w / h.h).toFixed(2);
   }
   $('#exKind').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; exKind = b.dataset.v; store.set('exKind', exKind); drawExports(exOn); };
   $('#exSize').onchange = e => { store.set('exSize', e.target.value); exNote(); };
-  $('#exFps').onchange = e => store.set('exFps', e.target.value);
+  $('#exFps').onchange = e => { store.set('exFps', e.target.value); exNote(); };
+  $('#exPing').onchange = e => store.set('exPing', e.target.checked ? '1' : '0');
   $('#exAt').onchange = e => store.set('exAt', e.target.value);
   $('#exList').onclick = e => { const b = e.target.closest('[data-exopen]'); if (b) api('/studio/open', { method: 'POST', body: { file: b.dataset.exopen } }); };
   $('#exGo').onclick = async () => {
     const h = exOn, s = sizes(h)[+$('#exSize').value], btn = $('#exGo');
     btn.disabled = true; btn.textContent = 'Exporting…';
     try {
-      Object.assign(h, await api('/studio/export', { method: 'POST', body: { file: h.file, time: h.time, kind: exKind, w: s[1], h: s[2], fps: +$('#exFps').value, at: $('#exAt').value } }));
+      Object.assign(h, await api('/studio/export', { method: 'POST', body: { file: h.file, time: h.time, kind: exKind, w: s[1], h: s[2], fps: +$('#exFps').value, at: $('#exAt').value, loop: $('#exPing').checked ? 'pingpong' : '', ...(!$('#exMarkRow').hidden && { mark: $('#exMark').checked }) } }));
       const x = h.exports.at(-1), over = x.bytes > MB * 1048576;
       toast(`${x.kind.toUpperCase()} saved · ${mb(x.bytes)}${s[3] ? (over ? ` · over ${MB} MB for ${s[3]}: try 8 fps or a smaller size` : ` · fits ${s[3]}`) : ''}`, over && s[3] ? 'bad' : '');
     } catch (e) { toast('Export failed: ' + e.message, 'bad'); }

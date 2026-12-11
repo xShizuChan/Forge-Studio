@@ -77,8 +77,10 @@
   </nav>
   <!-- Forge: the pill says its state; a click opens its menu (start / stop, restart, refresh the model lists, its settings) -->
   <span id="forgeStatus" class="status" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="Forge: start, stop, restart, refresh the models">connecting…</span>
+  <span id="gpuMeter" class="status gpu" hidden></span>
   <div class="card forgepop" id="forgePop" popover aria-label="Forge">
     <span class="hint" id="forgePopState"></span>
+    <span class="hint" id="gpuLine" hidden></span>
     <button class="ghost sm power" id="forgePower" disabled title="Start or stop Forge"><svg class="i"><use href="#i-power"/></svg><span>Start Forge</span></button>
     <button class="ghost sm" id="hdrRestart" title="Restart Forge (like Forge’s “Reload UI”: loads new extensions and settings)" disabled><svg class="i"><use href="#i-last"/></svg>Restart Forge</button>
     <button class="ghost sm" id="hdrRefresh" title="Read Forge’s models, LoRAs and VAEs again (after adding files)" disabled><svg class="i"><use href="#i-refresh"/></svg>Refresh models and LoRAs</button>
@@ -898,9 +900,40 @@
         <p class="hint">Export makes a file with the presets and character cards you select: a backup, or something to give a friend. Import reads only presets and character cards from such a file, never settings, keys, folders on your PC or pictures.</p>
         <div class="row"><button class="ghost" id="shareExport">Export…</button><button class="ghost" id="shareImport">Import…</button><input type="file" id="shareFile" accept=".json,application/json" hidden></div>
       </details>
+      <details class="card narrow sset" data-tint="share" data-sec="s-discord" open>
+        <summary><h2>Post to Discord</h2></summary>
+        <p class="hint">Paste a webhook address from Discord (Server Settings → Integrations → Webhooks → New Webhook → Copy Webhook URL). Studio then posts a picture to that channel when you press Post to Discord on it. The address is kept on this PC, sent only to Discord, and never put in exports. Anyone who has it can post to that channel, so treat it like a password.</p>
+        <label class="lbl" for="sDiscUrl">Webhook address</label>
+        <div class="row tight"><input id="sDiscUrl" type="password" autocomplete="off" spellcheck="false" placeholder="Not set"><button class="primary" id="sDiscSave">Save</button><button class="ghost danger" id="sDiscClear">Remove</button></div>
+        <p class="hint" id="sDiscState"></p>
+      </details>
+      <details class="card narrow sset" data-tint="share" data-sec="s-mark" open>
+        <summary><h2>My watermark</h2></summary>
+        <p class="hint">Your own text or logo, put on copies Studio makes for you: Export…, clip exports and Post to Discord. Pictures in your gallery and save folder stay clean.</p>
+        <p class="hint" id="sMarkNoFf" hidden>Watermarks need ffmpeg (the same program Video uses).</p>
+        <div class="seg" id="sMarkKind"><button data-v="text">Text</button><button data-v="image">Picture</button></div>
+        <div id="sMarkText">
+          <label class="lbl" for="sMarkTxt">Text</label><input id="sMarkTxt" type="text" maxlength="80" autocomplete="off" placeholder="@yourname">
+          <div class="row tight"><label class="lbl" for="sMarkFont">Font</label><input id="sMarkFont" type="text" list="sMarkFonts" maxlength="60" autocomplete="off" placeholder="Segoe UI">
+            <label class="chk"><input type="checkbox" id="sMarkBold"> Bold</label><label class="lbl" for="sMarkColor">Color</label><input type="color" id="sMarkColor" value="#ffffff"></div>
+          <datalist id="sMarkFonts"><option value="Segoe UI"><option value="Arial"><option value="Calibri"><option value="Cambria"><option value="Comic Sans MS"><option value="Consolas"><option value="Courier New"><option value="Georgia"><option value="Impact"><option value="Meiryo"><option value="Palatino Linotype"><option value="Segoe Script"><option value="Tahoma"><option value="Times New Roman"><option value="Trebuchet MS"><option value="Verdana"><option value="Yu Gothic"></datalist>
+        </div>
+        <div id="sMarkPic" hidden class="row tight"><button class="ghost" id="sMarkChoose">Choose a PNG…</button><input type="file" id="sMarkFile" accept="image/png" hidden><span class="hint" id="sMarkFileName"></span></div>
+        <div class="two">
+          <label class="bgrange"><span class="lbl">Size <output id="sMarkSizeOut"></output></span><input type="range" id="sMarkSize" min="2" max="20" step="1"></label>
+          <label class="bgrange"><span class="lbl">Opacity <output id="sMarkOpacityOut"></output></span><input type="range" id="sMarkOpacity" min="10" max="100" step="5"></label>
+          <label class="bgrange"><span class="lbl">Margin <output id="sMarkMarginOut"></output></span><input type="range" id="sMarkMargin" min="0" max="10" step="1"></label>
+          <div><span class="lbl">Place</span><div class="markpos" id="sMarkAt" role="radiogroup" aria-label="Where the watermark goes"><button type="button" data-at="tl" aria-label="Top left"></button><button type="button" data-at="tc" aria-label="Top center"></button><button type="button" data-at="tr" aria-label="Top right"></button><button type="button" data-at="ml" aria-label="Middle left"></button><button type="button" data-at="mc" aria-label="Center"></button><button type="button" data-at="mr" aria-label="Middle right"></button><button type="button" data-at="bl" aria-label="Bottom left"></button><button type="button" data-at="bc" aria-label="Bottom center"></button><button type="button" data-at="br" aria-label="Bottom right"></button></div></div>
+        </div>
+        <canvas id="sMarkPrev" class="markprev" width="480" height="300" aria-label="Preview of the watermark on your newest picture"></canvas>
+        <p class="hint">The preview shows your newest gallery picture, or a plain background when the gallery is empty.</p>
+        <label class="switchrow"><span><b>Add it when I export or share</b><span class="hint">Selected by default in Export… and in the clip export; Post to Discord has its own box. Turn it off in each place any time.</span></span><input type="checkbox" class="switch" id="sMarkExport"></label>
+        <div class="row"><button class="primary" id="sMarkSave">Save watermark</button><button class="ghost danger" id="sMarkRemove">Remove</button></div>
+        <p class="hint" id="sMarkState"></p>
+      </details>
       <details class="card narrow sset" data-tint="share" data-sec="s-backups" open>
         <summary><h2>Backups</h2></summary>
-        <p class="hint">Once a day, before the first change, Studio keeps a copy of your presets, saved prompts, character cards and settings. The last 14 are kept. Pictures are not in them, and nothing made in incognito.</p>
+        <p class="hint">Once a day, before the first change, Studio keeps a copy of your presets, saved prompts, character cards and settings. The last 14 are kept. Pictures are not in them, and nothing made in incognito. They hold your CivitAI API key and Discord webhook too, like Studio’s data file, so keep the backups folder private.</p>
         <div id="sBackups" class="bklist"></div>
         <div class="row"><button class="ghost" id="sBackupNow">Back up now</button><button class="ghost" id="sBackupOpen">Open backup folder</button></div>
       </details>
@@ -1220,6 +1253,33 @@
     <div class="row"><button class="primary" value="rename" id="albumRename">Rename</button><button class="ghost danger" value="delete" formnovalidate>Delete album</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
   </form>
 </dialog>
+<!-- Export… (app.js selExport): the folder, and the watermark box when a watermark is saved -->
+<dialog id="expDlg" class="sheet small ask" aria-labelledby="expTitle" data-tint="gallery">
+  <form method="dialog" class="sheetbody">
+    <h2 id="expTitle">Export</h2>
+    <p id="expMsg"></p>
+    <input id="expFolder" type="text" maxlength="400" autocomplete="off" spellcheck="false" aria-label="Folder">
+    <label class="chk" id="expMarkRow" hidden><input type="checkbox" id="expMark"> Add my watermark</label>
+    <p class="hint" id="expMarkHint" hidden>Only PNG pictures and clips can be marked; other files are copied as they are. The pictures in your gallery stay clean.</p>
+    <div class="row"><button class="primary" value="copy">Copy</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<!-- Post to Discord (share.js): one picture to the channel of the saved webhook -->
+<dialog id="shareDlg" class="sheet small ask" aria-labelledby="shTitle" data-tint="share">
+  <form method="dialog" class="sheetbody">
+    <h2 id="shTitle">Post to Discord</h2>
+    <div id="shSetup" hidden><p>No Discord webhook is saved yet. Make one in Discord and paste it in Settings first.</p></div>
+    <div id="shMain">
+      <img id="shThumb" class="shthumb" alt="The picture to post">
+      <label class="chk"><input type="checkbox" id="shPrompt"> Include the prompt</label>
+      <p class="hint" id="shPromptHint"></p>
+      <label class="lbl" for="shNote">Message (optional)</label><input id="shNote" type="text" maxlength="500" autocomplete="off">
+      <label class="chk" id="shMarkRow" hidden><input type="checkbox" id="shMark"> Add my watermark</label>
+      <p class="hint" id="shIncog" hidden>This picture is incognito. Posting puts it on Discord.</p>
+    </div>
+    <div class="row"><button class="primary" value="post" id="shGo">Post to Discord</button><button class="primary" value="settings" id="shSetupGo" hidden>Open Settings</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
 <!-- Cull (app.js cullEnd): what the marks will do, asked once on the way out -->
 <dialog id="cullDlg" class="sheet small ask" aria-labelledby="cullTitle" data-tint="gallery">
   <form method="dialog" class="sheetbody">
@@ -1383,9 +1443,12 @@
         <div class="seg" id="exKind"><button data-v="gif">GIF</button><button data-v="webp">WebP</button><button data-v="mp4">MP4</button></div>
         <div class="two">
           <div><label class="lbl" for="exSize">Size</label><select id="exSize"></select></div>
-          <div><label class="lbl" for="exFps">Frames per second</label><select id="exFps"><option>8</option><option>12</option><option>16</option></select></div>
+          <div><label class="lbl" for="exFps">Frames per second</label><select id="exFps"><option value="8">8</option><option value="12">12</option><option value="16">16</option><option value="32">32 (smooth)</option><option value="60">60 (smooth)</option></select></div>
           <div class="excrop"><label class="lbl" for="exAt">Keep</label><select id="exAt" title="When the size has another shape than the clip, this part is kept"><option value="top">The top</option><option value="middle">The middle</option><option value="bottom">The bottom</option></select></div>
         </div>
+        <label class="chk"><input type="checkbox" id="exPing"> Ping-pong loop</label>
+        <p class="hint">Plays forward, then backward, so the loop has no jump.</p>
+        <label class="chk" id="exMarkRow" hidden><input type="checkbox" id="exMark"> Add my watermark</label>
         <p class="hint" id="exNote"></p>
         <div class="row"><button class="primary sm" id="exGo">Export</button></div>
         <ul class="exlist" id="exList"></ul>
@@ -1399,6 +1462,8 @@
           <button class="ghost sm" id="lbOpen"><svg class="i"><use href="#i-folder"/></svg>Show in folder</button>
           <button class="ghost sm" id="lbBg" title="Settings → Appearance: this picture behind the page"><svg class="i"><use href="#i-image"/></svg>Use as background</button>
           <button class="ghost sm" id="lbPv" title="Shows this picture on the card of a checkpoint or LoRA it was made with, in Browse">Use as preview…</button>
+          <button class="ghost sm" id="lbWall" title="Windows shows this picture behind your desktop icons">Set as wallpaper</button>
+          <button class="ghost sm" id="lbShare" title="Sends this picture to a Discord channel, with a webhook you saved in Settings">Post to Discord…</button>
         </div>
         <div class="row">
           <button class="ghost sm danger" id="lbForget" title="Deletes the picture's file too: a saved one goes to the Recycle Bin  ( Delete )">Delete</button>
@@ -1463,6 +1528,7 @@
 <script type="module" src="cutout.js"></script>
 <script type="module" src="merge.js"></script>
 <script type="module" src="manga.js"></script>
+<script type="module" src="share.js"></script>
 <script type="module" src="civitai.js"></script>
 <script type="module" src="video.js"></script>
 <script type="module" src="undo.js"></script>

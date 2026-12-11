@@ -14,7 +14,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const dur = ms => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 const fileName = f => f.split(/[\\/]/).pop();
 
-let D = { settings: {}, presets: [], prompts: [], history: [], modelTags: {}, folders: { presets: [], prompts: [] }, characters: [], loraPrefs: {} }; // studio-data.json
+let D = { settings: {}, presets: [], prompts: [], history: [], modelTags: {}, folders: { presets: [], prompts: [] }, characters: [], loraPrefs: {}, ckptSettings: {} }; // studio-data.json
 // from Forge (net: sidecar .json + preview per model file; cats: what each model file is for; both from server.mjs)
 let lists = { modules: [], models: [], loras: [], ups: [], net: {}, cats: {} }; // ups: Forge's upscaler names (Upscale)
 let forgeOpts = {};               // Forge's settings: holds its per-model-type presets (anima_t2i_step, forge_checkpoint_anima, …)
@@ -70,7 +70,7 @@ async function tookScan(scan) {
   if (Date.now() - Date.parse(scan.at) < 6e5) toast(`${plural(scan.added, 'picture')} with settings found in your save folder: added to the gallery. Type "imported" in the Gallery search to see only them.`);
 }
 function takeData(d) {
-  for (const k of ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'manga', 'albums', 'rev', 'boot']) D[k] = d[k];
+  for (const k of ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'ckptSettings', 'manga', 'albums', 'rev', 'boot']) D[k] = d[k];
   setIncog(d.incognito); applyBackground();
   if (selPreset >= D.presets.length) selPreset = null; if (selPrompt >= D.prompts.length) selPrompt = null;
   renderPresets(); renderPrompts(); window.Cards?.render(); syncAutoSave(); window.Poses?.refresh?.(); window.Manga?.refresh(); drawModelLists();
@@ -537,7 +537,8 @@ $('#arch').onchange = e => {
   const a = e.target.value; if (!a) return drawModelLists(); // Custom: every checkpoint, grouped
   window.Undo?.mark(`Loaded the ${archLabel(a)} defaults`);
   writeForm(typeDefaults(a)); selPreset = null; renderPresets();
-  toast(`${archLabel(a)} defaults loaded`);
+  const back = window.CkptMem?.restore(readForm().checkpoint, { marked: true, quiet: true }); // the type's own checkpoint gets its remembered settings: one toast
+  toast(`${archLabel(a)} defaults loaded${back ? `, and your settings for that checkpoint are back: ${back}` : ''}`);
 };
 async function saveTypeDefaults() {
   const f = readForm(), a = f.arch;
@@ -641,6 +642,7 @@ async function watchGpu() {
   finally { watchGpu.busy = false; }
   watchGpu.t = setTimeout(watchGpu, 3000);
 }
+(window.COMMANDS ||= []).push({ name: 'Graphics card: memory in use', hint: 'Shows the meter’s numbers', keys: 'gpu vram temperature', run: () => toast($('#gpuLine').textContent || 'No NVIDIA graphics card was found') }); // Ctrl+K
 
 // ---------- which pages are open (server.mjs /studio/page): started by the desktop shortcut, closing the last one ends Studio ----------
 // hello when loaded or visible again, ping every 20 s while visible, sleep when hidden (a hidden tab keeps counting), bye when it goes.
@@ -1110,7 +1112,8 @@ $('#netGrid').onclick = e => {
   if (netTab === 'ckpt') {
     window.Undo?.mark(`Picked checkpoint ${it.name}`);
     writeForm({ checkpoint: it.value, ...(Array.isArray(it.vaeTe) && it.vaeTe.length && { modules: it.vaeTe.map(fileName) }) });
-    $('#netDlg').close(); return toast(`Checkpoint: ${it.name.replace(/\.[^.]+$/, '')}`);
+    const back = window.CkptMem?.restore(it.value, { marked: true, quiet: true }); $('#netDlg').close();
+    return toast(`Checkpoint: ${it.name.replace(/\.[^.]+$/, '')}${back ? `. Your settings for it are back: ${back}` : ''}`);
   }
 };
 
@@ -1216,7 +1219,7 @@ function start(job) {
   if (!running && forgeUp) return run(job);
   queueJob(job);
 }
-const generate = () => start(shot());
+const generate = () => { const job = shot(); if (job) window.CkptMem?.remember(job.form); start(job); };
 async function run(job) {
   running = job; busy = true; stopReq = false; pinned = false; liveBtn(); addRecentPrompt(job.form, job.body.priv);
   const p = job.body.payload; // what needed Forge's lists: VAE / text encoder paths, and Video's speed LoRA and Wan LoRAs (none for an upscale)
@@ -1312,7 +1315,7 @@ $('#queuePop').onclick = e => {
   else if (act === 'load') { window.Undo?.mark('Loaded a queued job’s settings'); writeForm(j.form); landed('#prompt', 'Settings loaded from the queue'); }
   syncDock();
 };
-$('#queueAdd').onclick = () => { const job = shot(); if (job) queueJob(job); };
+$('#queueAdd').onclick = () => { const job = shot(); if (job) { window.CkptMem?.remember(job.form); queueJob(job); } };
 // ---------- 4 variations and Upscale (preview bar and lightbox): queue jobs made from a gallery picture ----------
 // payload() and extensions.js read the global mode: set it only while the request is built, with nothing asynchronous inside.
 function withMode(m, fn) { const was = mode; mode = m; try { return fn(); } finally { mode = was; } }
@@ -2277,7 +2280,7 @@ function renderSettings() {
   $$('#sStartup button').forEach(b => b.classList.toggle('on', b.dataset.v === (D.settings.startup || 'continue')));
   $('#sChime').checked = store.get('chime', '1') === '1'; $('#sTags').checked = store.get('tags', '1') === '1'; $('#sFit').checked = store.get('fit', '1') === '1';
   $('#sNotify').checked = store.get('notify') === '1' && window.Notification?.permission === 'granted';
-  window.Civitai?.keyState(); window.Civitai?.updates(); // civitai.js: whether an API key is saved; the new-version check's state
+  window.CkptMem?.settings(); window.Civitai?.keyState(); window.Civitai?.updates(); // civitai.js: whether an API key is saved; the new-version check's state
   window.Share?.draw(); // share.js: the Discord webhook's state, the watermark card
   renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeUpdates(); drawForgeRun(); pollForgeLog(); drawBackups();
 }
@@ -2811,6 +2814,7 @@ $$('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d 
 
 document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); return generate(); }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); return window.CmdK?.open(); } // the command bar (cmdk.js), also while typing
   if (e.key === 'Enter' && e.target.matches('.list li, .grid figure')) return e.target.click();
   if (e.key === 'Escape' && document.documentElement.dataset.drawer && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setDrawer('');
   if (e.key === 'Escape' && gSelMode && $('#gallery').classList.contains('on') && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setSelMode(false);

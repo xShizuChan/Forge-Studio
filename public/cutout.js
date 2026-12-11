@@ -2,6 +2,7 @@
 // /studio/rembg-any, nothing kept on the server); Erase and Restore paint on the result by hand (Restore paints the original back:
 // for a cutout from the gallery that is the picture it was cut from, so even a removed background can come back).
 // Save to gallery sends the edit as a new picture (/studio/sheet with cut), Download saves it as a PNG file.
+import { EMOTES, alphaBox, fitBox } from './emote.js';
 const view = $('#cutout'), cv = $('#coCanvas'), g = cv.getContext('2d'), ring = $('#coRing');
 let orig = null, name = 'cutout', mode = 'erase', undo = [], last = null, busy = false;
 
@@ -20,14 +21,14 @@ async function load(src, fname, from) { // from: the URL of the picture src was 
   name = (fname || src?.name || 'picture').replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') || 'picture';
   cv.width = orig.width; cv.height = orig.height; g.globalCompositeOperation = 'source-over'; g.drawImage(pic, 0, 0);
   undo = []; $('#coImg').src = pic.src; $('#coImg').hidden = false; $('#coDrop').classList.add('has');
-  cv.hidden = false; $('#coEmpty').hidden = true; $('#coSide').hidden = false;
+  cv.hidden = false; $('#coEmpty').hidden = true; $('#coSide').hidden = false; drawEmote();
   fill($('#coModel'), CUT_MODELS, cutModel());
   const x = await api('/studio/extensions').then(s => s.list?.rembg).catch(() => null);
   $('#coInstall').hidden = !x || !!x.present;
 }
 function clear() {
   orig = null; undo = []; cv.hidden = true; $('#coEmpty').hidden = false; $('#coSide').hidden = true;
-  $('#coImg').hidden = true; $('#coImg').removeAttribute('src'); $('#coDrop').classList.remove('has');
+  $('#coImg').hidden = true; $('#coImg').removeAttribute('src'); $('#coDrop').classList.remove('has'); $('#coPrev').replaceChildren();
 }
 const snap = () => { undo.push(g.getImageData(0, 0, cv.width, cv.height)); if (undo.length > UNDO_MAX) undo.shift(); };
 
@@ -40,7 +41,7 @@ async function removeBg() {
     const { image } = await api('/studio/rembg-any', { method: 'POST', body: { image: src.toDataURL('image/png'), model } });
     const out = await loadImg(image);
     snap(); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, cv.width, cv.height); g.drawImage(out, 0, 0, cv.width, cv.height);
-    toast('Background removed ✓ Touch it up with Erase and Restore');
+    toast('Background removed ✓ Touch it up with Erase and Restore'); drawEmote();
   } catch (e) {
     if (/no background remover/i.test(e.message)) $('#coInstall').hidden = false;
     toast('Could not remove the background: ' + e.message, 'bad');
@@ -63,14 +64,14 @@ function moveRing(e) {
 }
 cv.addEventListener('pointerdown', e => { if (!orig || busy || e.button) return; cv.setPointerCapture(e.pointerId); snap(); last = at(e); stroke(last); });
 cv.addEventListener('pointermove', e => { moveRing(e); if (last) stroke(at(e)); });
-cv.addEventListener('pointerup', () => { last = null; });
+cv.addEventListener('pointerup', () => { if (last) drawEmote(); last = null; });
 cv.addEventListener('pointercancel', () => { last = null; });
 cv.addEventListener('pointerleave', () => { if (!last) ring.hidden = true; });
 function setMode(m) { mode = m; $$('[data-brush]').forEach(b => { b.classList.toggle('on', b.dataset.brush === m); b.setAttribute('aria-pressed', b.dataset.brush === m); }); }
 $$('[data-brush]').forEach(b => b.onclick = () => setMode(b.dataset.brush));
-function doUndo() { const d = undo.pop(); if (d) g.putImageData(d, 0, 0); else toast('Nothing to undo'); }
+function doUndo() { const d = undo.pop(); if (d) { g.putImageData(d, 0, 0); drawEmote(); } else toast('Nothing to undo'); }
 $('#coUndo').onclick = doUndo;
-$('#coReset').onclick = () => { if (!orig) return; snap(); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, cv.width, cv.height); g.drawImage(orig, 0, 0); };
+$('#coReset').onclick = () => { if (!orig) return; snap(); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, cv.width, cv.height); g.drawImage(orig, 0, 0); drawEmote(); };
 $('#coClear').onclick = clear;
 $('#coGo').onclick = removeBg;
 $('#coModel').onchange = e => store.set('cutModel', e.target.value);
@@ -82,17 +83,61 @@ document.addEventListener('keydown', e => {
 }, true);
 
 $('#coDownload').onclick = () => { if (!orig) return; const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = `${name} cutout.png`; a.click(); };
-$('#coSave').onclick = async () => {
+$('#coSave').onclick = () => saveCut($('#coSave'), cv, `${name} (background removed)`);
+async function saveCut(b, canvas, title) { // to the gallery like any cutout (incognito: not saved)
   if (!orig) return;
-  const b = $('#coSave'); b.disabled = true;
+  b.disabled = true;
   try {
-    const en = await api('/studio/sheet', { method: 'POST', body: { png: cv.toDataURL('image/png'), title: `${name} (background removed)`, cut: true, priv: incog } });
+    const en = await api('/studio/sheet', { method: 'POST', body: { png: canvas.toDataURL('image/png'), title, cut: true, priv: incog } });
     D.history.unshift(en);
     if (en.saved === false && !en.incog) await saveImage(en, true);
     toast(en.error || (en.incog ? 'Cutout made ✓ (incognito: not saved)' : `Saved ✓ ${fileName(en.file)}`), en.error ? 'bad' : '');
   } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
   finally { b.disabled = false; }
+}
+
+// ---------- Emote or sticker: the cut-out part trimmed, centered in a square of each size the service needs ----------
+const kind = () => EMOTES[+$('#coKind').value] || EMOTES[0], NEED = 'Remove the background first: an emote needs a see-through background.';
+function emote(size) { // → a size × size canvas, or null when nothing is see-through
+  const box = alphaBox(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height); if (!box) return null;
+  const edge = $('#coEdge').checked, f = fitBox(box.w, box.h, size, +$('#coPad').value + (edge ? 3 : 0)); // room for the edge too
+  const c = document.createElement('canvas'); c.width = c.height = size; const x = c.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  if (edge) { // a white copy of the part drawn 16 times around a circle, then the picture itself on top
+    const w = document.createElement('canvas'); w.width = f.w; w.height = f.h; const wx = w.getContext('2d'); wx.imageSmoothingQuality = 'high';
+    wx.drawImage(cv, box.x, box.y, box.w, box.h, 0, 0, f.w, f.h); wx.globalCompositeOperation = 'source-in'; wx.fillStyle = '#fff'; wx.fillRect(0, 0, f.w, f.h);
+    const rad = size * 0.03; for (let i = 0; i < 16; i++) x.drawImage(w, f.x + Math.cos(i * Math.PI / 8) * rad, f.y + Math.sin(i * Math.PI / 8) * rad);
+  }
+  x.drawImage(cv, box.x, box.y, box.w, box.h, f.x, f.y, f.w, f.h);
+  return c;
+}
+const blobOf = c => new Promise(ok => c.toBlob(ok, 'image/png'));
+let emoteSeq = 0;
+async function drawEmote() { // the previews and the size line (only while the block is open)
+  if (!orig || !$('#coEmote').open) return;
+  const my = ++emoteSeq, [label, sizes, limit] = kind(), lines = [], prev = [];
+  for (const size of sizes) {
+    const c = emote(size); if (!c) { $('#coPrev').replaceChildren(); $('#coEmoteInfo').textContent = NEED; return; }
+    const b = await blobOf(c), kb = b.size < 1000 ? '< 1 KB' : Math.round(b.size / 1000) + ' KB', max = limit >= 1e6 ? limit / 1e6 + ' MB' : Math.round(limit / 1000) + ' KB';
+    lines.push(`${size} × ${size} · ${kb} · ${b.size <= limit ? `fits a ${label} (${max})` : `over ${max}: ${label.split(' ')[0]} will refuse it`}`);
+    c.title = `${size} × ${size}`; c.className = size < 32 ? 'pix' : ''; c.style.width = c.style.height = Math.max(size, 64) + 'px'; prev.push(c); // small sizes are shown enlarged
+    if (my !== emoteSeq) return; // newer edit: that one draws
+  }
+  $('#coPrev').replaceChildren(...prev); $('#coEmoteInfo').textContent = lines.join('\n');
+}
+$('#coEmote').addEventListener('toggle', drawEmote);
+$('#coKind').innerHTML = EMOTES.map(([n, sz], i) => `<option value="${i}">${n} (${sz.join(', ')} px)</option>`).join('');
+$('#coKind').onchange = $('#coPad').oninput = $('#coEdge').onchange = drawEmote;
+$('#coEmoteDl').onclick = () => {
+  if (!orig) return; const [label, sizes] = kind();
+  const cs = sizes.map(emote); if (cs.some(c => !c)) return toast(NEED, 'bad');
+  cs.forEach((c, i) => setTimeout(() => { const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = `${name} emote ${sizes[i]}.png`; a.click(); }, i * 250)); // one file per size
+  toast(sizes.length > 1 ? `${sizes.length} files: one for each size` : `${label} saved as a file`);
 };
+$('#coEmoteSave').onclick = () => { // the largest size, to the gallery
+  if (!orig) return; const size = Math.max(...kind()[1]), c = emote(size); if (!c) return toast(NEED, 'bad');
+  saveCut($('#coEmoteSave'), c, `${name} (emote ${size})`);
+};
+(window.COMMANDS ||= []).push({ name: 'Make an emote or sticker', hint: 'Background remover tab', keys: 'discord twitch badge cutout', run: () => { show('cutout'); $('#coEmote').open = true; if (!orig) toast('Drop, paste or choose a picture first'); else drawEmote(); } });
 
 view.addEventListener('change', e => { if (e.target.type === 'file' && e.target.files[0]) { load(e.target.files[0]); e.target.value = ''; } });
 view.addEventListener('dragover', e => e.preventDefault());

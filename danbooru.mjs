@@ -36,6 +36,29 @@ export function slimPost(p) {
     tags: { artist: split(p.tag_string_artist), copyright: split(p.tag_string_copyright), character: split(p.tag_string_character), general: split(p.tag_string_general), meta: split(p.tag_string_meta) } };
 }
 
+// A wiki page's DText as plain words for a tip: the opening paragraph only (it stops at the first heading or list after it), links and
+// square tags turned into their words, cut at a word end so it is max characters at most (with a … when cut). Empty → ''.
+export function wikiSummary(body, max = 280) {
+  const keep = [];
+  for (const raw of String(body ?? '').replace(/\r/g, '').split('\n')) {
+    const line = raw.trim();
+    if (!line) { if (keep.length) keep.push(''); continue; }
+    if (/^h[1-6]\.\s/.test(line)) { if (keep.some(Boolean)) break; continue; } // a heading ends the paragraph; one before any text is just dropped
+    const item = /^\*+\s+(.*)$/.exec(line);
+    if (item && keep.some(Boolean)) break;
+    keep.push(item ? item[1] : line);
+  }
+  let t = keep.join(' ')
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, '$2').replace(/\[\[([^\]]*)\]\]/g, (_, a) => a.replace(/#.*$/, '').replace(/_/g, ' '))
+    .replace(/"([^"]+)":(?:\[[^\]]*\]|\S+)/g, '$1').replace(/\{\{([^}]*)\}\}/g, (_, a) => a.replace(/_/g, ' '))
+    .replace(/\[\/?[a-z]+(?:=[^\]]*)?\]/gi, '').replace(/\s+/g, ' ').trim();
+  if (t.length > max) {
+    const cut = t.slice(0, max - 1), sp = cut.lastIndexOf(' ');
+    t = (sp > 0 ? cut.slice(0, sp) : cut).replace(/[\s,;:.\-]+$/, '') + '…';
+  }
+  return t;
+}
+
 // ---------- requests ----------
 function get(u, hops = 0) {
   return new Promise((ok, bad) => {
@@ -58,7 +81,7 @@ async function getJson(u) {
   for await (const c of res) chunks.push(c);
   const text = Buffer.concat(chunks).toString('utf8');
   if (res.statusCode === 429) throw Object.assign(new Error('Danbooru asks to slow down: wait a moment'), { code: 429 });
-  if (res.statusCode >= 400) { let why = ''; try { why = JSON.parse(text).message; } catch {} throw Object.assign(new Error(why || `Danbooru answered ${res.statusCode}`), { code: 502 }); }
+  if (res.statusCode >= 400) { let why = ''; try { why = JSON.parse(text).message; } catch {} throw Object.assign(new Error(why || `Danbooru answered ${res.statusCode}`), { code: 502, status: res.statusCode }); }
   return JSON.parse(text);
 }
 const cache = new Map(); // url → { at, value }, a few minutes
@@ -87,6 +110,14 @@ export async function route(url, req, res) {
     const tag = String(q.get('tag') || '').trim().toLowerCase().slice(0, 100); if (!tag) return [];
     const r = await cached(`${SITE}related_tag.json?${new URLSearchParams({ query: tag, limit: '30' })}`, 36e5);
     return (r?.related_tags || []).map(x => ({ t: x.tag?.name, cat: x.tag?.category, n: x.tag?.post_count || 0, f: x.frequency || 0 })).filter(x => x.t && x.t !== tag);
+  }
+  if (p === 'wiki') { // what a tag means (hover in a post, or the suggestion list when its switch is on): the wiki page's opening, one general picture
+    const tag = String(q.get('tag') || '').trim().toLowerCase();
+    if (!/^\S{1,100}$/.test(tag)) throw Object.assign(new Error('Not a tag'), { code: 400 });
+    let page; try { page = await cached(`${SITE}wiki_pages/${encodeURIComponent(tag)}.json`, 864e5); } catch (e) { if (e.status === 404) return { none: true }; throw e; }
+    const text = wikiSummary(page?.body); if (!text) return { none: true };
+    let example = ''; try { const r = await cached(`${SITE}posts.json?${new URLSearchParams({ tags: `${tag} rating:g`, limit: '1' })}`, 864e5); example = slimPost(r?.[0])?.preview || ''; } catch {} // no picture is fine
+    return { tag, text, other: (Array.isArray(page.other_names) ? page.other_names : []).slice(0, 5), example };
   }
   if (p === 'image') { // a picture file, streamed through (only Danbooru's hosts)
     const u = q.get('u') || '';

@@ -139,6 +139,17 @@ function setup() {
     } catch (e) { toast(e.message, 'bad'); }
   };
 
+  // Ctrl+K (cmdk.js): the picture on show in Create, else the newest in the gallery, in the lightbox; the buttons there ask first
+  const forPic = id => () => {
+    const h = shown || galleryItems()[0]; if (!h) return toast('Make or pick a picture first');
+    openLb(h); const b = $(id); if (b.hidden || b.disabled) toast('A clip can’t be used for that: pick a picture'); else b.click();
+  };
+  (window.COMMANDS ||= []).push(
+    { name: 'Set a picture as wallpaper…', hint: 'Windows desktop', keys: 'background desktop', run: forPic('#lbWall') },
+    { name: 'Post a picture to Discord…', hint: 'Opens the dialog first', keys: 'share webhook', run: forPic('#lbShare') },
+    { name: 'Export pictures with my watermark…', hint: 'Gallery → Select → Export…', keys: 'copy share stamp',
+      run: () => { show('gallery'); setSelMode(true); toast('Select the pictures, then press Export… and keep “Add my watermark” selected'); } });
+
   window.Share = { draw, markReady, exportAsk };
 }
 if (globalThis.document) setup();

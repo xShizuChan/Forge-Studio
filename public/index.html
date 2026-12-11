@@ -142,7 +142,14 @@
         <div class="fieldhead"><span id="initTitle">Start image</span><span class="hint" id="initInfo"></span>
           <label class="mini" title="Choose a different picture"><input type="file" accept="image/*" hidden><svg class="i"><use href="#i-image"/></svg>Choose…</label>
           <button class="mini" id="ipExpand" title="Make the picture bigger by drawing more around it">Expand…</button>
+          <button class="mini imgedit" id="ipTurnL" title="Turn the start image a quarter turn to the left">Rotate left</button>
+          <button class="mini imgedit" id="ipTurnR" title="Turn the start image a quarter turn to the right">Rotate right</button>
+          <button class="mini imgedit" id="ipFlip" title="Mirror the start image, left to right">Flip</button>
+          <button class="mini imgedit" id="ipCrop" title="Keep only a part of the start image">Crop…</button>
+          <button class="mini imgedit" id="ipOrig" hidden title="Put back the picture as it was before rotating, flipping or cropping (the mask is cleared)">Back to the original</button>
           <button class="mini" id="initClear" title="Remove the start image"><svg class="i"><use href="#i-x"/></svg>Remove</button></div>
+        <!-- Crop (inpaint.js): drag over the part to keep, then Crop (Enter) or Cancel (Esc) -->
+        <div class="row tight cropbar" id="ipCropBar" hidden><span class="hint">Drag over the part to keep.</span><label><input type="checkbox" id="ipCropLock"> Keep the shape of Size</label><span class="hint" id="ipCropInfo"></span><button class="mini primary" id="ipCropGo">Crop</button><button class="mini" id="ipCropNo">Cancel</button></div>
         <!-- Expand (inpaint.js): the sides to add and how much -->
         <div class="card libmenu upmenu" id="ipExpandPop" popover data-tint="img2img" aria-label="Expand the picture">
           <h3>Add to</h3>
@@ -173,7 +180,7 @@
         </div>
         <div class="ipview" id="ipView">
           <label class="drop initdrop"><input type="file" accept="image/*" hidden><span><svg class="i"><use href="#i-image"/></svg><b>Drop, paste (Ctrl+V) or choose a picture</b>or press “Image → Image”, “Inpaint” or “Animate” under one of yours</span></label>
-          <div class="ipstack" id="ipStack"><img id="ipBase" alt="Start image"><canvas id="ipSketch"></canvas><canvas id="ipMask"></canvas></div>
+          <div class="ipstack" id="ipStack"><img id="ipBase" alt="Start image"><canvas id="ipSketch"></canvas><canvas id="ipMask"></canvas><div id="ipCropBox" hidden></div></div>
           <div class="ipcursor" id="ipCursor" hidden></div>
         </div>
         <div class="lastframe" id="vLast"> <!-- First + last frame (video.js) -->
@@ -188,8 +195,10 @@
           <button class="mini" id="savedBtn" title="Your saved prompts: save the one on screen, or load one"><svg class="i"><use href="#i-folder"/></svg>Saved</button>
           <button class="mini" id="recentBtn" popovertarget="recentPop" title="Prompts you generated with lately"><svg class="i"><use href="#i-last"/></svg>Recent</button>
           <button class="mini" id="syntaxBtn" popovertarget="syntaxPop" title="Prompt syntax: weights, random picks, BREAK… inserted where you are typing">Syntax</button>
+          <button class="mini" id="micBtn" hidden aria-pressed="false" title="Speak your prompt: your browser turns speech into text (it uses an online service)">Speak</button>
           <button class="mini" id="copyPrompt" title="Copy the prompt"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
         <textarea id="prompt" data-k="prompt" data-tint="prompt" data-tags rows="10" spellcheck="false" placeholder="Describe the picture…"></textarea>
+        <p class="hint" id="micLive" hidden aria-live="polite"></p> <!-- prompttools.js: what the microphone is hearing right now -->
         <!-- one chip per <lora:…> tag in the prompt (prompttools.js): weight and remove change only that tag -->
         <div id="loraChips" class="chips lchips" data-tint="prompt" aria-label="LoRAs in the prompt" hidden></div>
         <p class="note" id="loraWhy" hidden></p><p class="note" id="styleWhy" hidden></p>
@@ -336,6 +345,7 @@
           <p class="hint">Picking a type loads its saved defaults, like the preset buttons in Forge. The lists below then show that type's files.</p>
           <div class="fieldhead lblrow"><label class="lbl" for="checkpoint">Checkpoint</label><button class="mini" id="modelAll" hidden></button><button class="mini" id="modelNotesBtn" title="Looks this checkpoint up on CivitAI by its file hash: its trigger words and the settings the creator's sample pictures used">CivitAI notes</button><button class="mini" id="ckptBtn" title="Browse checkpoints with their previews">Browse</button></div>
           <select data-k="checkpoint" id="checkpoint"></select>
+          <p class="hint ckptmem" id="ckptMem" hidden><span id="ckptMemText"></span> <button class="mini" id="ckptForget" type="button" title="Stop using the remembered settings for this checkpoint">Forget</button></p>
           <div class="note modelnotes" id="modelNotes" hidden></div> <!-- modelnotes.js -->
           <span class="lbl">VAE / Text encoder</span><div id="modules" data-k="modules" class="checks" data-empty="Waiting for Forge…"></div>
         </div>
@@ -676,6 +686,15 @@
             <label class="hint" for="coSize">Brush</label><input type="range" id="coSize" min="4" max="200" value="40"></div>
           <div class="row tight"><button class="ghost sm" id="coUndo" title="Ctrl+Z">Undo</button><button class="ghost sm" id="coReset" title="Back to the original picture">Start over</button><button class="ghost sm danger" id="coClear">Clear</button></div>
           <div class="row"><button class="primary" id="coSave">Save to gallery</button><button class="ghost" id="coDownload">Download PNG</button></div>
+          <!-- Emote or sticker (cutout.js, emote.js): a square of each size Discord or Twitch needs, the part centered -->
+          <details class="more" id="coEmote"><summary>Emote or sticker</summary>
+            <label class="lbl" for="coKind">Made for</label><select id="coKind"></select>
+            <label class="iprange" title="Free space around the part, in percent of the square">Space around<input type="range" id="coPad" min="0" max="20" value="6"></label>
+            <label class="switchrow"><span><b>White edge</b><span class="hint">A white outline around the part, like a sticker.</span></span><input type="checkbox" class="switch" id="coEdge"></label>
+            <div class="coprev" id="coPrev" aria-label="Preview"></div>
+            <p class="hint coinfo" id="coEmoteInfo"></p>
+            <div class="row"><button class="primary" id="coEmoteSave" title="Saves the largest size as a picture in your gallery">Save to gallery</button><button class="ghost" id="coEmoteDl" title="One PNG file for each size">Download</button></div>
+          </details>
         </div>
       </div>
       <div class="card cobox"><div class="empty what" id="coEmpty"><svg class="i"><use href="#i-eraser"/></svg><b>What you get</b><span>The subject on a see-through background, saved as a PNG. Remove background cuts it out (Forge's Rembg); then Erase cleans up what is left and Restore brings parts back.</span></div>
@@ -848,6 +867,7 @@
         <div class="seg" id="sTagEnter"><button data-v="arrow">New line, unless I pressed ↓ first</button><button data-v="first">Takes the first tag right away</button></div>
         <p class="hint">With “right away”, Shift+Enter makes a new line while the list shows.</p>
         <label class="switchrow"><span><b>Check the settings when you press Generate</b><span class="hint">A note under the picture when something usually spoils it: a very high CFG, too few steps, a size the model wasn't made for. Each one has a fix button, or “Keep mine” to stop hearing about it. <button type="button" class="mini" id="sCheckReset">Bring back the ones I muted</button></span></span><input type="checkbox" class="switch" id="sCheck" checked></label>
+        <label class="switchrow"><span><b>Show what a tag means in the suggestion list</b><span class="hint">Asks Danbooru about the tag you are looking at. Off: nothing is asked.</span></span><input type="checkbox" class="switch" id="sTagWiki"></label>
         <label class="switchrow"><span><b>Suggest tags from my prompt</b><span class="hint">Tags that often go with the last ones you typed, as chips under the prompt; click one to add it. Asks Danbooru (danbooru.donmai.us) about those tags as you type, which is why it is off until you switch it on.</span></span><input type="checkbox" class="switch" id="sSuggest"></label>
         <label class="switchrow"><span><b>Warn when something doesn't fit the model</b><span class="hint">A LoRA made for another model type, or a tag list on a model that reads sentences. A note only: nothing is blocked.</span></span><input type="checkbox" class="switch" id="sFit" checked></label>
       </details>
@@ -1041,6 +1061,8 @@
           <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="sModelSearch" type="search" placeholder="Search files…" aria-label="Search model files"></label>
         </div>
         <div class="modellist" id="sModelList"></div>
+        <label class="switchrow"><span><b>Remember sampler, steps and CFG for each checkpoint</b><span class="hint">When you generate, Studio notes the sampler, schedule, steps, CFG, shift and clip skip you used with that checkpoint, and puts them back when you pick it again. Nothing is noted while incognito.</span></span><input type="checkbox" class="switch" id="sCkptMem"></label>
+        <div class="row"><button class="ghost sm danger" id="sCkptForget">Forget all (0)</button></div>
         <div class="row" id="sOpenDirs"><span class="lbl">Open folder</span><button class="ghost sm" data-folder="forge">Forge</button><button class="ghost sm" data-folder="ckpt">Checkpoints</button><button class="ghost sm" data-folder="lora">LoRAs</button><button class="ghost sm" data-folder="vae">VAE</button><button class="ghost sm" data-folder="te">Text encoders</button><button class="ghost sm" data-folder="controlnet">ControlNet</button><button class="ghost sm" data-folder="esrgan">Upscalers</button></div>
       </details>
       <details class="card narrow sset" data-sec="s-civitai" open>
@@ -1335,6 +1357,13 @@
   </div>
 </dialog>
 
+<!-- Ctrl+K (cmdk.js): one search box over the tabs, tools, settings and actions -->
+<dialog id="cmdDlg" class="cmdk" aria-label="Search everything">
+  <input id="cmdQ" type="search" role="combobox" placeholder="Search tabs, tools, settings and actions…" autocomplete="off" spellcheck="false" aria-expanded="true" aria-controls="cmdList" aria-autocomplete="list" aria-label="Search everything">
+  <div id="cmdList" role="listbox" aria-label="Results"></div>
+  <p class="hint cmdhint">↑ ↓ to move · Enter to open · Esc to close</p>
+</dialog>
+
 <!-- Keyboard shortcuts -->
 <dialog id="helpDlg" class="sheet small" aria-label="Keyboard shortcuts">
   <div class="sheethead"><h2>Keyboard shortcuts</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
@@ -1343,6 +1372,7 @@
     <span><kbd>Ctrl</kbd><kbd>Z</kbd></span><span>Undo a change to the prompt or settings (also the ↶ button next to Generate)</span>
     <span><kbd>Ctrl</kbd><kbd>Y</kbd></span><span>Redo (or Ctrl+Shift+Z)</span>
     <span><kbd>1</kbd>…<kbd>9</kbd></span><span>The tabs in order: Create, Gallery, Learn, then the Tools and Find menus’ tabs, and 9 for Settings</span>
+    <span><kbd>Ctrl</kbd><kbd>K</kbd></span><span>Search everything: tabs, tools, settings and actions</span>
     <span><kbd>/</kbd></span><span>Search</span>
     <span><kbd>S</kbd></span><span>Choose a size</span>
     <span><kbd>L</kbd></span><span>Browse LoRAs</span>
@@ -1512,6 +1542,7 @@
   <div class="sheetbody" id="dbdBody"></div>
 </dialog>
 <div class="card libmenu sendpop" id="dbSendPop" popover data-tint="danbooru" aria-label="Send to Create"></div>
+<div class="card libmenu wikipop" id="dbWikiPop" popover="manual" data-tint="danbooru" role="tooltip"></div> <!-- danbooru.js: what a tag means -->
 <div class="card libmenu tagpop" id="dbTagPop" popover data-tint="danbooru" aria-label="Tag suggestions"></div>
 
 <!-- CivitAI downloads: a popover, so it also shows above the details drawer -->
@@ -1550,5 +1581,6 @@
 <script type="module" src="modelnotes.js"></script>
 <script type="module" src="learn.js"></script>
 <script type="module" src="zoom.js"></script>
+<script type="module" src="cmdk.js"></script>
 </body>
 </html>

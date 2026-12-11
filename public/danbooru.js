@@ -133,6 +133,34 @@ function setup() {
   // tags for a post: the selected ones when it is the open post, else the default groups
   const tagsOf = p => p === open ? tagsPicked() : GROUPS.filter(([g]) => DEFAULT_ON.has(g)).flatMap(([g]) => p.tags[g]);
 
+  // ---------- what a tag means: hover (or keyboard focus) on a tag chip in an open post, after a short wait ----------
+  // Answers stay in this page's memory (Studio keeps nothing); an error or "slow down" shows nothing. ponytail: no long-press for touch
+  const wikis = new Map(), pop = $('#dbWikiPop');
+  async function wiki(tag) { // → { none } or { text, other, example }, or null when Danbooru did not answer
+    if (wikis.has(tag)) return wikis.get(tag);
+    try { const r = await api('/studio/danbooru/wiki?tag=' + encodeURIComponent(tag)); wikis.set(tag, r); return r; } catch { return null; }
+  }
+  let wt = 0, wel = null;
+  const hideWiki = () => { clearTimeout(wt); wel = null; try { pop.hidePopover(); } catch {} };
+  function seeWiki(el) {
+    if (!el) return hideWiki();
+    if (el === wel) return;
+    hideWiki(); wel = el;
+    wt = setTimeout(async () => {
+      const tag = el.dataset.tag, r = await wiki(tag);
+      if (wel !== el || !r || !el.isConnected) return;
+      pop.innerHTML = `<b>${esc(tag.replace(/_/g, ' '))}</b>` + (r.none ? '<p class="hint">Danbooru has no explanation for this tag.</p>' : `<p>${esc(r.text)}</p>${r.example ? `<img alt="" src="${esc(proxied(r.example))}">` : ''}`);
+      pop.showPopover(); placePop(pop, el);
+    }, 450);
+  }
+  const body = $('#dbdBody');
+  body.addEventListener('pointerover', e => { if (e.pointerType !== 'touch') seeWiki(e.target.closest('[data-tag]')); });
+  body.addEventListener('pointerout', e => { if (!e.relatedTarget?.closest?.('[data-tag]')) hideWiki(); });
+  body.addEventListener('focusin', e => seeWiki(e.target.closest?.('[data-tag]')));
+  body.addEventListener('focusout', hideWiki); body.addEventListener('scroll', hideWiki);
+  addEventListener('keydown', e => { if (e.key === 'Escape') hideWiki(); }, true);
+  $('#dbDlg').addEventListener('close', hideWiki);
+
   // ---------- Send to…: one menu for the cards and the open post ----------
   function sendMenu(p, btn) {
     const m = $('#dbSendPop'); m.pic = p; ($('#dbDlg').open ? $('#dbDlg') : document.body).append(m); // inside the open drawer, else it can't be clicked
@@ -163,7 +191,7 @@ function setup() {
   addEventListener('keydown', e => { if ($('#dbDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest?.('input, select, textarea')) { const i = items.indexOf(open) + (e.key === 'ArrowLeft' ? -1 : 1); if (items[i]) openPost(items[i]); } });
 
   fill();
-  window.Danbooru = { shown() {
+  window.Danbooru = { wiki, shown() {
     fill(); if (started) return; started = true;
     let s = null; try { s = JSON.parse(sessionStorage.getItem(SNAP)); } catch {}
     if (s?.key === key() && Array.isArray(s.items) && s.items.length) { // back where you were

@@ -104,7 +104,7 @@ function loadData() {
       loadNote = `Studio's data file could not be read, so the backup from ${n.slice(12, 22)} was loaded. The unreadable file is kept in the backups folder.`; break; } catch {}
     if (!d) { fs.copyFileSync(DEFAULTS, DATA); d = read(DATA); loadNote = 'Studio’s data file could not be read and there was no backup, so Studio starts fresh. The unreadable file is kept in the backups folder.'; }
   }
-  return { ...JSON.parse(fs.readFileSync(DEFAULTS, 'utf8')), ...d }; // new keys from later versions get their defaults
+  return { ckptSettings: {}, ...JSON.parse(fs.readFileSync(DEFAULTS, 'utf8')), ...d }; // new keys from later versions get their defaults (ckptSettings: default-data.json is left alone)
 }
 let data = loadData();
 data.settings.saveFolder ||= path.join(os.homedir(), 'Pictures', 'Forge Studio'); // a fresh install: this PC's Pictures folder
@@ -153,7 +153,7 @@ export function restoreData(cur, b, folderOk = saveFolderOk) {
   const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
   if (!plain(b) || !plain(b.settings) || !Array.isArray(b.presets) || !Array.isArray(b.prompts)) throw Object.assign(new Error('That backup can’t be read'), { code: 400 });
   const out = { ...cur }, s = dropFlags(b.settings);
-  for (const k of ['presets', 'prompts', 'characters', 'poses', 'folders', 'modelTags', 'typeExtras', 'loraPrefs', 'manga']) if (b[k] !== undefined) out[k] = b[k];
+  for (const k of ['presets', 'prompts', 'characters', 'poses', 'folders', 'modelTags', 'typeExtras', 'loraPrefs', 'ckptSettings', 'manga']) if (b[k] !== undefined) out[k] = b[k];
   for (const x of [...SERVER_ONLY, 'background']) { delete s[x]; if (cur.settings[x] !== undefined) s[x] = cur.settings[x]; }
   if (!folderOk(s.saveFolder)) s.saveFolder = cur.settings.saveFolder;
   out.settings = s;
@@ -263,10 +263,14 @@ function dropForgeTmp(dir) {
 }
 const filesOf = h => [h.file, h.poster, ...(h.exports || []).map(x => x.file)];
 const dropFiles = h => { for (const f of filesOf(h)) if (localPath(f) && within(UNSAVED, f)) rm(f); };
+// A temp folder for a copy Studio makes of a picture (a watermarked copy, a post to Discord): inside unsaved\ (incognito\ for an
+// incognito picture), never %TEMP%, so a copy of an incognito picture can't outlive Studio. The caller removes it; the wipes below
+// and clearUnsaved() remove what a crash left (tmp-*).
+const tmpFor = en => { const base = en?.incog || incog ? INCOG : UNSAVED; fs.mkdirSync(base, { recursive: true }); return fs.mkdtempSync(path.join(base, 'tmp-')); };
 // The incognito folder is Studio's own: everything in it goes (a clip's forge-* folder by dropForgeTmp's rule).
 function wipeIncog() {
   let names = []; try { names = fs.readdirSync(INCOG); } catch { return; }
-  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(INCOG, n)); else rm(path.join(INCOG, n));
+  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(INCOG, n)); else if (/^tmp-/.test(n)) fs.rmSync(path.join(INCOG, n), { recursive: true, force: true }); else rm(path.join(INCOG, n));
   try { fs.rmdirSync(INCOG); } catch {}
 }
 // At start: delete the files of unsaved gallery entries (and Studio's forge-* temp folders), and the incognito folder.
@@ -276,7 +280,7 @@ function clearUnsaved() {
   for (const h of gone) dropFiles(h);
   wipeIncog();
   let names = []; try { names = fs.readdirSync(UNSAVED); } catch {}
-  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(UNSAVED, n));
+  for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(UNSAVED, n)); else if (/^tmp-/.test(n)) fs.rmSync(path.join(UNSAVED, n), { recursive: true, force: true });
   if (gone.length) saveData();
 }
 // Save into the chosen folder using the name rules (used by auto-save and the Save button). tails: see pickFilename.
@@ -730,7 +734,7 @@ async function markedCopy(en, m, strip = false) {
   if (!clip && imageType(buf) !== 'png') return null;
   const size = clip ? [en.w, en.h] : pngSize(buf);
   if (!size || !size[0] || !size[1]) throw Object.assign(new Error('The size of this clip is not known, so it can’t get a watermark'), { code: 409 });
-  const box = markBox(size[0], size[1], m.sw, m.sh, m.spec), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-mark-')), file = path.join(dir, clip ? 'm.mp4' : 'm.png');
+  const box = markBox(size[0], size[1], m.sw, m.sh, m.spec), dir = tmpFor(en), file = path.join(dir, clip ? 'm.mp4' : 'm.png');
   try {
     if (clip) await ffmpeg(markClipArgs({ src: en.file, stamp: m.file, out: file, box, strip }));
     else {
@@ -781,12 +785,27 @@ export function discordAnswer(status, text) {
   let m = ''; try { m = String(JSON.parse(text).message || ''); } catch {}
   return { code: 500, msg: m ? `Discord says: ${m.slice(0, 200)}` : `Discord answered with ${status}` };
 }
+// A still's bytes for posting without its settings. A PNG loses its text chunks. Any other kind (Forge set to jpg or webp keeps the prompt,
+// seed, model and LoRAs in EXIF, even under a .png name: the magic bytes decide) is re-encoded to a clean PNG with ffmpeg; no ffmpeg → 409.
+export async function cleanStill(file, dir) {
+  if (imageType(headOf(file)) === 'png') return { bytes: stripPngText(fs.readFileSync(file)), ext: '.png' };
+  if (!ffmpegOk()) throw Object.assign(new Error('This picture is not a PNG, so its settings can’t be taken out without ffmpeg. ' + NO_FFMPEG), { code: 409 });
+  const out = path.join(dir, 'clean.png');
+  await ffmpeg([...HEAD, '-i', file, '-map_metadata', '-1', '-frames:v', '1', out]);
+  return { bytes: stripPngText(fs.readFileSync(out)), ext: '.png' }; // newer ffmpeg builds can write an eXIf chunk: stripped too
+}
 // One POST to the saved address (checked by webhookOk), no redirect followed. Errors carry no address.
+// readAnswer: settles once, with the status already received, when the answer ends or the connection drops (a dropped one must not
+// leave "Posting to Discord…" hanging).
+export function readAnswer(res, ok) {
+  let text = '', done = false;
+  const fin = () => { if (!done) { done = true; ok({ status: res.statusCode, text }); } };
+  res.on('data', d => { if (text.length < 4000) text += d; });
+  for (const ev of ['end', 'close', 'aborted', 'error']) res.on(ev, fin);
+}
 function postWebhook(address, { boundary, body }) {
   return new Promise((ok, bad) => {
-    const req = https.request(new URL(address + '?wait=true'), { method: 'POST', headers: { 'content-type': `multipart/form-data; boundary=${boundary}`, 'content-length': body.length }, timeout: 30e3 }, res => {
-      let text = ''; res.on('data', d => { if (text.length < 4000) text += d; }); res.on('end', () => ok({ status: res.statusCode, text }));
-    });
+    const req = https.request(new URL(address + '?wait=true'), { method: 'POST', headers: { 'content-type': `multipart/form-data; boundary=${boundary}`, 'content-length': body.length }, timeout: 30e3 }, res => readAnswer(res, ok));
     req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })));
     req.on('error', e => bad(new Error(`Could not reach Discord (${e.code || 'network error'}): check your connection and try again`)));
     req.end(body);
@@ -798,21 +817,23 @@ async function discordSend({ file, time, prompt, note, mark }) {
   const en = entryOf(file, time), no = (msg, code) => Object.assign(new Error(msg), { code }), url = data.settings.discordWebhook;
   if (!en || !fs.existsSync(en.file)) throw no('not in gallery', 404);
   if (!webhookOk(url)) throw no('Add a Discord webhook in Settings first', 409);
-  const withPrompt = prompt === true, clip = en.kind === 'video', png = !clip && imageType(headOf(en.file)) === 'png', m = wantMark(typeof mark === 'boolean' ? mark : undefined);
+  const withPrompt = prompt === true, clip = en.kind === 'video', m = wantMark(typeof mark === 'boolean' ? mark : undefined);
   const dirs = [], mb = n => (n / 2 ** 20).toFixed(1);
   try {
-    const copy = m && (clip || png) ? await markedCopy(en, m, !withPrompt) : null; if (copy) dirs.push(copy.dir);
+    const copy = m ? await markedCopy(en, m, !withPrompt) : null; // null for a still that is not a PNG if (copy) dirs.push(copy.dir);
     let src = copy?.file || en.file;
     if (clip && !withPrompt && !copy) { // a clip's own metadata holds its prompt: copy the streams into a new file without it
       if (!ffmpegOk()) throw no(NO_FFMPEG, 409);
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-post-')); dirs.push(dir); src = path.join(dir, 'c.mp4');
+      const dir = tmpFor(en); dirs.push(dir); src = path.join(dir, 'c.mp4');
       await ffmpeg([...HEAD, '-i', en.file, '-map_metadata', '-1', '-c', 'copy', src]);
     }
     const size = fs.statSync(src).size;
     if (size > DISCORD_MAX + 65536) throw no(`Discord takes files up to 10 MB: this one is ${mb(size)} MB`, 413); // a PNG's settings text can still make up the last few KB
-    let bytes = fs.readFileSync(src); if (png && !withPrompt) bytes = stripPngText(bytes);
+    let bytes, ext = path.extname(en.file).toLowerCase();
+    if (clip || withPrompt) bytes = fs.readFileSync(src);
+    else { const dir = tmpFor(en); dirs.push(dir); ({ bytes, ext } = await cleanStill(src, dir)); } // a picture without its prompt: a PNG's text chunks, or a clean re-encode
     if (bytes.length > DISCORD_MAX) throw no(`Discord takes files up to 10 MB: this one is ${mb(bytes.length)} MB`, 413);
-    const ext = path.extname(en.file).toLowerCase(), content = [typeof note === 'string' ? note.slice(0, 500) : '', withPrompt ? String(en.prompt || '').slice(0, 1500) : ''].filter(Boolean).join('\n').slice(0, 2000);
+    const content = [typeof note === 'string' ? note.slice(0, 500) : '', withPrompt ? String(en.prompt || '').slice(0, 1500) : ''].filter(Boolean).join('\n').slice(0, 2000);
     const { status, text } = await postWebhook(url, discordBody({ name: (clip ? 'clip' : 'picture') + ext, type: MEDIA[ext] || 'application/octet-stream', bytes, content }));
     const bad = discordAnswer(status, text); if (bad) throw no(bad.msg, bad.code);
     return { ok: true, ...(m && !copy && { unmarked: true }) };
@@ -1698,7 +1719,7 @@ const readBody = req => new Promise((ok, bad) => {
 });
 // What the page may write, one revision each. modelTags: { "lora/x.safetensors": "anima" | "skip" }, your own model types;
 // folders: { presets: [names], prompts: [names] } (an item's folder is its own "folder" field).
-const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'manga'];
+const KEYS = ['settings', 'presets', 'prompts', 'typeExtras', 'poses', 'modelTags', 'folders', 'characters', 'loraPrefs', 'ckptSettings', 'manga'];
 const SERVER_ONLY = ['civitaiKey', 'discordWebhook', 'forgeOutdirs', 'exportFolder', 'forgeDir', 'updateCheck', 'forgeArgs', 'forgeUpdateCheck']; // settings the page never sets (the key is set below; the folders by
 // guardForgeDirs; exportFolder by bulk; forgeDir by POST /studio/forge-dir; updateCheck / forgeUpdateCheck by the update checks; forgeArgs by POST /studio/forge)
 // Explorer on a folder or file (an argument made here, never text from the page).

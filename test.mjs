@@ -3,29 +3,31 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer } from './server.mjs';
+import { cmdMatch } from './public/cmdk.js';
+import { alphaBox, fitBox, EMOTES } from './public/emote.js';
 import { markBox, stampSpec } from './public/mark.js';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, planMerge, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
 import { layout, leaves, mirror, relayout, TEMPLATES, atFor, sizeFor, cover, panelPrompt, panelNegative, wrap, crc32, zip } from './public/manga.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
-import { dilate, buildMask, sketchGrow, expandPlan } from './public/inpaint.js';
+import { dilate, buildMask, sketchGrow, expandPlan, turned, cropRect } from './public/inpaint.js';
 import { BUILTIN_POSES, POSE_CATS, ADULT_CAT, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
 import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize, tagsToPrompt } from './public/pnginfo.js';
 import { allowedUrl, safeName, inside, sdVersion, isMature, newerOf, checkUpdates, onDisk, license, LICENSE_FILTERS } from './civitai.mjs';
-import { allowedUrl as dbUrl, searchFor, slimPost } from './danbooru.mjs';
+import { allowedUrl as dbUrl, searchFor, slimPost, wikiSummary } from './danbooru.mjs';
 import { tagsToText, isMature as dbMature } from './public/danbooru.js';
 import { repoFrom } from './extinstall.mjs';
 import { filterExts, toggled, groupExts } from './public/extbrowse.js';
 import { lastTags, rankRelated } from './public/suggest.js';
 import { recipeSteps, recipeLabel } from './public/recipe.js';
-import { splitSampler, applyPatch } from './public/modelnotes.js';
+import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords } from './public/modelnotes.js';
 import { notesFrom } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
 import { explainError } from './public/errors.js';
 import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
-import { findLoras, setLoraWeight, removeLora, tagWord, tagInsert, tagKey, promptTags, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
+import { speechWhy, findLoras, setLoraWeight, removeLora, tagWord, tagInsert, tagKey, promptTags, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
 import * as GF from './public/galfilter.js';
 import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells, whoIn } from './public/cards.js';
 import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
@@ -1224,4 +1226,71 @@ console.log('ok');
   assert.deepEqual(junk, { kind: 'text', text: 'a'.repeat(80), font: 'Segoe UI', bold: false, color: '#ffffff', size: 20, opacity: 10, at: 'br', margin: 0, on: { export: false } });
   assert.deepEqual(stampSpec({ kind: 'image', color: '#AbCdEf', size: 3.4, at: 'tl', sw: 400, sh: 100, on: { export: true } }), { kind: 'image', text: '', font: 'Segoe UI', bold: false, color: '#abcdef', size: 3, opacity: 70, at: 'tl', margin: 2, on: { export: true }, sw: 400, sh: 100 });
   console.log('batch 1 ok');
+}
+
+{ // batch 2: the command bar, voice, start image crop, per-checkpoint settings, tag meanings, emotes, and batch 1's review fixes
+  // Ctrl+K: every word must be there, the name's start wins, then word starts, then anywhere; accents and case ignored
+  const names = a => a.map(x => x.name);
+  assert.deepEqual(names(cmdMatch('fol', [{ name: 'Open the save folder' }, { name: 'Folders' }])), ['Folders', 'Open the save folder']);
+  assert.deepEqual(names(cmdMatch('save fold', [{ name: 'Open the save folder' }, { name: 'Folders' }])), ['Open the save folder']);
+  assert.deepEqual(names(cmdMatch('SAVE   FOLD', [{ name: 'Open the save folder' }])), ['Open the save folder']);
+  assert.deepEqual(names(cmdMatch('cafe', [{ name: 'Caf\u00e9 settings' }, { name: 'Other' }])), ['Caf\u00e9 settings']);
+  assert.deepEqual(names(cmdMatch('', [{ name: 'b' }, { name: 'a' }, { name: 'c' }], 2)), ['b', 'a']); // empty: the first n, in order
+  assert.deepEqual(names(cmdMatch('back', [{ name: 'Set background' }, { name: 'Back up now' }, { name: 'Rollback' }])), ['Back up now', 'Set background', 'Rollback']); // start, word start, inside a word
+  assert.deepEqual(names(cmdMatch('x', [{ name: 'Open', keys: 'xyz' }])), ['Open']); // keys count
+  assert.deepEqual(names(cmdMatch('(', [{ name: 'a (b)' }, { name: 'c' }])), ['a (b)']); // a regex character in the box is just a character
+  assert.equal(cmdMatch('a', Array.from({ length: 30 }, () => ({ name: 'a' }))).length, 12);
+  assert.deepEqual(names(cmdMatch('incog', [{ name: 'Incognito: switch on or off' }, { name: 'Incognito' }])), ['Incognito: switch on or off', 'Incognito']); // equal ranks keep their order
+  assert.deepEqual(cmdMatch('zzz', [{ name: 'a' }]), []);
+  // voice: the words for the browser's speech errors
+  assert.match(speechWhy('not-allowed'), /blocked the microphone/); assert.equal(speechWhy('service-not-allowed'), speechWhy('not-allowed'));
+  assert.match(speechWhy('network'), /did not answer/); assert.match(speechWhy('no-speech'), /Nothing heard/); assert.equal(speechWhy('audio-capture'), 'No microphone was found.');
+  assert.equal(speechWhy('aborted'), ''); assert.equal(speechWhy('weird'), 'Speech input stopped (weird)');
+  // start image: quarter turns and the crop box of a drag
+  assert.deepEqual(turned(100, 50, 1), [50, 100]); assert.deepEqual(turned(100, 50, 2), [100, 50]); assert.deepEqual(turned(100, 50, -1), [50, 100]); assert.deepEqual(turned(100, 50, 0), [100, 50]);
+  const A = { x: 10.4, y: 20 }, B = { x: 210, y: 170 };
+  assert.deepEqual(cropRect(A, B, 400, 300), { x: 10, y: 20, w: 200, h: 150 });
+  assert.deepEqual(cropRect(B, A, 400, 300), { x: 10, y: 20, w: 200, h: 150 }); // corners in any order
+  assert.deepEqual(cropRect({ x: -50, y: -9 }, { x: 999, y: 999 }, 400, 300), { x: 0, y: 0, w: 400, h: 300 }); // clamped to the picture
+  const lock = cropRect({ x: 300, y: 250 }, { x: 100, y: 20 }, 400, 300, 2 / 3); // a drag up and to the left, locked to 2:3
+  assert.ok(lock.x >= 0 && lock.y >= 0 && lock.x + lock.w <= 400 && lock.y + lock.h <= 300 && Math.abs(lock.w / lock.h - 2 / 3) < 0.02 && lock.x + lock.w === 300 && lock.y + lock.h === 250, JSON.stringify(lock)); // the first point stays put
+  assert.equal(cropRect({ x: 5, y: 5 }, { x: 15, y: 15 }, 400, 300), null); // a 10 px drag
+  assert.equal(cropRect({ x: 5, y: 5 }, { x: 500, y: 5 }, 400, 300), null); // no height
+  assert.equal(cropRect({ x: 0, y: 0 }, { x: 63, y: 200 }, 400, 300), null); assert.ok(cropRect({ x: 0, y: 0 }, { x: 64, y: 64 }, 400, 300));
+  // per-checkpoint settings: only the six keys, only the ones that have a value
+  assert.deepEqual(CKPT_KEYS, ['sampler', 'scheduler', 'steps', 'cfg', 'shift', 'clipSkip']);
+  assert.deepEqual(ckptPick({ sampler: 'Euler', steps: 20, prompt: 'x', cfg: undefined }), { sampler: 'Euler', steps: 20 });
+  assert.deepEqual(ckptPick({ sampler: '', steps: 0, cfg: null, shift: 3, clipSkip: 2, width: 512 }), { steps: 0, shift: 3, clipSkip: 2 }); assert.deepEqual(ckptPick(null), {});
+  assert.equal(ckptWords({ sampler: 'Euler a', steps: 28, cfg: 5, shift: 3 }), 'Euler a \u00b7 28 steps \u00b7 CFG 5'); assert.equal(ckptWords({ steps: 12 }), '12 steps'); assert.equal(ckptWords({}), 'saved settings');
+  // Danbooru's wiki text as plain words
+  const wiki = 'h4. Description\r\n\r\nA [[long_hair|girl\'s long hair]] with [[twintails]] and "a link":/wiki_pages/help:x or "another":[https://example.com] {{blue_eyes}}. [b]Bold[/b] [tn]note[/tn]\r\n\r\nSecond paragraph.\r\n\r\nh4. See also\r\n* [[other]]\r\n';
+  assert.equal(wikiSummary(wiki), 'A girl\'s long hair with twintails and a link or another blue eyes. Bold note Second paragraph.');
+  assert.equal(wikiSummary('Short text.\n* item one\n* item two'), 'Short text.'); // a list after the paragraph ends it
+  assert.equal(wikiSummary('* only a list\n* second'), 'only a list'); assert.equal(wikiSummary('Intro\nh2. Heading\nMore'), 'Intro');
+  assert.equal(wikiSummary(''), ''); assert.equal(wikiSummary(null), ''); assert.equal(wikiSummary('h4. Only a heading'), '');
+  const long = wikiSummary('word '.repeat(200)); assert.ok(long.length <= 280 && long.endsWith('word\u2026'), long.slice(-20)); assert.equal(wikiSummary('x'.repeat(500)).length, 280); assert.equal(wikiSummary('a'.repeat(280)).length, 280);
+  assert.ok(wikiSummary('abc def ghi', 8).length <= 8 && wikiSummary('abc def ghi', 8) === 'abc def\u2026'.slice(0, 8) || wikiSummary('abc def ghi', 8) === 'abc\u2026');
+  // emotes: the box of the see-through-free pixels, and where the part goes in the square
+  const px = new Uint8ClampedArray(10 * 10 * 4); for (let y = 3; y < 6; y++) for (let x = 4; x < 6; x++) px[(y * 10 + x) * 4 + 3] = 255;
+  assert.deepEqual(alphaBox(px, 10, 10), { x: 4, y: 3, w: 2, h: 3 }); assert.equal(alphaBox(new Uint8ClampedArray(400), 10, 10), null);
+  px[3] = 8; assert.deepEqual(alphaBox(px, 10, 10), { x: 4, y: 3, w: 2, h: 3 }); // alpha at the limit (8) does not count
+  assert.deepEqual(fitBox(200, 100, 128, 10), { x: 13, y: 38, w: 102, h: 51 }); assert.deepEqual(fitBox(100, 200, 128, 0), { x: 32, y: 0, w: 64, h: 128 });
+  assert.deepEqual(EMOTES.map(e => e[0]), ['Discord emote', 'Discord sticker', 'Twitch emote', 'Twitch badge']); assert.deepEqual(EMOTES[0].slice(1), [[128], 256e3]);
+  // review fixes: a dropped connection settles the post once, with the status already received
+  { const { EventEmitter } = await import('node:events'), res = new EventEmitter(), got = []; res.statusCode = 200;
+    readAnswer(res, a => got.push(a)); res.emit('data', 'part'); res.emit('close'); res.emit('end'); res.emit('aborted');
+    assert.deepEqual(got, [{ status: 200, text: 'part' }]);
+    const r2 = new EventEmitter(), g2 = []; r2.statusCode = 204; readAnswer(r2, a => g2.push(a)); r2.emit('end'); r2.emit('close'); assert.deepEqual(g2, [{ status: 204, text: '' }]); }
+  // a JPEG under a .png name (Forge set to jpg): its EXIF holds the prompt, so posting without the prompt re-encodes it (needs ffmpeg)
+  { const { spawnSync } = await import('node:child_process'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-t2-')); try {
+    const jpg = path.join(dir, 't.jpg'), made = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=64x48', '-frames:v', '1', jpg], { windowsHide: true });
+    if (!made.error && made.status === 0) {
+      const j = fs.readFileSync(jpg), body = Buffer.concat([Buffer.from('Exif\0\0'), Buffer.from('parameters: secret prompt 123, Seed: 9')]), len = Buffer.alloc(2); len.writeUInt16BE(body.length + 2);
+      const withExif = path.join(dir, 'pic.png'); fs.writeFileSync(withExif, Buffer.concat([j.subarray(0, 2), Buffer.from([0xff, 0xe1]), len, body, j.subarray(2)]));
+      assert.ok(fs.readFileSync(withExif).includes('secret prompt')); assert.equal(imageType(fs.readFileSync(withExif)), 'jpg');
+      const out = await cleanStill(withExif, dir); assert.equal(imageType(out.bytes), 'png'); assert.equal(out.ext, '.png'); assert.ok(!out.bytes.includes('secret') && !out.bytes.includes('Seed:'));
+      assert.deepEqual(pngParts(out.bytes).filter(c => ['tEXt', 'zTXt', 'iTXt', 'eXIf'].includes(c.type)), []);
+    } else console.log('(no ffmpeg here: the JPEG re-encode check was skipped)');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); } }
+  console.log('batch 2 ok');
 }

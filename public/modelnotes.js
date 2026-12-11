@@ -20,6 +20,11 @@ export function applyPatch(n, samplers = [], scheds = []) {
   return p;
 }
 
+// Settings remembered per checkpoint (D.ckptSettings[checkpoint]): what the form held when you last generated with it
+export const CKPT_KEYS = ['sampler', 'scheduler', 'steps', 'cfg', 'shift', 'clipSkip'];
+export const ckptPick = f => Object.fromEntries(CKPT_KEYS.filter(k => f?.[k] !== undefined && f[k] !== null && f[k] !== '').map(k => [k, f[k]]));
+export const ckptWords = m => [m?.sampler, m?.steps && `${m.steps} steps`, m?.cfg && `CFG ${m.cfg}`].filter(Boolean).join(' · ') || 'saved settings';
+
 if (globalThis.document) setup();
 
 function setup() {
@@ -57,8 +62,53 @@ function setup() {
     finally { btn.disabled = false; btn.textContent = 'CivitAI notes'; }
   }
   btn.onclick = look;
-  function changed() { const h = hashOf(), n = h && read(h); draw(n && !n.hidden ? n : null); }
+  function changed() { const h = hashOf(), n = h && read(h); draw(n && !n.hidden ? n : null); drawMem(); }
   sel.addEventListener('change', changed);
-  new MutationObserver(changed).observe(sel, { childList: true }); // the list arrives after Forge connects
-  changed();
+  new MutationObserver(changed).observe(sel, { childList: true }); // the list arrives after Forge connects (and after every picked checkpoint: writeForm redraws the list)
+
+  // ---------- Remember settings per checkpoint ----------
+  // Saved when you generate or queue (not Video, not incognito: it would record which checkpoints you used); put back only when YOU pick
+  // the checkpoint (the select's own change, the Browse window, a model type): never by writeForm, so presets, PNG Info, undo and
+  // Video's swap leave it alone. A renamed checkpoint starts fresh. // ponytail: move the entry in public/rename.mjs renameIn if people ask
+  const on = () => D.settings.ckptMemory !== false, nice = n => String(n).replace(/\.[^.]+$/, '').replace(/^.*[\\/]/, '');
+  const mem = () => D.ckptSettings || (D.ckptSettings = {});
+  function drawMem() {
+    const m = on() && mem()[sel.value], line = $('#ckptMem');
+    line.hidden = !m; if (m) $('#ckptMemText').textContent = 'Remembered for this checkpoint: ' + ckptWords(m);
+  }
+  function remember(f) {
+    if (!on() || incog || mode === 'video' || !f?.checkpoint) return;
+    const m = ckptPick(f);
+    if (!Object.keys(m).length || JSON.stringify(m) === JSON.stringify(mem()[f.checkpoint])) return;
+    D.ckptSettings = { ...mem(), [f.checkpoint]: m }; drawMem(); drawSet();
+    persist('ckptSettings').catch(() => {});
+  }
+  // Puts the checkpoint's own settings back (one undo step, a toast). marked: the caller already made the undo step. quiet: the caller
+  // says it in its own toast. Returns the words, or '' when nothing was put back.
+  function restore(name, { marked = false, quiet = false } = {}) {
+    const m = on() && mode !== 'video' && name && mem()[name];
+    if (!m || !Object.keys(m).length) return '';
+    const now = ckptPick(readForm()); if (Object.keys(m).every(k => now[k] === m[k])) return ''; // already so
+    if (!marked) window.Undo?.mark('Settings for ' + nice(name));
+    writeForm(m);
+    const w = ckptWords(m); if (!quiet) toast(`Your settings for ${nice(name)} are back: ${w}`);
+    return w;
+  }
+  sel.addEventListener('change', () => restore(sel.value));
+  $('#ckptForget').onclick = () => { const { [sel.value]: gone, ...rest } = mem(); D.ckptSettings = rest; drawMem(); drawSet(); persist('ckptSettings').catch(() => {}); toast('Forgot the settings for ' + nice(sel.value)); };
+  // Settings → Models
+  const drawSet = () => { const n = Object.keys(mem()).length; $('#sCkptMem').checked = on(); $('#sCkptForget').textContent = `Forget all (${n})`; $('#sCkptForget').disabled = !n; };
+  $('#sCkptMem').onchange = async e => {
+    D.settings.ckptMemory = e.target.checked; drawMem();
+    try { if (await persist('settings')) toast(e.target.checked ? 'Checkpoint settings are remembered' : 'Checkpoint settings are no longer remembered or put back'); } catch (err) { toast('Could not change that: ' + err.message, 'bad'); }
+  };
+  $('#sCkptForget').onclick = async () => {
+    const n = Object.keys(mem()).length; if (!n) return;
+    if (!await ask(`Forget the settings remembered for ${plural(n, 'checkpoint')}? Your presets and pictures are not touched.`, { danger: true, ok: 'Forget all' })) return;
+    D.ckptSettings = {}; drawMem(); drawSet();
+    try { await persist('ckptSettings'); toast('Forgot every remembered checkpoint setting'); } catch (err) { toast('Could not change that: ' + err.message, 'bad'); }
+  };
+  (window.COMMANDS ||= []).push({ name: 'Forget the settings remembered for this checkpoint', hint: 'Create → Model', keys: 'ckpt memory', run: () => { if (mem()[sel.value]) $('#ckptForget').click(); else toast('Nothing is remembered for this checkpoint'); } });
+  window.CkptMem = { remember, restore, settings: drawSet };
+  drawSet(); changed();
 }

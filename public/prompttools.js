@@ -59,9 +59,21 @@ export const tagKey = t => t.toLowerCase().replace(/:\s*-?[\d.]+\s*(?=[)\]]|$)/g
 export const promptTags = text => new Set(text.replace(/<[^>]*>/g, ',').split(/[,|\n]/).map(tagKey).filter(Boolean));
 export const tagCount = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n);
 
-if (globalThis.document) setup();
+// The words for a speech recognition error (the browser's own codes). '' = nothing to say (we stopped it ourselves).
+export const speechWhy = code => ({
+  'not-allowed': 'The browser blocked the microphone. Allow it for this page (the icon left of the address), then press Speak again.',
+  'service-not-allowed': 'The browser blocked the microphone. Allow it for this page (the icon left of the address), then press Speak again.',
+  network: 'The browser’s speech service did not answer. Check the internet connection.',
+  'no-speech': 'Nothing heard. Press Speak and talk.',
+  'audio-capture': 'No microphone was found.',
+  aborted: '',
+})[code] ?? `Speech input stopped (${code})`;
+
+if (globalThis.document) { setup(); voice(); }
 
 function setup() {
+  let wikiT = 0; // the timer for the meaning line under the suggestions (Settings → Prompt box → Show what a tag means)
+  const sw = $('#sTagWiki'); if (sw) { sw.checked = store.get('tagWiki') === '1'; sw.onchange = e => store.set('tagWiki', e.target.checked ? '1' : '0'); }
   // ---------- chips: box → chips from syncUI() (every change, writeForm, undo); chips → box through the edits above ----------
   const box = $('#prompt'), el = $('#loraChips');
   let sig = null, held = null; // held: the slider being dragged
@@ -121,6 +133,7 @@ function setup() {
   drawEnter(); $('#sTagEnter').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { store.set('tagEnter', b.dataset.v); drawEnter(); } };
   const isOpen = () => pop.matches(':popover-open');
   function close() {
+    clearTimeout(wikiT);
     clearTimeout(timer); seq++;
     if (isOpen()) pop.hidePopover();
     if (at) { at.box.removeAttribute('aria-activedescendant'); at.box.setAttribute('aria-expanded', 'false'); }
@@ -138,6 +151,11 @@ function setup() {
     pop.innerHTML = items.map((it, i) => `<button type="button" tabindex="-1" role="option" id="tagOpt${i}" data-i="${i}" aria-selected="${i === sel}"${i === sel ? ' class="on"' : ''}>` +
       `<span class="tname">${it.alias ? `${esc(it.alias)} → ` : ''}<b>${esc(it.t)}</b></span>${it.dup ? '<span class="tdup">✓ already in prompt</span>' : `<span class="hint">${tagCount(it.n)}</span>`}</button>`).join('');
     at.box.setAttribute('aria-activedescendant', `tagOpt${sel}`);
+    clearTimeout(wikiT); const w = items[sel]?.t; // Settings → Prompt box: what the highlighted tag means, as a last line (asks Danbooru, so off by default)
+    if (w && store.get('tagWiki') === '1') wikiT = setTimeout(async () => {
+      const r = await window.Danbooru?.wiki(w);
+      if (r && at && isOpen() && items[sel]?.t === w) { pop.querySelector('.tagwiki')?.remove(); pop.insertAdjacentHTML('beforeend', `<div class="tagwiki">${esc(r.none ? 'Danbooru has no explanation for this tag.' : r.text)}</div>`); place(); }
+    }, 600);
   }
   function showList(list) {
     items = list.slice(0, 8); sel = 0; nav = false;
@@ -195,4 +213,46 @@ function setup() {
 
   window.PromptTools = { drawChips, findLoras, weightEdit, setLoraWeight };
   drawChips();
+}
+
+// ---------- Speak: the browser's speech recognition types into the prompt box ----------
+// Edge and Chrome send the audio to Microsoft / Google; Studio itself sends and keeps nothing. Firefox has none: no button.
+function voice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, btn = $('#micBtn'), live = $('#micLive'), box = $('#prompt');
+  if (!SR || !btn) return;
+  btn.hidden = false;
+  let rec = null, undone = false, watch = [];
+  const NOTE = 'Your browser turns speech into text with its maker’s online service (Microsoft in Edge, Google in Chrome), so what you say is sent there. Studio itself sends nothing and keeps no recording. Go on?';
+  const stop = () => { try { rec?.stop(); } catch {} };
+  function ended() { rec = null; watch.forEach(o => o.disconnect()); watch = []; btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Speak'; live.hidden = true; live.textContent = ''; }
+  async function start() {
+    if (store.priv || store.get('voiceOk') !== '1') { // incognito: asked every time, never remembered
+      if (!await ask(NOTE, { title: 'Speak your prompt', ok: 'Use the microphone' })) return;
+      if (!store.priv) store.set('voiceOk', '1');
+    }
+    rec = new SR(); undone = false;
+    rec.lang = navigator.language; rec.interimResults = true; rec.continuous = true;
+    rec.onresult = e => {
+      if ($('dialog[open]')) return stop();
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i], text = r[0].transcript.trim();
+        if (!r.isFinal) { interim += ' ' + text; continue; }
+        if (!text) continue;
+        if (!undone) { undone = true; window.Undo?.mark('Spoke a prompt'); } // one undo step for the whole listening
+        const at = box.selectionStart ?? box.value.length;
+        insertAt(box, (at && !/\s$/.test(box.value.slice(0, at)) ? ' ' : '') + text + ' ');
+      }
+      live.textContent = interim.trim(); live.hidden = !interim.trim();
+    };
+    rec.onerror = e => { const m = speechWhy(e.error); if (m) toast(m, e.error === 'no-speech' ? '' : 'bad'); };
+    rec.onend = ended;
+    try { rec.start(); } catch { return ended(); }
+    btn.setAttribute('aria-pressed', 'true'); btn.textContent = 'Listening… click to stop';
+    // a window that opens, or leaving the Create tab, ends it
+    watch = [new MutationObserver(() => { if ($('dialog[open]')) stop(); }), new MutationObserver(() => { if (!$('#create').classList.contains('on')) stop(); })];
+    watch[0].observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] }); watch[1].observe($('#create'), { attributes: true, attributeFilter: ['class'] });
+  }
+  btn.onclick = () => rec ? stop() : start();
+  (window.COMMANDS ||= []).push({ name: 'Speak your prompt', hint: 'Microphone', keys: 'voice dictate microphone', run: () => { show('create'); if (!rec) start(); } });
 }

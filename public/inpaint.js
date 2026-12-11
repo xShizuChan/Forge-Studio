@@ -43,6 +43,20 @@ export function expandPlan(w, h, { l = 0, r = 0, t = 0, b = 0 }, lap = 32) {
   return { W, H, x: l, y: t, rects };
 }
 
+// Rotate / flip / crop of the start image. turned: the size after q quarter turns. cropRect: the box of a drag between two points
+// (image pixels): clamped to the picture, whole numbers, null when a side is under 64 px. With a ratio (w / h) the box shrinks to
+// that shape and the first point stays where it is.
+export const turned = (w, h, q) => (((q % 2) + 2) % 2 ? [h, w] : [w, h]);
+export function cropRect(a, b, w, h, ratio = 0) {
+  const cl = (v, m) => Math.min(m, Math.max(0, v)), ax = cl(a.x, w), ay = cl(a.y, h), bx = cl(b.x, w), by = cl(b.y, h);
+  let cw = Math.abs(bx - ax), ch = Math.abs(by - ay);
+  if (ratio > 0) { if (cw / ch > ratio) cw = ch * ratio; else ch = cw / ratio; }
+  if (!(cw > 0 && ch > 0)) return null;
+  const x = Math.round(bx >= ax ? ax : ax - cw), y = Math.round(by >= ay ? ay : ay - ch);
+  const out = { x, y, w: Math.min(Math.round(cw), w - x), h: Math.min(Math.round(ch), h - y) };
+  return out.w < 64 || out.h < 64 ? null : out;
+}
+
 if (globalThis.document) setup();
 
 function setup() {
@@ -50,7 +64,7 @@ function setup() {
   const ctxM = cvM.getContext('2d'), ctxS = cvS.getContext('2d');
   const MASK = '#ff2e88';                                  // how the mask shows on screen; only its shape is sent
   const before = [cvM, cvS].map(() => document.createElement('canvas')); // both layers as they were when a stroke began
-  let img = null;                                          // the start image: { url, w, h }
+  let img = null, orig = null;                             // the start image: { url, w, h }; orig: its data URL as it came in, before Rotate / Flip / Crop
   let tool = store.get('ipTool', 'mask'), brush = +store.get('ipSize', 48) || 48;
   let z = 1, tx = 0, ty = 0, fitted = true, space = false;
   let hist = [], fut = [], enc = null;                     // undo / redo steps; enc = encoded image + mask until the next edit
@@ -64,15 +78,16 @@ function setup() {
     const im = new Image(); im.src = url; await im.decode();
     return { url, w: im.naturalWidth, h: im.naturalHeight };
   }
-  async function setImage(src) {
+  async function setImage(src, keep) { // keep: the same picture turned or cropped, so Back to the original stays
     try { img = await read(src); } catch { return toast('Could not read that image', 'bad'); }
+    if (!keep) orig = img.url;
     for (const c of [cvM, cvS]) { c.width = img.w; c.height = img.h; }
     stack.style.width = img.w + 'px'; stack.style.height = img.h + 'px'; base.src = img.url;
-    hist = []; fut = []; changed(); card.classList.add('has');
+    hist = []; fut = []; changed(); card.classList.add('has'); endCrop(); $('#ipOrig').hidden = img.url === orig;
     $('#initInfo').textContent = `${img.w} × ${img.h}`;
     fit(); syncUI();
   }
-  function clearImage() { img = null; base.removeAttribute('src'); card.classList.remove('has'); $('#initInfo').textContent = ''; changed(); syncUI(); }
+  function clearImage() { img = orig = null; endCrop(); base.removeAttribute('src'); card.classList.remove('has'); $('#initInfo').textContent = ''; changed(); syncUI(); }
   function readFile(file) { if (!file?.type.startsWith('image/')) return toast('That is not an image', 'bad'); setImage(file); }
   card.addEventListener('change', e => { if (e.target.type === 'file') { readFile(e.target.files[0]); e.target.value = ''; } });
   card.addEventListener('dragover', e => e.preventDefault());
@@ -158,6 +173,54 @@ function setup() {
     ctxM.putImageData(d, 0, 0);
   });
   function changed() { enc = null; $('#ipUndo').disabled = !hist.length; $('#ipRedo').disabled = !fut.length; }
+
+  // ---------- Rotate, Flip, Crop: the picture is drawn again through a canvas transform, the mask and color layers with it ----------
+  async function change(W, H, place) { // place(ctx): the transform from the old picture to the new one
+    const im = new Image(); im.src = img.url; await im.decode();
+    const paint = src => { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; place(x); x.drawImage(src, 0, 0); return c; };
+    const m = paint(cvM), s = paint(cvS), url = paint(im).toDataURL('image/png');
+    await setImage(url, true); // a new picture: its undo steps start empty
+    ctxM.drawImage(m, 0, 0); ctxS.drawImage(s, 0, 0); changed();
+  }
+  const needImage = () => img || (toast('Add a start image first: drop, paste or choose one'), false);
+  async function turn(q) { // q: 1 = right, -1 = left
+    if (!needImage()) return; const { w, h } = img, [W, H] = turned(w, h, 1);
+    await change(W, H, x => q > 0 ? (x.translate(h, 0), x.rotate(Math.PI / 2)) : (x.translate(0, w), x.rotate(-Math.PI / 2))); toast('Rotated');
+  }
+  async function flip() { if (!needImage()) return; const { w, h } = img; await change(w, h, x => { x.translate(w, 0); x.scale(-1, 1); }); toast('Flipped'); }
+  $('#ipTurnL').onclick = () => turn(-1); $('#ipTurnR').onclick = () => turn(1); $('#ipFlip').onclick = flip;
+  $('#ipOrig').onclick = async () => { if (!orig) return; await setImage(orig, true); toast('The start image is back as it was'); };
+  // Crop: one drag sets the box (ponytail: no handles to fine-tune it; drag again). It must hear the pointer before the paint code
+  // below does, so it is registered first and stops the event while the bar is open: it works in every mode and never paints.
+  const cropBox = $('#ipCropBox'); let cropping = false, cdrag = null, cbox = null;
+  function endCrop() { cropping = false; cdrag = cbox = null; cropBox.hidden = true; $('#ipCropBar').hidden = true; view.classList.remove('cropping'); }
+  function drawCrop() {
+    cropBox.hidden = !cbox; $('#ipCropInfo').textContent = cbox ? `${cbox.w} × ${cbox.h}` : ''; $('#ipCropGo').disabled = !cbox; if (!cbox) return;
+    Object.assign(cropBox.style, { left: cbox.x + 'px', top: cbox.y + 'px', width: cbox.w + 'px', height: cbox.h + 'px', outlineWidth: Math.max(1, 2 / z) + 'px' });
+  }
+  function openCrop() {
+    if (!needImage()) return;
+    cropping = true; cbox = null; $('#ipCropBar').hidden = false; view.classList.add('cropping'); drawCrop();
+  }
+  const cropRatio = () => { if (!$('#ipCropLock').checked) return 0; const f = readForm(); return f.width > 0 && f.height > 0 ? f.width / f.height : 0; };
+  view.addEventListener('pointerdown', e => {
+    if (!cropping || !img || e.button === 2) return;
+    e.preventDefault(); e.stopImmediatePropagation(); view.setPointerCapture(e.pointerId); cdrag = { at: toImg(e), id: e.pointerId }; cbox = null; drawCrop();
+  });
+  view.addEventListener('pointermove', e => { if (cdrag?.id === e.pointerId) { cbox = cropRect(cdrag.at, toImg(e), img.w, img.h, cropRatio()); drawCrop(); } });
+  const cend = e => { if (cdrag?.id === e.pointerId) cdrag = null; };
+  view.addEventListener('pointerup', cend); view.addEventListener('pointercancel', cend);
+  async function doCrop() {
+    if (!cbox) return toast('Drag over the part to keep first (at least 64 × 64)');
+    const r = cbox; endCrop(); await change(r.w, r.h, x => x.translate(-r.x, -r.y)); toast(`Cropped to ${r.w} × ${r.h}`);
+  }
+  $('#ipCrop').onclick = () => cropping ? endCrop() : openCrop();
+  $('#ipCropGo').onclick = doCrop; $('#ipCropNo').onclick = endCrop;
+  addEventListener('keydown', e => {
+    if (!cropping || $('dialog[open]') || !$('#create').classList.contains('on')) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endCrop(); }
+    else if (e.key === 'Enter' && !e.ctrlKey && !e.target.closest?.('button, a, input:not([type=checkbox]), textarea, select')) { e.preventDefault(); e.stopPropagation(); doCrop(); }
+  }, true);
 
   // ---------- pointer: one pointer paints (or pans), two pinch-zoom and pan ----------
   const panning = e => tool === 'pan' || space || e.button === 1;
@@ -294,5 +357,10 @@ function setup() {
   $('#ipExpandPop').addEventListener('change', e => { if (e.target.id === 'ipExpandPx') store.set('ipExpandPx', e.target.value); drawExpand(); });
   $('#ipExpandGo').onclick = () => { $('#ipExpandPop').hidePopover(); expand(pickedSides()); };
 
+  (window.COMMANDS ||= []).push(
+    { name: 'Crop the start image…', hint: 'Image → Image, Inpaint, Video', keys: 'cut trim', run: () => { show('create'); openCrop(); } },
+    { name: 'Rotate the start image right', hint: 'Image → Image, Inpaint, Video', keys: 'turn', run: () => turn(1) },
+    { name: 'Rotate the start image left', hint: 'Image → Image, Inpaint, Video', keys: 'turn', run: () => turn(-1) },
+    { name: 'Flip the start image', hint: 'Image → Image, Inpaint, Video', keys: 'mirror', run: flip });
   window.Inpaint = { has: () => !!img, image: () => img, read, setImage, fields, workSize, resultSize, fit: () => requestAnimationFrame(fit), openExpand };
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES } from './public/emote.js';
@@ -1692,4 +1692,17 @@ console.log('ok');
   assert.ok(at(mw, '-c:v') === 'libwebp' && at(mw, '-pix_fmt') === 'yuva420p' && at(mw, '-map_metadata') === '-1');
   assert.ok(!markArgs({ src: 'a', stamp: 'w', out: 'o.png', box }).includes('-map_metadata'));
   console.log('batch 6 review ok');
+}
+{ // batch 6 second review: the owner tab keeps its jobs over a Studio restart for a while; marked JPEG / WebP posts are encoded down
+  const q = { token: 'tabA', page: 'pageA', order: [1] }, up = 1e6, at = now => id => ownerOpen(q, id, false, now, up);
+  assert.equal(queueFor(q, 'tabB', at(up + 5e3), true), false); // just after a restart: the owner's page may still come back
+  assert.equal(queueFor(q, 'tabB', at(up + Q_GRACE), true), true); // it did not: the next tab takes them
+  assert.equal(queueFor(q, 'tabB', id => ownerOpen(q, id, true, up + 9e5, up), true), false); // it did (hello again): still held
+  assert.equal(ownerOpen({ ...q, page: '' }, '', false, up, up), false); assert.equal(ownerOpen(q, 'pageB', false, up, up), false);
+  const MB = 2 ** 20, fit = o => postFit({ clip: false, withPrompt: false, marked: false, png: false, size: MB, ...o });
+  assert.equal(fit({ marked: true, size: 14 * MB }), 'encode'); assert.equal(fit({ marked: true, withPrompt: true, size: 14 * MB }), 'encode'); // a marked JPEG / WebP: a step down
+  assert.equal(fit({ marked: true, withPrompt: true }), 'as is'); assert.equal(fit({ size: 14 * MB }), 'encode'); // small enough: as it is; unmarked: as before
+  assert.equal(fit({ marked: true, png: true, size: 14 * MB }), 'big'); assert.equal(fit({ clip: true, marked: true, size: 14 * MB }), 'big'); // PNG and clip copies: refused
+  assert.equal(fit({ withPrompt: true, size: 14 * MB }), 'big'); assert.equal(fit({ clip: true }), 'as is'); assert.equal(fit({ png: true }), 'encode');
+  console.log('batch 6 second review ok');
 }

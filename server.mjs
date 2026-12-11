@@ -870,6 +870,14 @@ function postWebhook(address, { boundary, body }) {
     req.end(body);
   });
 }
+// How a file goes to Discord: 'big' (refused), 'as is', or 'encode' (cleanStill: settings out, a step down in quality when too big).
+// A PNG's settings text can still make up the last few KB. A JPEG or WebP is encoded again; a marked one (markedCopy) holds no
+// settings either way, so it is encoded again also when the prompt goes along, but only when it is too big.
+export function postFit({ clip, withPrompt, marked, png, size }) {
+  const redo = marked && !clip && !png;
+  if (size > DISCORD_MAX + 65536 && !redo && (clip || withPrompt || marked || png)) return 'big';
+  return clip || (withPrompt && !(redo && size > DISCORD_MAX)) ? 'as is' : 'encode';
+}
 // POST /studio/discord/send { file, time, prompt, note, mark }: a gallery picture or clip. Without prompt === true, the settings text inside
 // a PNG and the metadata of a clip are taken out first. Studio keeps no list of what was posted.
 async function discordSend({ file, time, prompt, note, mark }) {
@@ -887,10 +895,10 @@ async function discordSend({ file, time, prompt, note, mark }) {
       const dir = tmpFor(en); dirs.push(dir); src = path.join(dir, 'c.mp4');
       await ffmpeg([...HEAD, '-i', en.file, '-map_metadata', '-1', '-c', 'copy', src]);
     }
-    const size = fs.statSync(src).size;
-    if (size > DISCORD_MAX + 65536 && (clip || withPrompt || src !== en.file || imageType(headOf(src)) === 'png')) throw no(`Discord takes files up to 10 MB: this one is ${mb(size)} MB`, 413); // a PNG's settings text can still make up the last few KB; a JPEG or WebP is encoded again (a step down when too big)
+    const size = fs.statSync(src).size, how = postFit({ clip, withPrompt, marked: !!copy, png: imageType(headOf(src)) === 'png', size });
+    if (how === 'big') throw no(`Discord takes files up to 10 MB: this one is ${mb(size)} MB`, 413);
     let bytes, ext = path.extname(en.file).toLowerCase();
-    if (clip || withPrompt) bytes = fs.readFileSync(src);
+    if (how === 'as is') bytes = fs.readFileSync(src);
     else { const dir = tmpFor(en); dirs.push(dir); ({ bytes, ext } = await cleanStill(src, dir, { cap: DISCORD_MAX })); } // a picture without its prompt: a PNG's text chunks, or a clean re-encode
     if (bytes.length > DISCORD_MAX) throw no(`Discord takes files up to 10 MB: this one is ${mb(bytes.length)} MB`, 413);
     const content = [typeof note === 'string' ? note.slice(0, 500) : '', withPrompt ? String(en.prompt || '').slice(0, 1500) : ''].filter(Boolean).join('\n').slice(0, 2000);
@@ -1703,6 +1711,7 @@ async function pullForge() {
   const no = msg => { throw Object.assign(new Error(msg), { code: 409 }); };
   if (!updatesOn()) no('Update checks are off');
   if (making()) no('Wait until the picture is finished, then update');
+  if (train.busy()) no('A LoRA is being trained: update Forge when it is done, or stop the training in the Train tab first');
   if (forgePulling) no('Forge is being updated already');
   const dir = forgeDir(); forgePulling = dir; // before any await: one pull, one folder (checked, pulled, stopped and started)
   try {
@@ -1759,13 +1768,17 @@ function watchPages() { // HIDDEN only: no page open for a while → Studio was 
 // token: the tab that owns the jobs (kept in its sessionStorage, so a reload is the same tab); page: its PAGE_ID now. A job put while
 // incognito is on (or queued in incognito: body.priv) lives in qMem only, never on disk, and goes when incognito ends or Studio closes.
 const QDIR = path.join(ROOT, 'queue'), QINDEX = path.join(QDIR, 'index.json');
-let qIdx = { token: '', page: '', startAt: 0, order: [], done: {} };
+let qIdx = { token: '', page: '', startAt: 0, order: [], done: {} }, qUpAt = 0;
 const qMem = new Map();
 // May the tab with this token use the kept jobs? Yes when none wait, or when it owns them (a reload keeps the token). take: the GET
 // that hands the jobs over, which may also move them to a new tab when the owner's page is gone (alive(page): that page is open) or
 // nobody owns them (a Studio restart keeps the owner). A POST never takes them: a tab that never got the jobs must not reorder or drop
 // them. Two tabs never run the same jobs.
 export const queueFor = (q, token, alive, take = false) => !q.order.length || q.token === token || (take && (!q.token || !alive(q.page)));
+// The owner's page counts as open for Q_GRACE after Studio starts (qLoad keeps its id): a tab left open over a restart has that long
+// to say hello again before another tab may take its jobs (it may be running one of them right now).
+export const Q_GRACE = 30e3;
+export const ownerOpen = (q, id, seen, now, upAt) => seen || (!!id && id === q.page && now - upAt < Q_GRACE);
 const qFile = id => path.join(QDIR, id + '.json');
 function qSave() {
   if (!qIdx.order.length && !fs.existsSync(QDIR)) return; // nothing ever kept: no folder
@@ -1778,25 +1791,28 @@ function qDrop(ids) {
   qIdx.order = qIdx.order.filter(id => !ids.includes(id));
 }
 function qLoad() { // at start: the index, and nothing in the folder that it does not name
+  qUpAt = Date.now();
   try {
     const j = JSON.parse(fs.readFileSync(QINDEX, 'utf8'));
-    if (Array.isArray(j?.order)) qIdx = { token: String(j.token || ''), page: '', startAt: +j.startAt || 0, order: j.order.filter(Number.isSafeInteger),
+    if (Array.isArray(j?.order)) qIdx = { token: String(j.token || ''), page: String(j.page || ''), startAt: +j.startAt || 0, order: j.order.filter(Number.isSafeInteger),
       done: j.done && typeof j.done === 'object' && !Array.isArray(j.done) ? j.done : {} };
   } catch {}
   let names = []; try { names = fs.readdirSync(QDIR); } catch { return; }
   const keepNames = new Set(['index.json', ...qIdx.order.map(id => id + '.json')]);
   for (const n of names) if (!keepNames.has(n)) rm(path.join(QDIR, n));
 }
-// GET ?token=&page= → { ids, startAt } for the tab that may take them (it becomes the owner), else { ids: [], held: true }. Then
+// GET ?token=&page= → { ids, startAt } for the tab that may take them (it becomes the owner), else { ids: [], held: true } (plus wait: ms
+// when only the owner's grace after a restart holds them: ask again then). Then
 // GET ?token=&page=&id= → { job } (or { lost: true }), one at a time: 30 jobs with start images are hundreds of MB, too big for one answer.
 // POST { token, page, op, … }, the owner only: put { job } · order { ids } (the jobs kept, in order; any other goes) · drop { ids } ·
 // round { id, done } · clear · at { startAt }.
 function queueRoute(req, url, body) {
-  const alive = id => { const p = pages.get(id); return !!p && (p.live || pageOpen(p, Date.now())); };
+  const seen = id => { const p = pages.get(id); return !!p && (p.live || pageOpen(p, Date.now())); }, alive = id => ownerOpen(qIdx, id, seen(id), Date.now(), qUpAt);
   const b = req.method === 'POST' ? JSON.parse(body || '{}') : { token: url.searchParams.get('token'), page: url.searchParams.get('page') };
   const token = String(b.token || ''), page = String(b.page || ''), one = req.method !== 'POST' && url.searchParams.has('id');
   if (!/^[\w-]{8,64}$/.test(token) || !/^[\w-]{8,64}$/.test(page)) throw Object.assign(new Error('bad page'), { code: 400 });
-  if (!queueFor(qIdx, token, alive, req.method !== 'POST' && !one)) return req.method === 'POST' || one ? { held: true } : { ids: [], held: true };
+  if (!queueFor(qIdx, token, alive, req.method !== 'POST' && !one)) return req.method === 'POST' || one ? { held: true }
+    : { ids: [], held: true, ...(queueFor(qIdx, token, seen, true) && { wait: Math.max(1000, qUpAt + Q_GRACE - Date.now()) }) };
   Object.assign(qIdx, { token, page });
   if (one) {
     const id = Number(url.searchParams.get('id'));

@@ -1178,24 +1178,28 @@ const Q_MAX = 30;
 // The tab's token lives in sessionStorage only between pagehide and the next load, so a reload is the same tab and a duplicated
 // tab is a new one. qReady: the kept jobs were asked for once (until then nothing is sent, or an empty order would wipe them).
 // qHeld: another open tab owns the kept jobs, so this tab's are not kept. qStartAt: "Start at" (ms), 0 = none.
+// qSent: jobs sent to the server; qOk: the ones it took (only those can have gone to another tab, see qGone).
 let qToken = ''; try { qToken = sessionStorage.getItem('qToken') || ''; } catch {}
 qToken ||= crypto.randomUUID();
 addEventListener('pageshow', () => { try { sessionStorage.removeItem('qToken'); } catch {} });
 addEventListener('pagehide', () => { try { sessionStorage.setItem('qToken', qToken); } catch {} });
-let qReady = false, qHeld = false, qHeldTold = false, qSent = new Set(), qOrder = '', qChain = Promise.resolve(), qStartAt = 0, qAtTimer = 0, qLock = null;
+let qReady = false, qHeld = false, qHeldTold = false, qSent = new Set(), qOk = new Set(), qOrder = '', qChain = Promise.resolve(), qStartAt = 0, qAtTimer = 0, qLock = null;
 const forDisk = j => window.Recipe?.jobForDisk(j) || null;
-function qPost(body) { // one after another, in order
-  qChain = qChain.then(() => api('/studio/queue', { method: 'POST', body: { token: qToken, page: PAGE_ID, ...body } }))
-    .then(r => { if (r?.held) { qHeld = true; qGone(); } }, () => {});
+function qPost(body) { // one after another, in order; resolves to the server's answer (null when Studio could not be asked)
+  return qChain = qChain.then(() => api('/studio/queue', { method: 'POST', body: { token: qToken, page: PAGE_ID, ...body } }))
+    .then(r => { if (r?.held) { qHeld = true; qGone(); } return r; }, () => null);
 }
-// The server gave this tab's kept jobs to another tab (this one was away, say back from the browser's page cache): they run there, not here.
+// The server answered held: another tab owns the kept jobs. The ones it took from this tab earlier (qOk) went to that tab (this one was
+// away, say in the browser's page cache) and run there, the running one included. The ones it refused stay here, in this page only.
 function qGone() {
-  const gone = queue.filter(j => qSent.has(j.id));
+  const mine = j => qOk.has(j.id), gone = [...(running && mine(running) ? [running] : []), ...queue.filter(mine)];
   if (!gone.length) return heldToast();
-  queue = queue.filter(j => !qSent.has(j.id)); qHeldTold = true;
-  toast(`${plural(gone.length, 'waiting job')} moved to another Studio tab, which runs ${gone.length === 1 ? 'it' : 'them'} now`, 'bad'); syncDock();
+  queue = queue.filter(j => !mine(j)); qHeldTold = true;
+  const left = queue.length ? ` The ${plural(queue.length, 'job')} left here ${queue.length === 1 ? 'is' : 'are'} not kept: that tab holds the saved queue.` : '';
+  toast(`${plural(gone.length, 'waiting job')} moved to another Studio tab, which runs ${gone.length === 1 ? 'it' : 'them'} now.${left}`, 'bad'); syncDock();
 }
-const heldToast = () => { if (!qHeldTold && queue.length) { qHeldTold = true; toast('Another Studio tab keeps its waiting jobs, so the jobs in this tab are not kept over a reload'); } };
+const HELD = 'Another Studio tab holds the saved queue, so the jobs in this tab are not kept: a reload or closing this tab loses them';
+const heldToast = () => { if (!qHeldTold && queue.length) { qHeldTold = true; toast(HELD); } };
 // The jobs worth keeping: the waiting ones, and the running one while it has rounds to come.
 const qKept = () => [...(running && (qSent.has(running.id) || running.count - running.done > 1) ? [running] : []), ...queue].filter(forDisk);
 function qSync() { // from syncDock, after every change of the queue
@@ -1204,11 +1208,16 @@ function qSync() { // from syncDock, after every change of the queue
   if (qHeld) return heldToast();
   if (!qReady) return;
   const keep = qKept();
-  for (const j of keep) if (!qSent.has(j.id)) { qSent.add(j.id); qPost({ op: 'put', job: forDisk(j) }); }
+  for (const j of keep) if (!qSent.has(j.id)) { qSent.add(j.id); qPost({ op: 'put', job: forDisk(j) }).then(r => { if (r?.ok) qOk.add(j.id); }); }
   const ids = keep.map(j => j.id).join();
   if (ids !== qOrder) { qOrder = ids; qPost({ op: 'order', ids: keep.map(j => j.id) }); }
 }
-const qRound = (job, done) => { if (qReady && !qHeld && qSent.has(job.id)) qPost({ op: 'round', id: job.id, done }); };
+// Tells the server a round starts. false: the server had taken this job, and another tab owns it now (qGone said so): not made here too.
+async function qRound(job, done) {
+  if (!qReady || !qSent.has(job.id)) return true;
+  if (!qHeld) await qPost({ op: 'round', id: job.id, done });
+  return !(qHeld && qOk.has(job.id));
+}
 // A lock held while jobs wait or a start time is set: the browser does not freeze a tab that holds one.
 function qHold(on) {
   if (on && !qLock && navigator.locks) { let free; const p = new Promise(r => { free = r; }); qLock = free; navigator.locks.request('studio-queue-' + PAGE_ID, () => p).catch(() => {}); }
@@ -1227,12 +1236,13 @@ function qAt(t) { // "Start at": t in ms, 0 = none. The waiting jobs wait for it
 async function restoreQueue() {
   const q = `/studio/queue?token=${encodeURIComponent(qToken)}&page=${encodeURIComponent(PAGE_ID)}`;
   let r; try { r = await api(q); } catch { qHeld = true; return; }
+  if (r.held && r.wait) return setTimeout(restoreQueue, r.wait); // Studio just started: the owner tab may still come back, ask again then
   if (r.held) { qReady = true; qHeld = true; return; }
   const back = []; let lost = 0;
   for (const id of r.ids || []) {
     let j = null; try { j = (await api(`${q}&id=${id}`)).job; } catch {}
     if (!j || typeof j !== 'object') { lost++; continue; }
-    qSent.add(j.id); qid = Math.max(qid, j.id || 0);
+    qSent.add(j.id); qOk.add(j.id); qid = Math.max(qid, j.id || 0);
     if (j.done < j.count) back.push(window.Recipe?.jobFromDisk(j) || j);
   }
   qReady = true;
@@ -1312,11 +1322,12 @@ async function run(job, queued) {
   if (job.vjob) window.Video.setJob(job.vjob);
   $('#errMore').hidden = true; document.body.classList.add('busy');
   const up = job.kind === 'upscale', poll = !up && setInterval(progress, 800), t0 = Date.now(); // Forge reports no steps for an upscale
-  let made = 0, msg, fix = false; curWhat = job.what;
+  let made = 0, msg, fix = false, gone = false; curWhat = job.what;
   try {
     for (; job.done < job.count && !stopReq && !fix; job.done++) {
       curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); status(up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
-      qRound(job, job.done + 1); // this round ends in the gallery even when the page goes away meanwhile
+      // this round ends in the gallery even when the page goes away meanwhile; the answer comes first (a restart may have given the job away)
+      if (!await qRound(job, job.done + 1)) { gone = true; break; }
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
       const entries = await api(job.url, { method: 'POST', body: job.body }); qWaitTold = false;
       for (const en of entries) {
@@ -1332,14 +1343,18 @@ async function run(job, queued) {
       msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);
       queue.unshift(job); qRound(job, job.done); setForge(false, 'starting');
       if (!await forgeOp('restart', undefined, true)) qPaused = true; else setForge(false, 'starting'); // again: a status poll may have come in meanwhile
-    } else {
+    } else if (gone) msg = 'That job runs in another Studio tab now';
+    else {
       msg = `${stopReq ? 'Stopped' : 'Done'} · ${plural(made, curWhat.toLowerCase())} in ${dur(Date.now() - t0)}`;
       toast(msg);
     }
   } catch (e) {
-    if (queued && e.body?.wait && !stopReq) { // a job from the queue (a start time, say) while a LoRA trains: it waits at the front
-      queue.unshift(job); qRound(job, job.done); msg = e.message; qWait = setTimeout(() => { qWait = 0; pump(); }, 30e3);
-      if (!qWaitTold) { qWaitTold = true; toast(`${e.message}. The queue waits and tries again every 30 seconds.`); }
+    // a job from the queue (a start time, say) or Generate forever while a LoRA trains: the queue waits (the job at the front) and
+    // tries again in 30 s, else forever would ask again at once, over and over
+    if ((queued || forever) && e.body?.wait && !stopReq) {
+      if (queued) { queue.unshift(job); qRound(job, job.done); }
+      msg = e.message; qWait = setTimeout(() => { qWait = 0; pump(); }, 30e3);
+      if (!qWaitTold) { qWaitTold = true; toast(`${e.message}. ${queued ? 'The queue' : 'Generate forever'} waits and tries again every 30 seconds.`); }
       return;
     }
     const x = fail(e); msg = x.title;
@@ -1389,7 +1404,7 @@ function drawQueue() {
     `<span class="qtext"><b>${esc(j.label)}</b><span class="hint">${j === running ? `Running · ${Math.min(j.done + 1, j.count)} / ${j.count}` : `Waiting · ${w + 1}`}</span></span>` +
     `<span class="qbtns">${j === running ? btn('skip', 'Skip', 'Stop this job and go on with the next') :
       btn('up', '↑', 'Move up', w === 0) + btn('down', '↓', 'Move down', w === queue.length - 1) + btn('remove', icon('x'), 'Remove from the queue')}` +
-    `${j.form ? btn('load', 'Load settings', 'Put this job’s settings and prompt back in the form') : ''}</span></li>`; }).join('') || '<li class="hint">Nothing waiting.</li>';
+    `${j.form ? btn('load', 'Load settings', 'Put this job’s settings and prompt back in the form') : ''}</span></li>`; }).join('') + (qHeld && rows.length ? `<li class="hint">${HELD}.</li>` : '') || '<li class="hint">Nothing waiting.</li>';
   $$('#qList img').forEach(im => { im.src = rows.find(j => j.id === +im.closest('li').dataset.id).thumb; });
   $('#qPause').textContent = qPaused ? 'Resume' : 'Pause'; $('#qPause').disabled = !queue.length; $('#qClear').disabled = !queue.length;
   $('#qAtRow').hidden = !!qStartAt || !queue.length; $('#qAtOn').hidden = !qStartAt; $('#qAtText').textContent = qStartAt ? `Starts at ${hhmm(qStartAt)}` : '';

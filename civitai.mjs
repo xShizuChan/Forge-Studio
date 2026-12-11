@@ -73,6 +73,17 @@ export function sdVersion(base = '') {
 }
 // Pictures CivitAI rates PG or PG-13 (nsfwLevel 1 and 2) count as SFW, like CivitAI's own SFW filter.
 export const isMature = img => (+img?.nsfwLevel || 0) > 2;
+// The Pictures feed gives nsfwLevel as a word: CivitAI's levels as numbers. Anything unknown counts as mature (32).
+const LEVELS = { None: 1, Soft: 2, Mature: 4, X: 8, XXX: 16 };
+export const nsfwNum = v => typeof v === 'number' && Number.isFinite(v) ? v : Object.hasOwn(LEVELS, v) ? LEVELS[v] : 32;
+// One feed picture as the page needs it; null for videos and anything not on CivitAI's own hosts. meta without the ComfyUI
+// workflow copies (big, and nothing here reads them).
+export function slimPic(i) {
+  if (!i || i.type !== 'image' || !allowedUrl(i.url)) return null;
+  const st = i.stats || {}, meta = i.meta && typeof i.meta === 'object' ? Object.fromEntries(Object.entries(i.meta).filter(([k]) => !/^(comfy|workflow)$/i.test(k))) : null;
+  return { id: i.id, url: i.url, w: i.width || 0, h: i.height || 0, nsfwLevel: nsfwNum(i.nsfwLevel), user: i.username || '',
+    likes: (st.likeCount || 0) + (st.heartCount || 0) + (st.laughCount || 0) + (st.cryCount || 0), meta };
+}
 
 // ---------- CivitAI requests ----------
 function get(u, key, hops = 0) { // GET with redirects checked hop by hop; the key goes to civitai.com only, as a header
@@ -168,22 +179,24 @@ export function notesFrom(v) {
 export function setup({ forgeDir, forge, getKey, listModels = async () => [], canAuto = () => false, incognito = () => false, cacheFile }) {
   const dirOf = sub => sub === 'wildcards' ? path.join(forgeDir(), 'extensions', 'sd-dynamic-prompts', 'wildcards') : path.join(forgeDir(), 'models', sub);
   let disk = null;
-  async function installed() { // { names: Map(lower-case file name → bytes), shas: Set(upper-case sha256) }; .part files never count
+  // { names: Map(lower-case file name → bytes), shas: Set(upper-case sha256), bySha: Map(sha → the model file's name without ending) };
+  // .part files never count. A sidecar .json has its model's file stem, so its civitai.sha256 names that model.
+  async function installed() {
     if (disk && Date.now() - disk.at < 30e3 && disk.dir === forgeDir()) return disk;
-    const names = new Map(), shas = new Set();
+    const names = new Map(), shas = new Set(), bySha = new Map();
     const walk = (dir, depth) => {
       let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const e of list) {
         if (e.isDirectory()) { if (depth < 3) walk(path.join(dir, e.name), depth + 1); continue; }
         const ext = path.extname(e.name).toLowerCase();
         if (MODEL_EXTS.includes(ext) || ext === '.zip') { let size = 0; try { size = fs.statSync(path.join(dir, e.name)).size; } catch {} names.set(e.name.toLowerCase(), size); }
-        else if (ext === '.json') try { const j = JSON.parse(fs.readFileSync(path.join(dir, e.name), 'utf8')); if (j?.civitai?.sha256) shas.add(String(j.civitai.sha256).toUpperCase()); } catch {}
+        else if (ext === '.json') try { const j = JSON.parse(fs.readFileSync(path.join(dir, e.name), 'utf8')); if (j?.civitai?.sha256) { const h = String(j.civitai.sha256).toUpperCase(); shas.add(h); bySha.set(h, e.name.slice(0, -5)); } } catch {}
       }
     };
     const dir = forgeDir();
     [...new Set(Object.values(FOLDERS))].forEach(sub => walk(dirOf(sub), 0));
-    try { for (const m of await forge('GET', '/sdapi/v1/sd-models')) if (m.sha256 && (!m.filename || fs.existsSync(m.filename))) shas.add(m.sha256.toUpperCase()); } catch {} // Forge offline: names only; a file Forge still lists but that is gone (deleted before its list was read again) doesn't count
-    return disk = { at: Date.now(), dir, names, shas };
+    try { for (const m of await forge('GET', '/sdapi/v1/sd-models')) if (m.sha256 && (!m.filename || fs.existsSync(m.filename))) { shas.add(m.sha256.toUpperCase()); if (!bySha.has(m.sha256.toUpperCase()) && m.filename) bySha.set(m.sha256.toUpperCase(), path.basename(m.filename).replace(/\.[^.]+$/, '')); } } catch {} // Forge offline: names only; a file Forge still lists but that is gone (deleted before its list was read again) doesn't count
+    return disk = { at: Date.now(), dir, names, shas, bySha };
   }
   // The page's kept models, marked again (after a delete or a download the flags it kept may be stale)
   const remark = (m, have) => { for (const v of m.versions || []) for (const f of v.files || []) f.installed = onDisk(have, f, m.type); m.installed = (m.versions || []).some(v => (v.files || []).some(f => f.installed)); return m; };
@@ -335,6 +348,20 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
 
   // ---------- routes under /studio/civitai/ ----------
   const PARAMS = { query: 1, types: 1, baseModels: 1, sort: 1, period: 1, cursor: 1, checkpointType: 1 };
+  const PIC_PARAMS = { sort: 1, period: 1, cursor: 1, modelId: 1, modelVersionId: 1, username: 1 };
+  // One resource of a feed picture ({ versionId } or { hash }) as CivitAI knows it, and whether it is on disk: installedName is the
+  // name Forge knows it by (a LoRA's <lora:…> name). files: the version's file names without ending (a prompt's tag may use one).
+  async function resource(it, have) {
+    const id = Number(it?.versionId), h = String(it?.hash || '').replace(/[^0-9a-f]/gi, '');
+    let v = null;
+    try { v = id > 0 ? await cached(`${API}model-versions/${id}`, 864e5) : h.length >= 8 ? await cached(`${API}model-versions/by-hash/${h}`, 864e5) : null; }
+    catch (e) { if (e.status === 404) return { none: true }; return { error: e.message }; }
+    if (!v?.id) return { none: true };
+    const type = v.model?.type, files = v.files || [], stem = n => String(n || '').replace(/\.[^.]+$/, '');
+    const sha = files.map(f => (f.hashes?.SHA256 || '').toUpperCase()).find(x => x && have.bySha.has(x)), on = files.find(f => onDisk(have, f, type));
+    return { modelId: v.modelId, versionId: v.id, name: v.model?.name || '', version: v.name || '', type, baseModel: v.baseModel || '', installed: !!(sha || on),
+      installedName: sha ? have.bySha.get(sha) : on ? stem(safeName(on.name, type)) : '', files: files.map(f => stem(f.name)).filter(Boolean) };
+  }
   route.busy = () => !!busy; // server.mjs: no rename while files are being read
   route.forget = () => { disk = null; }; // server.mjs: a model file was deleted or renamed, so the disk scan is stale
   return route;
@@ -374,6 +401,23 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
     if (/^version\/\d+$/.test(p)) { // the example settings of a version's preview pictures
       const v = await cached(`${API}model-versions/${p.split('/')[1]}`), mature = url.searchParams.get('mature') === '1';
       return { images: (v.images || []).filter(i => mature || !isMature(i)).map(i => ({ ...slimImg(i), meta: i.meta || null })) };
+    }
+    if (p === 'images') { // the Pictures feed: anonymous, like all browsing; mature pictures only when asked for, and filtered here in any case
+      const mature = url.searchParams.get('mature') === '1', q = new URLSearchParams({ limit: '60', withMeta: 'true', browsingLevel: mature ? '31' : '3' });
+      for (const [k, val] of url.searchParams) if (PIC_PARAMS[k] && val) q.set(k, val.trim().slice(0, 200));
+      const items = []; let next = null;
+      for (let i = 0; i < 3; i++) { // a page can come back thin (videos, mature ones left out): the next page too, until there is something to show
+        const r = await cached(`${API}images?${q}`);
+        items.push(...(r.items || []).map(slimPic).filter(x => x && (mature || !isMature(x)))); next = r.metadata?.nextCursor || null;
+        if (!next || items.length >= 12) break;
+        q.set('cursor', next);
+      }
+      return { items, next };
+    }
+    if (p === 'resources' && req.method === 'POST') { // { items: [{ versionId } | { hash }] }, 20 at most → { items: [one answer each, in order] }
+      const list = JSON.parse(body || '{}').items; if (!Array.isArray(list)) throw Object.assign(new Error('Nothing to look up'), { code: 400 });
+      const have = await installed();
+      return { items: await Promise.all(list.slice(0, 20).map(it => resource(it, have))) };
     }
     if (p === 'enums') return cached(`${API}enums`, 864e5);
     if (p === 'have' && req.method === 'POST') { const have = await installed(), list = JSON.parse(body); return (Array.isArray(list) ? list : []).filter(m => m && typeof m === 'object').map(m => remark(m, have)); }

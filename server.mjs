@@ -12,6 +12,7 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { setup as civitaiSetup } from './civitai.mjs';
 import { setup as picsSetup } from './picindex.mjs';
+import { setup as ollamaSetup } from './ollama.mjs';
 import { route as danbooru } from './danbooru.mjs';
 import { scan as scanModels, planRename, planDelete, planMerge, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
@@ -795,24 +796,33 @@ export function discordAnswer(status, text) {
 // bitexact: ffmpeg leaves out its own name (a JPEG comment "Lavc…"), so a clean copy has no comment at all.
 const EXACT = ['-fflags', '+bitexact', '-flags:v', '+bitexact'];
 const CLEAN_AS = { jpg: ['.jpg', [2, 5, 9].map(q => ['-c:v', 'mjpeg', '-q:v', String(q), ...EXACT])], webp: ['.webp', [90, 75, 60].map(q => ['-c:v', 'libwebp', '-q:v', String(q), ...EXACT])] };
+const WEBP_OK = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ICCP', 'ANIM', 'ANMF']);
 const APP_OK = { 0xe0: ['JFIF\0', 'JFXX\0'], 0xe2: ['ICC_PROFILE\0'], 0xee: ['Adobe'] }; // JPEG segments that hold no text: format, color profile
 // Anything in a JPEG or WebP that can carry text (the prompt): a JPEG's EXIF / XMP (APP1), other APPn segments and comments (COM);
 // a WebP's EXIF and XMP chunks. true when some is left; a file that can't be read through counts as not clean.
 export function metaLeft(b, type = imageType(b)) {
-  if (type === 'jpg') {
-    for (let i = 2; i + 4 <= b.length;) {
+  if (type === 'jpg') { // every segment to the end is read (a progressive JPEG has more after its first scan), and it must end with EOI
+    if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return true;
+    for (let i = 2; i + 1 < b.length;) {
       if (b[i] !== 0xff) return true;
       const m = b[i + 1]; if (m === 0xff) { i++; continue; }
-      if (m === 0xda || m === 0xd9) return false; // the picture data starts: no more segments before it
-      if (m >= 0xd0 && m <= 0xd7) { i += 2; continue; }
-      const len = b.readUInt16BE(i + 2), body = b.toString('latin1', i + 4, Math.min(b.length, i + 2 + len));
-      if (m === 0xfe || (m >= 0xe0 && m <= 0xef && !(APP_OK[m] || []).some(t => body.startsWith(t)))) return true;
+      if (m === 0xd9) return i + 2 !== b.length; // the end: nothing may follow it
+      if ((m >= 0xd0 && m <= 0xd7) || m === 0x01) { i += 2; continue; }
+      if (i + 4 > b.length) return true;
+      const len = b.readUInt16BE(i + 2); if (len < 2 || i + 2 + len > b.length) return true;
+      if (m === 0xfe || (m >= 0xe0 && m <= 0xef && !(APP_OK[m] || []).some(t => b.toString('latin1', i + 4, i + 2 + len).startsWith(t)))) return true;
       i += 2 + len;
+      if (m === 0xda) while (i + 1 < b.length && !(b[i] === 0xff && b[i + 1] !== 0 && !(b[i + 1] >= 0xd0 && b[i + 1] <= 0xd7))) i++; // the picture data, up to the next marker
     }
-    return true;
+    return true; // no end marker
   }
-  if (type === 'webp') {
-    for (let i = 12; i + 8 <= b.length; i += 8 + b.readUInt32LE(i + 4) + (b.readUInt32LE(i + 4) & 1)) if (['EXIF', 'XMP '].includes(b.toString('latin1', i, i + 4))) return true;
+  if (type === 'webp') { // only the chunks that hold pictures and the color profile, each exactly as long as it says
+    if (b.length < 20 || b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WEBP' || 8 + b.readUInt32LE(4) !== b.length) return true;
+    for (let i = 12; i < b.length;) {
+      if (i + 8 > b.length || !WEBP_OK.has(b.toString('latin1', i, i + 4))) return true;
+      const n = b.readUInt32LE(i + 4); i += 8 + n + (n & 1);
+      if (i > b.length) return true;
+    }
     return false;
   }
   return type !== 'png';
@@ -1040,6 +1050,11 @@ export async function pngHead(buf) { // its settings text and size, from the fir
   const infotext = (await pngChunks(buf)).parameters;
   return infotext ? { infotext, w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) } : null;
 }
+// A folder of training pictures: a picture with a caption .txt of the same name (001.png + 001.txt). entries: Dirent-like { name, isFile() }.
+export function datasetDir(entries) {
+  const names = new Set(entries.filter(e => e.isFile()).map(e => e.name.toLowerCase()));
+  return [...names].some(n => /\.(png|jpe?g|webp)$/.test(n) && names.has(n.replace(/\.[^.]+$/, '.txt')));
+}
 export const importOk = (f, root = ROOT) => localPath(f) && !sameDir(root, f) && !within(root, f);
 const IMPORT_MAX = 5000, IMPORT_NAMES = 50000, IMPORT_DEPTH = 6;
 let importing = false;
@@ -1066,6 +1081,7 @@ async function importFolder({ folder, dry, auto = false, skip = null }) {
     const walk = async (d, depth) => {
       let list = []; try { list = await fs.promises.readdir(d, { withFileTypes: true }); } catch {}
       list.sort((a, b) => b.name.localeCompare(a.name)); // Forge's dated folders and numbered files: newest first, so the cap keeps the new ones
+      if (datasetDir(list)) return; // a LoRA dataset (pictures with caption .txt files): copies, not gallery pictures
       for (const e of list) {
         if (more) return;
         if (e.isSymbolicLink()) continue; // links and junctions (Windows reports a junction as a link)
@@ -1392,6 +1408,8 @@ async function civitaiModels() {
 }
 const civitai = civitaiSetup({ forgeDir, forge, getKey: () => data.settings.civitaiKey || '', listModels: civitaiModels, canAuto: () => !incog && data.settings.civitaiUpdates === true,
   incognito: () => !!incog, cacheFile: path.join(ROOT, 'civitai-cache.json') });
+// The prompt helper (ollama.mjs): Ollama on 127.0.0.1 only; installing it and downloading a model only when the user asks.
+const ollama = ollamaSetup({ settings: () => data.settings });
 // What is in each gallery picture (picindex.mjs): tags from the WD14 Tagger, look-alike and exact fingerprints, the LoRA dataset export.
 const pics = picsSetup({ file: path.join(ROOT, 'picture-index.json'), forge, forgeUp, busy: () => !!(making() || renaming), history: () => data.history, entryOf: (f, t) => entryOf(f, t), incognito: () => !!incog,
   settings: () => data.settings, exportDir, keepFolder: dir => { data.settings.datasetFolder = dir; saveData(); } });
@@ -2026,6 +2044,10 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname.startsWith('/studio/civitai/')) {
       const out = await civitai(url, req, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '');
+      return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
+    }
+    if (url.pathname === '/studio/ollama' || url.pathname.startsWith('/studio/ollama/')) {
+      const out = await ollama(url, req, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '', res);
       return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
     }
     if (url.pathname.startsWith('/studio/pics/')) { // picture search, duplicates, the LoRA dataset (picindex.mjs)

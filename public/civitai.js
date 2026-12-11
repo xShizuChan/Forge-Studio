@@ -1,6 +1,8 @@
 // Forge Studio: CivitAI browser. Search and filter CivitAI's models (through server.mjs, which caches and checks what is
 // already installed), open one for its pictures, versions, trigger words, files and example settings, and download a
-// file into Forge's models folder with live progress. A module loaded after app.js; uses its helpers ($, api, toast…).
+// file into Forge's models folder with live progress. Pictures: CivitAI's picture feed, each with the settings its maker shared, to
+// use in Create. A module loaded after app.js; uses its helpers ($, api, toast…).
+import { parseInfo } from './pnginfo.js';
 
 // ---------- CivitAI descriptions are HTML: rebuild them from an allow-list (text, simple formatting, safe links) ----------
 const KEEP = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'BLOCKQUOTE', 'CODE', 'PRE', 'HR', 'A']);
@@ -24,18 +26,72 @@ function safeHtml(html) {
   return out;
 }
 
+// ---------- the Pictures feed: a picture's settings (CivitAI's meta) → what PNG Info's "Use all settings" reads ----------
+// meta keys as CivitAI sends them (confirmed on /api/v1/images?withMeta=true): prompt, negativePrompt, steps, sampler, cfgScale,
+// seed, Size (or width and height), Model, "Model hash", clipSkip or "Clip skip", "Schedule type", resources, civitaiResources, hashes.
+const one = v => String(v).replace(/\s*[\r\n]+\s*/g, ' ').trim();
+export function metaToInfotext(m) {
+  if (!m || typeof m !== 'object' || !(m.prompt || m.steps)) return '';
+  const size = m.Size || (m.width && m.height ? `${m.width}x${m.height}` : '');
+  const mods = Object.keys(m).filter(k => /^Module \d+$/.test(k)).sort((a, b) => parseInt(a.slice(7)) - parseInt(b.slice(7)));
+  const pairs = [['Steps', m.steps], ['Sampler', m.sampler], ['Schedule type', m['Schedule type'] ?? m.scheduler], ['CFG scale', m.cfgScale], ['Shift', m.Shift], ['Seed', m.seed], ['Size', size],
+    ['Model', m.Model], ['Model hash', m['Model hash']], ...mods.map(k => [k, m[k]]), ['Clip skip', m['Clip skip'] ?? m.clipSkip], ['Denoising strength', m['Denoising strength']],
+    ['Hires upscale', m['Hires upscale']], ['Hires upscaler', m['Hires upscaler']]].filter(([, v]) => v !== undefined && v !== null && v !== '' && typeof v !== 'object');
+  const params = pairs.map(([k, v]) => { const t = one(v); return `${k}: ${/[,:"]/.test(t) ? JSON.stringify(t) : t}`; }).join(', ');
+  return [String(m.prompt || '').trim(), m.negativePrompt ? `Negative prompt: ${String(m.negativePrompt).trim()}` : '', params].filter(Boolean).join('\n');
+}
+// What a picture was made with, from its three lists (civitaiResources: on-site generations; resources and hashes: A1111 / Forge
+// pictures), each once: [{ kind: 'ckpt' | 'lora' | 'other', name, weight, versionId, hash }].
+const KIND = t => /^(checkpoint|model|diffusionmodel)$/i.test(t) ? 'ckpt' : /^(lora|locon|dora|lycoris)$/i.test(t) ? 'lora' : 'other';
+export function picResources(m) {
+  const out = [];
+  const add = r => {
+    r.name = String(r.name || '').trim(); r.hash = String(r.hash || '').toLowerCase().replace(/[^0-9a-f]/g, ''); r.versionId = +r.versionId || 0;
+    const same = out.find(x => (r.versionId && x.versionId === r.versionId) || (r.hash && x.hash === r.hash) || (r.name && x.kind === r.kind && x.name.toLowerCase() === r.name.toLowerCase()));
+    if (!same) return void out.push({ kind: r.kind, name: r.name, weight: r.weight, versionId: r.versionId, hash: r.hash });
+    for (const k of ['name', 'weight', 'versionId', 'hash']) if ((same[k] === undefined || same[k] === '' || same[k] === 0) && r[k] !== undefined && r[k] !== '') same[k] = r[k];
+  };
+  if (!m || typeof m !== 'object') return out;
+  for (const c of Array.isArray(m.civitaiResources) ? m.civitaiResources : []) if (c && typeof c === 'object') add({ kind: KIND(c.type), name: '', weight: c.weight, versionId: c.modelVersionId });
+  for (const r of Array.isArray(m.resources) ? m.resources : []) if (r && typeof r === 'object') add({ kind: KIND(r.type), name: r.name, weight: r.weight, hash: r.hash });
+  for (const [k, h] of Object.entries(m.hashes && typeof m.hashes === 'object' ? m.hashes : {})) {
+    if (k === 'model') add({ kind: 'ckpt', name: m.Model, hash: h });
+    else if (/^lora:/i.test(k)) add({ kind: 'lora', name: k.slice(5), hash: h });
+  }
+  if (m['Model hash']) add({ kind: 'ckpt', name: m.Model, hash: m['Model hash'] });
+  return out;
+}
+// The prompt with each installed LoRA under the name Forge knows it by: a <lora:X:w> whose X is the resource's name (or one of its
+// CivitAI file names) gets the installed name; an installed LoRA with no tag gets <lora:name:weight> at the end (CivitAI's own
+// generator lists LoRAs only as resources). list: [{ name, files, installedName, weight }].
+export function fixLoraNames(prompt, list) {
+  let p = String(prompt || '');
+  for (const r of list || []) {
+    if (!r?.installedName) continue;
+    const names = [r.name, r.installedName, ...(r.files || [])].filter(Boolean).map(s => String(s).trim().toLowerCase());
+    let hit = false;
+    p = p.replace(/<lora:([^:>]+)((?::[^>]*)?)>/gi, (all, n, rest) => names.includes(n.trim().toLowerCase()) ? (hit = true, `<lora:${r.installedName}${rest}>`) : all);
+    if (!hit) { p = p.replace(/[\s,]+$/, ''); p += `${p ? ', ' : ''}<lora:${r.installedName}:${r.weight ?? 1}>`; }
+  }
+  return p;
+}
+
 if (globalThis.document) setup();
 
 function setup() {
   const FAV_BASES = ['Illustrious', 'NoobAI', 'Pony', 'SDXL 1.0', 'Anima', 'Krea 2', 'Flux.2 Klein 9B', 'Flux.2 Klein 4B', 'Flux.2 D', 'Flux.1 D', 'ZImageTurbo', 'Qwen',
     'Wan Video 2.2 T2V-A14B', 'Wan Video 2.2 I2V-A14B', 'Wan Video 14B t2v', 'SD 1.5'];
   const TYPE_LABEL = { Checkpoint: 'Checkpoint', LORA: 'LoRA', LoCon: 'LoCon', DoRA: 'DoRA', TextualInversion: 'Embedding', VAE: 'VAE', Controlnet: 'ControlNet', Upscaler: 'Upscaler', Wildcards: 'Wildcards' };
-  let f = { query: '', type: '', bases: [], sort: 'Highest Rated', period: 'AllTime', mature: false, avail: '', ckpt: '', lic: '' };
+  let f = { kind: 'models', query: '', type: '', bases: [], sort: 'Highest Rated', picSort: 'Most Reactions', period: 'AllTime', mature: false, avail: '', ckpt: '', lic: '' };
   try { f = { ...f, ...JSON.parse(store.get('civitai') || '{}') }; } catch {}
   if (!Array.isArray(f.bases)) f.bases = []; if (f.base) { f.bases = [f.base]; delete f.base; } // one base model, from before several could be selected
   let items = [], next = null, loading = false, seq = 0, started = false, open = null, ver = 0, pic = 0, allBases = [];
+  // The Pictures feed: the loaded pictures, the next page, the open one and what CivitAI said about what it used (after "Find these").
+  // ponytail: the Pictures feed does not come back after a reload; add it to the session snapshot (below) if wanted
+  let pics = [], picNext = null, pOpen = null, pRes = null;
+  const isPics = () => f.kind === 'pictures', more = () => isPics() ? picNext : next;
   // The loaded models and the open one (its version and picture) are kept for this browser tab (sessionStorage), so a reload comes back to the same place.
-  const SNAP = 'cvSnap', key = () => JSON.stringify([f.query, f.type, f.sort, f.period, f.mature, f.bases, f.avail, f.ckpt, f.lic]);
+  const SNAP = 'cvSnap', key = () => JSON.stringify([f.kind, f.query, f.type, f.sort, f.period, f.mature, f.bases, f.avail, f.ckpt, f.lic]);
   const snap = () => { try { sessionStorage.setItem(SNAP, JSON.stringify({ key: key(), items, next, open: open?.id ?? null, ver, pic })); } catch {} }; // too big for the browser: no snapshot, no harm
   const revealed = new Set(); // mature pictures clicked open (by url)
   const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
@@ -50,7 +106,9 @@ function setup() {
   // ---------- filters ----------
   const fill = () => {
     $('#cvQuery').value = f.query; $('#cvType').value = f.type; $('#cvSort').value = f.sort; $('#cvPeriod').value = f.period;
-    $('#cvAvail').value = f.avail; $('#cvCkpt').value = f.ckpt; $('#cvLic').value = f.lic; $('#cvCkpt').hidden = f.type !== 'Checkpoint';
+    $('#cvAvail').value = f.avail; $('#cvCkpt').value = f.ckpt; $('#cvLic').value = f.lic; $('#cvPicSort').value = f.picSort;
+    $$('.cvmodelonly').forEach(x => { x.hidden = isPics(); }); $('#cvPicSort').hidden = !isPics(); $('#cvCkpt').hidden = isPics() || f.type !== 'Checkpoint';
+    $$('#cvKind button').forEach(b => { b.classList.toggle('on', b.dataset.v === f.kind); b.setAttribute('aria-pressed', b.dataset.v === f.kind); });
     $$('#cvNsfw button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'all') === f.mature));
     $('#cvBlurRow').hidden = !f.mature; $('#cvBlur').checked = blurOn();
     $('#cvNsfw').title = f.mature && !blurOn() ? 'NSFW: mature pictures are shown as they are' : 'SFW: no mature pictures. NSFW: everything, blurred until you click';
@@ -76,7 +134,8 @@ function setup() {
   const changed = () => { store.set('civitai', JSON.stringify(f)); load(true); };
   let typing; $('#cvQuery').oninput = e => { clearTimeout(typing); typing = setTimeout(() => { f.query = e.target.value.trim(); changed(); }, 450); };
   $('#cvQuery').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(typing); f.query = e.target.value.trim(); changed(); } };
-  for (const [id, k] of [['#cvType', 'type'], ['#cvSort', 'sort'], ['#cvPeriod', 'period'], ['#cvAvail', 'avail'], ['#cvCkpt', 'ckpt'], ['#cvLic', 'lic']]) $(id).onchange = e => { f[k] = e.target.value; if (k === 'type') fill(); changed(); };
+  $('#cvKind').onclick = e => { const b = e.target.closest('button'); if (!b || b.dataset.v === f.kind) return; f.kind = b.dataset.v; fill(); changed(); };
+  for (const [id, k] of [['#cvPicSort', 'picSort'], ['#cvType', 'type'], ['#cvSort', 'sort'], ['#cvPeriod', 'period'], ['#cvAvail', 'avail'], ['#cvCkpt', 'ckpt'], ['#cvLic', 'lic']]) $(id).onchange = e => { f[k] = e.target.value; if (k === 'type') fill(); changed(); };
   let baseWait; // checking several in a row: one search once you stop
   $('#cvBaseList').onchange = e => {
     const b = e.target.value; f.bases = e.target.checked ? [...new Set([...f.bases, b])] : f.bases.filter(x => x !== b);
@@ -87,7 +146,7 @@ function setup() {
   $('#cvBaseChips').onclick = e => { const b = e.target.closest('[data-unbase]'); if (!b) return; f.bases = f.bases.filter(x => x !== b.dataset.unbase); baseSummary(); changed(); };
   $('#cvNsfw').onclick = e => { const b = e.target.closest('button'); if (!b) return; f.mature = b.dataset.v === 'all'; fill(); changed(); };
   $('#cvBlur').onchange = async e => { // saved in Settings right away, like the auto-save switch
-    D.settings.civitaiBlur = e.target.checked; syncBlur(); fill(); if (items.length) draw(); if ($('#cvDlg').open) drawModel();
+    D.settings.civitaiBlur = e.target.checked; syncBlur(); fill(); if (items.length || pics.length) draw(); if ($('#cvDlg').open && open) drawModel(); if ($('#cvpDlg').open) drawPicPanel();
     try { await persist('settings'); } catch (err) { toast('Could not save that: ' + err.message, 'bad'); }
   };
 
@@ -98,6 +157,7 @@ function setup() {
     draw(); if (open) drawModel(); snap();
   }).catch(() => {});
   async function load(reset) {
+    if (isPics()) return loadPics(reset);
     if (loading && !reset) return;
     const my = ++seq; loading = true;
     if (reset) { items = []; next = null; $('#cvGrid').innerHTML = skeleton(); }
@@ -128,6 +188,7 @@ function setup() {
       : `<img class="${cls}${blur}" loading="lazy" src="${esc(thumb(img.url))}" alt="">`;
   }
   function draw() {
+    if (isPics()) return drawPics();
     if (!items.length) { $('#cvGrid').innerHTML = `<div class="empty">${icon('search')}<b>Nothing found</b><span>Try other words, or another type or base model.</span></div>`; return; }
     $('#cvGrid').innerHTML = items.map((m, i) => { const v = m.versions[0] || {}, img = preview(m), bs = baseList(m); return (
       `<article class="cvcard${m.installed ? ' have' : ''}" data-i="${i}">` +
@@ -147,13 +208,15 @@ function setup() {
   }
   $('#cvGrid').addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.replaceWith(Object.assign(document.createElement('span'), { className: 'cvnone', textContent: 'No preview' })); }, true);
   $('#cvGrid').onclick = e => {
+    const pb = e.target.closest('[data-popen]');
+    if (pb) { const p = pics[+pb.dataset.popen]; if (hidden(p)) { revealed.add(p.url); return drawPics(); } return openPic(p); } // first click shows a mature picture
     const b = e.target.closest('[data-open]'); if (!b) return;
     const m = items[+b.dataset.open], img = preview(m);
     if (img && hidden(img)) { revealed.add(img.url); return draw(); } // first click shows a mature picture
     openModel(m);
   };
   $('#cvMore').onclick = () => load(false);
-  new IntersectionObserver(es => { if (es[0].isIntersecting && next && !loading && $('#civitai').classList.contains('on')) load(false); }, { rootMargin: '400px' }).observe($('#cvMore'));
+  new IntersectionObserver(es => { if (es[0].isIntersecting && more() && !loading && $('#civitai').classList.contains('on')) load(false); }, { rootMargin: '400px' }).observe($('#cvMore'));
 
   // ---------- details drawer ----------
   function openModel(m) {
@@ -297,7 +360,8 @@ function setup() {
   function markInstalled(name) {
     for (const m of items) for (const v of m.versions) for (const fl of v.files) if (fl.name === name) { fl.installed = true; m.installed = true; }
     if ($('#civitai').classList.contains('on')) draw();
-    if ($('#cvDlg').open) drawModel();
+    if ($('#cvDlg').open && open) drawModel();
+    if ($('#cvpDlg').open && pRes) findRes(); // the open picture's "What it used": marked again
   }
   function drawTray() {
     const want = !trayHidden && jobs.length > 0; if (want !== $('#cvTray').matches(':popover-open')) tray(want);
@@ -311,7 +375,7 @@ function setup() {
       `<div class="cvbar"><i style="width:${j.state === 'done' ? 100 : pct.toFixed(1)}%"></i></div>` +
       `<span class="hint">${{ waiting: 'Waiting for a free slot…', downloading: `${fmtSize(j.got / 1024)}${j.total ? ` of ${fmtSize(j.total / 1024)}` : ''}${j.speed ? ` · ${fmtSize(j.speed / 1024)}/s` : ''}`,
         done: `Installed in ${esc(j.folder)}${j.note ? ' · ' + esc(j.note) : ''}`, failed: esc(j.error || 'Failed'), canceled: 'Stopped: nothing was kept. × clears it from the list' }[j.state]}</span></div>`); }).join('');
-    if ($('#cvDlg').open) for (const b of $$('#cvdBody [data-dl], #cvdBody [data-saveas]')) b.disabled = jobs.some(j => j.name === open.versions[ver].files.find(x => x.id === +(b.dataset.dl || b.dataset.saveas))?.name && ['waiting', 'downloading'].includes(j.state));
+    if ($('#cvDlg').open && open) for (const b of $$('#cvdBody [data-dl], #cvdBody [data-saveas]')) b.disabled = jobs.some(j => j.name === open.versions[ver].files.find(x => x.id === +(b.dataset.dl || b.dataset.saveas))?.name && ['waiting', 'downloading'].includes(j.state));
   }
   $('#cvJobs').onclick = async e => { const b = e.target.closest('[data-cancel]'); if (!b) return; await api('/studio/civitai/cancel', { method: 'POST', body: { id: +b.dataset.cancel } }).catch(err => toast(err.message, 'bad')); poll(); };
 
@@ -345,13 +409,101 @@ function setup() {
     try { await api('/studio/civitai/updates', { method: 'POST', body: { op: 'check' } }); } catch (e) { return toast(e.message, 'bad'); }
     updates();
   };
-  // A "New version" badge in Browse: that model's details here
-  async function openId(id) {
+  // A "New version" badge in Browse, or a picture's "Open": that model's details here, at that version when one is given
+  async function openId(id, versionId) {
     show('civitai');
-    try { openModel(await api(`/studio/civitai/model/${id}?mature=${f.mature ? 1 : 0}`)); } catch (e) { toast(e.message, 'bad'); }
+    try {
+      const m = await api(`/studio/civitai/model/${id}?mature=${f.mature ? 1 : 0}`); openModel(m);
+      const i = versionId ? m.versions.findIndex(v => v.id === +versionId) : -1; if (i > 0) { ver = i; drawModel(); }
+    } catch (e) { toast(e.message, 'bad'); }
   }
 
+  // ---------- Pictures: the feed, one picture's panel, its settings into Create ----------
+  async function loadPics(reset) {
+    if (loading && !reset) return;
+    const my = ++seq; loading = true;
+    if (reset) { pics = []; picNext = null; $('#cvGrid').innerHTML = skeleton(); }
+    $('#cvMore').hidden = true; $('#cvStatus').textContent = reset ? '' : 'Loading…';
+    const q = new URLSearchParams({ sort: f.picSort, period: f.period, mature: f.mature ? '1' : '0' }); if (!reset && picNext) q.set('cursor', picNext);
+    try {
+      const r = await api('/studio/civitai/images?' + q);
+      if (my !== seq) return;
+      const seen = new Set(pics.map(p => p.id)); pics.push(...r.items.filter(p => !seen.has(p.id))); picNext = r.next;
+      drawPics(); $('#cvStatus').textContent = '';
+    } catch (e) {
+      if (my !== seq) return;
+      if (reset) $('#cvGrid').innerHTML = `<div class="empty">${icon('search')}<b>CivitAI didn't answer</b><span>${esc(e.message)}</span></div>`;
+      $('#cvStatus').textContent = reset ? '' : 'Could not load more: ' + e.message;
+    } finally { if (my === seq) { loading = false; $('#cvMore').hidden = !picNext || !pics.length; } }
+  }
+  const hasMeta = p => !!(p.meta && (p.meta.prompt || p.meta.steps));
+  function drawPics() {
+    if (!pics.length) { $('#cvGrid').innerHTML = `<div class="empty">${icon('search')}<b>Nothing found</b><span>Try another sort or time span.</span></div>`; return; }
+    $('#cvGrid').innerHTML = pics.map((p, i) => `<article class="cvcard cvpic" data-i="${i}"><button class="cvthumb" data-popen="${i}" aria-label="Picture by ${esc(p.user || 'someone')}">` +
+      media({ ...p, type: 'image' }) + (hidden(p) ? '<span class="cvmature">Mature · click to show</span>' : '') + '</button>' +
+      `<div class="cvbody"><span class="hint">${p.user ? 'by ' + esc(p.user) : ''}</span><span class="cvstats hint"><span title="Reactions">${icon('heart')}${fmtN(p.likes)}</span>${hasMeta(p) ? '' : '<span title="Its maker did not share the settings">no settings</span>'}</span></div></article>`).join('');
+  }
+  function openPic(p) {
+    pOpen = p; pRes = null;
+    $('#cvpName').textContent = p.user ? `Picture by ${p.user}` : 'Picture'; $('#cvpLink').href = `https://civitai.com/images/${p.id}`;
+    drawPicPanel(); $('#cvpDlg').showModal(); $('#cvpBody').scrollTop = 0;
+  }
+  $('#cvpDlg').addEventListener('close', () => { pOpen = pRes = null; });
+  const KIND_LABEL = { ckpt: 'checkpoint', lora: 'LoRA', other: 'other' };
+  function drawPicPanel() {
+    const p = pOpen; if (!p) return;
+    const m = p.meta, res = picResources(m), body = $('#cvpBody');
+    let html = `<div class="cvstage"><img class="${hidden(p) ? 'blur' : ''}" src="${esc(thumb(p.url, 1024))}" alt="">${hidden(p) ? '<span class="cvmature">Mature · click to show</span>' : ''}</div>`;
+    if (!hasMeta(p)) html += '<p class="note">This picture’s maker did not share its settings.</p>';
+    else {
+      const { prompt, negative, params } = parseInfo(metaToInfotext(m));
+      html += '<div class="row"><button class="primary sm" data-pact="all">Use all settings</button><button class="ghost sm" data-pact="prompt">Use the prompt only</button></div>' +
+        `<div class="fieldhead"><span>Prompt</span></div><p class="block${prompt ? '' : ' none'}">${esc(prompt || 'None')}</p>` +
+        `<div class="fieldhead"><span>Negative prompt</span></div><p class="block${negative ? '' : ' none'}">${esc(negative || 'None')}</p>` +
+        (Object.keys(params).length ? `<dl class="pigrid">${Object.entries(params).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : '');
+    }
+    if (res.length) {
+      const can = res.some(r => r.versionId || r.hash);
+      html += `<div class="fieldhead"><span>What it used</span>${can ? `<button class="mini" data-pact="find"${pRes === 'busy' ? ' disabled' : ''}>${pRes === 'busy' ? 'Looking…' : 'Find these on CivitAI'}</button>` : ''}</div><ul class="cvused">` +
+        res.map((r, i) => {
+          const a = Array.isArray(pRes) ? pRes[i] : null, name = esc(r.name || a?.name || (r.versionId ? `Version ${r.versionId}` : r.hash)), kind = KIND_LABEL[r.kind];
+          const state = !a ? (r.versionId || r.hash ? '' : '<span class="hint">no id or fingerprint: can’t be looked up</span>')
+            : a.error ? `<span class="hint">${esc(a.error)}</span>` : a.none ? `<span class="hint">${name}: not found on CivitAI</span>`
+            : a.installed ? `<span class="ok">${icon('check')}Installed ✓</span>` : `<span class="hint">Needs: ${esc(a.name)} (${kind}) · not installed</span><button class="ghost sm" data-popenm="${i}">Open</button>`;
+          return `<li><b>${a && !a.none && !a.error ? esc(a.name) + (a.version ? ' · ' + esc(a.version) : '') : name}</b><span class="tag">${kind}</span>${r.weight !== undefined && r.kind === 'lora' ? `<span class="hint">${esc(r.weight)}</span>` : ''}${state}</li>`;
+        }).join('') + '</ul>';
+    }
+    body.innerHTML = html; window.Zoom?.attach(body.querySelector('.cvstage'));
+  }
+  async function findRes() {
+    const res = picResources(pOpen?.meta), ask = res.map(r => r.versionId ? { versionId: r.versionId } : r.hash ? { hash: r.hash } : null), my = pOpen;
+    pRes = 'busy'; drawPicPanel();
+    try {
+      const out = (await api('/studio/civitai/resources', { method: 'POST', body: { items: ask.filter(Boolean) } })).items; let j = 0;
+      if (pOpen !== my) return;
+      pRes = ask.map(x => x ? out[j++] : null);
+    } catch (e) { if (pOpen === my) { pRes = null; toast(e.message, 'bad'); } }
+    if (pOpen === my) drawPicPanel();
+  }
+  // The picture's settings as Forge text, LoRA tags renamed to the files on this PC (when "Find these" was asked) → PNG Info's Use all
+  function usePic(only) {
+    const m = pOpen.meta, res = picResources(m);
+    const mine = Array.isArray(pRes) ? res.map((r, i) => r.kind === 'lora' && pRes[i]?.installedName ? { ...pRes[i], name: r.name || pRes[i].name, weight: r.weight } : null).filter(Boolean) : [];
+    const text = metaToInfotext({ ...m, prompt: fixLoraNames(m.prompt, mine) });
+    $('#cvpDlg').close(); window.PngInfo.useAll(text, only);
+  }
+  $('#cvpBody').addEventListener('click', e => {
+    const t = e.target, p = pOpen; if (!p) return;
+    if (t.closest('.cvstage') && hidden(p)) { revealed.add(p.url); drawPicPanel(); if (pics.length) drawPics(); return; }
+    const a = t.closest('[data-pact]')?.dataset.pact;
+    if (a === 'find') return findRes();
+    if (a === 'all' || a === 'prompt') return usePic(a === 'prompt');
+    const o = t.closest('[data-popenm]'); if (o && Array.isArray(pRes)) { const r = pRes[+o.dataset.popenm]; if (r?.modelId) openId(r.modelId, r.versionId); }
+  });
+
   fill();
+  (window.COMMANDS ||= []).push({ name: 'CivitAI pictures', hint: 'Pictures with their settings, to use in Create', keys: 'civitai feed images browse',
+    run: () => { if (!isPics()) { f.kind = 'pictures'; store.set('civitai', JSON.stringify(f)); fill(); if (started) load(true); } show('civitai'); } });
   window.Civitai = {
     keyState, updates, openId,
     shown() { // first visit: filters and the first page; afterward just keep what's there

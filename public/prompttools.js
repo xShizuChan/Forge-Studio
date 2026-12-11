@@ -108,6 +108,7 @@ function setup() {
     why('#loraWhy', clash.size && `Made for another model type than this checkpoint (${archLabel(base)}): ${[...clash].join(', ')}. Forge will most likely ignore ${clash.size > 1 ? 'them' : 'it'}.`);
     why('#styleWhy', style === 'tags' ? `This prompt reads like a tag list. ${archLabel(base || f.arch)} models follow full sentences better.`
       : style && `This prompt reads like sentences. ${ck.sub} models were trained on tags (1girl, long hair, …) and follow those better.`);
+    if (style && window.Helper?.ready()) $('#styleWhy').insertAdjacentHTML('beforeend', ` <button type="button" class="mini" data-aiconv="${style === 'tags' ? 'sentences' : 'tags'}">Convert to ${style === 'tags' ? 'sentences' : 'tags'}</button>`); // helper.js
   }
   el.addEventListener('pointerdown', e => { held = e.target.closest('input[type=range]'); });
   addEventListener('pointerup', () => { held = null; }, true); addEventListener('pointercancel', () => { held = null; }, true);

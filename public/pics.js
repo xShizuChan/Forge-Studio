@@ -150,7 +150,8 @@ function setup() {
     if (!stills.length) return toast('Select pictures first: clips can’t go into a dataset', 'bad');
     dsFiles = stills.map(h => ({ file: h.file, time: h.time }));
     const s = D.settings, base = String(s.saveFolder || '').replace(/\\[^\\]*\[.*$/, '').replace(/\\$/, ''); // the save folder up to its first [token]
-    dsParent = s.datasetFolder ? s.datasetFolder.replace(/\\[^\\]+$/, '') : base ? base + '\\LoRA datasets' : '';
+    // next to the save folder, not inside it: the save folder's scan would take the copies in as gallery pictures
+    dsParent = s.datasetFolder ? s.datasetFolder.replace(/\\[^\\]+$/, '') : base ? (base.includes('\\') ? base.replace(/\\[^\\]+$/, '') : base) + '\\LoRA datasets' : '';
     dsTyped = false; $('#dsTrigger').value = ''; $('#dsFolder').value = dsParent ? dsParent + '\\dataset' : '';
     const can = (forgeUp && lists.taggers?.length > 0) || stills.every(h => picTags.has(h.file));
     $('#dsTagger').checked = can; $('#dsTagger').disabled = !can; $('#dsInstall').hidden = can || !forgeUp || lists.taggers?.length > 0;

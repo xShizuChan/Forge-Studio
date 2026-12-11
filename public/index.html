@@ -195,6 +195,7 @@
           <button class="mini" id="savedBtn" title="Your saved prompts: save the one on screen, or load one"><svg class="i"><use href="#i-folder"/></svg>Saved</button>
           <button class="mini" id="recentBtn" popovertarget="recentPop" title="Prompts you generated with lately"><svg class="i"><use href="#i-last"/></svg>Recent</button>
           <button class="mini" id="syntaxBtn" popovertarget="syntaxPop" title="Prompt syntax: weights, random picks, BREAK… inserted where you are typing">Syntax</button>
+          <button class="mini" id="aiBtn" popovertarget="aiPop" hidden title="Prompt helper (AI on this PC): write a prompt from a few words, or rewrite yours as tags or sentences">Helper</button>
           <button class="mini" id="micBtn" hidden aria-pressed="false" title="Speak your prompt: your browser turns speech into text (it uses an online service)">Speak</button>
           <button class="mini" id="copyPrompt" title="Copy the prompt"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
         <textarea id="prompt" data-k="prompt" data-tint="prompt" data-tags rows="10" spellcheck="false" placeholder="Describe the picture…"></textarea>
@@ -206,6 +207,7 @@
         <div class="row between">
           <span class="row tight"><button class="ghost sm" id="loraBtn" title="Browse your LoRAs and insert one  ( L )"><svg class="i"><use href="#i-search"/></svg>Add a LoRA…</button>
             <button class="ghost sm" id="poseBtn" title="Pick poses, make a random pose slot, or copy a pose from a picture"><svg class="i"><use href="#i-pose"/></svg>Poses…</button>
+            <button class="ghost sm" id="surpriseBtn" title="A random pose, outfit, place and mood">Surprise me</button>
             <button class="ghost sm" id="styleCatBtn" title="Looks you can click into the prompt: artist tags, style words and LoRAs, each shown as a picture">Styles…</button></span>
         </div>
         <div class="fieldhead" data-tint="negative"><label for="negative">Negative prompt</label><span class="hint">things to keep out</span></div>
@@ -789,22 +791,24 @@
   <!-- CIVITAI (civitai.js): browse and download models into Forge's folders -->
   <section id="civitai" class="view" data-tint="civitai">
     <div class="cvtools">
-      <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="cvQuery" type="search" placeholder="Search CivitAI…" aria-label="Search CivitAI"></label>
-      <select id="cvType" aria-label="Type">
+      <div class="seg" id="cvKind" role="group" aria-label="Show"><button data-v="models" aria-pressed="true">Models</button><button data-v="pictures" aria-pressed="false" title="Pictures people posted, with the settings they shared">Pictures</button></div>
+      <label class="search cvmodelonly"><svg class="i"><use href="#i-search"/></svg><input id="cvQuery" type="search" placeholder="Search CivitAI…" aria-label="Search CivitAI"></label>
+      <select id="cvType" class="cvmodelonly" aria-label="Type">
         <option value="">All types</option><option value="Checkpoint">Checkpoint</option><option value="LORA,LoCon,DoRA">LoRA</option>
         <option value="TextualInversion">Embedding</option><option value="VAE">VAE</option><option value="Controlnet">ControlNet</option><option value="Upscaler">Upscaler</option><option value="Wildcards">Wildcards</option>
       </select>
       <!-- base models: several can be selected (civitai.js); the selected ones show as chips below -->
-      <button class="cvpick" id="cvBaseBtn" popovertarget="cvBasePop" aria-haspopup="true" title="Select one or more base models"><span>Any base model</span><svg class="i"><use href="#i-down"/></svg></button>
-      <select id="cvSort" aria-label="Sort"><option value="Hot" title="What is popular on CivitAI right now">Hot</option><option>Highest Rated</option><option>Most Downloaded</option><option>Newest</option><option>Most Liked</option></select>
+      <button class="cvpick cvmodelonly" id="cvBaseBtn" popovertarget="cvBasePop" aria-haspopup="true" title="Select one or more base models"><span>Any base model</span><svg class="i"><use href="#i-down"/></svg></button>
+      <select id="cvSort" class="cvmodelonly" aria-label="Sort"><option value="Hot" title="What is popular on CivitAI right now">Hot</option><option>Highest Rated</option><option>Most Downloaded</option><option>Newest</option><option>Most Liked</option></select>
+      <select id="cvPicSort" aria-label="Sort pictures" hidden><option>Most Reactions</option><option>Most Comments</option><option>Newest</option></select>
       <select id="cvPeriod" aria-label="Published" title="When it was published: CivitAI's own date filter"><option value="AllTime">All time</option><option value="Year">This year</option><option value="Month">This month</option><option value="Week">This week</option><option value="Day">Today</option></select>
-      <select id="cvAvail" aria-label="Cost" title="Early access and paid versions need Buzz on CivitAI. Early access turns free later"><option value="">Free and paid</option><option value="free">Free only</option><option value="early">Early access only</option></select>
+      <select id="cvAvail" class="cvmodelonly" aria-label="Cost" title="Early access and paid versions need Buzz on CivitAI. Early access turns free later"><option value="">Free and paid</option><option value="free">Free only</option><option value="early">Early access only</option></select>
       <select id="cvCkpt" aria-label="Checkpoint kind" hidden><option value="">Trained and merges</option><option value="Trained">Trained</option><option value="Merge">Merges</option></select>
-      <select id="cvLic" aria-label="License" title="What the maker allows (filtered in Studio, so pages can be shorter)"><option value="">Any license</option><option value="images">Can sell pictures</option><option value="sell">Can sell or rent the model</option><option value="nocredit">No credit needed</option><option value="merge">Merges allowed</option></select>
+      <select id="cvLic" class="cvmodelonly" aria-label="License" title="What the maker allows (filtered in Studio, so pages can be shorter)"><option value="">Any license</option><option value="images">Can sell pictures</option><option value="sell">Can sell or rent the model</option><option value="nocredit">No credit needed</option><option value="merge">Merges allowed</option></select>
       <div class="seg" id="cvNsfw" title="SFW: no mature pictures. NSFW: everything, blurred until you click"><button data-v="sfw">SFW</button><button data-v="all">NSFW</button></div>
       <label class="cvblur" id="cvBlurRow" title="On: mature pictures stay blurred until you click them. Off: they are shown as they are. Saved in Settings." hidden>Blur mature previews<input type="checkbox" class="switch" id="cvBlur" checked></label>
     </div>
-    <div class="chips cvbasechips" id="cvBaseChips"></div>
+    <div class="chips cvbasechips cvmodelonly" id="cvBaseChips"></div>
     <div class="card cvbasepop" id="cvBasePop" popover data-tint="civitai">
       <div class="row between"><b>Base models</b><button class="mini" id="cvBaseAny" title="Clear all: any base model">Any</button></div>
       <div class="checks" id="cvBaseList"></div>
@@ -876,6 +880,16 @@
         <label class="switchrow"><span><b>Show what a tag means in the suggestion list</b><span class="hint">Asks Danbooru about the tag you are looking at. Off: nothing is asked.</span></span><input type="checkbox" class="switch" id="sTagWiki"></label>
         <label class="switchrow"><span><b>Suggest tags from my prompt</b><span class="hint">Tags that often go with the last ones you typed, as chips under the prompt; click one to add it. Asks Danbooru (danbooru.donmai.us) about those tags as you type, which is why it is off until you switch it on.</span></span><input type="checkbox" class="switch" id="sSuggest"></label>
         <label class="switchrow"><span><b>Warn when something doesn't fit the model</b><span class="hint">A LoRA made for another model type, or a tag list on a model that reads sentences. A note only: nothing is blocked.</span></span><input type="checkbox" class="switch" id="sFit" checked></label>
+      </details>
+      <details class="card narrow sset" data-tint="prompt" data-sec="s-helper" data-shut>
+        <summary><h2>Prompt helper (AI on this PC)</h2></summary>
+        <p class="hint">Turns a few words into a full prompt, and rewrites a prompt between tags and sentences. It runs on your own PC through Ollama, a free program for AI text models. Nothing is sent to the internet. Without it, Studio works exactly as before.</p>
+        <p class="hint" id="sAiState" aria-live="polite"></p>
+        <div class="row" id="sAiActs"></div>
+        <div id="sAiJob" hidden><div class="cvbar"><i></i></div><div class="row between"><span class="hint" id="sAiJobText"></span><button class="ghost sm danger" type="button" id="sAiStop">Stop</button></div></div>
+        <div id="sAiModelRow" hidden><label class="lbl" for="sAiModel">Model the helper uses</label><select id="sAiModel"></select>
+          <p class="hint">Every model in Ollama is listed, also ones you added yourself. The suggested ones are uncensored, so they write adult prompts too.</p></div>
+        <label class="switchrow"><span><b>Surprise me uses the prompt helper</b><span class="hint">The helper words the random pose, outfit, place and mood as one scene. Without an answer in 20 seconds, the plain mix goes in.</span></span><input type="checkbox" class="switch" id="sAiSurprise" checked></label>
       </details>
       <details class="card narrow sset" data-sec="s-notify" open>
         <summary><h2>Notifications</h2></summary>
@@ -1429,6 +1443,13 @@
 <div class="card libmenu recentpop" id="recentPop" popover data-tint="prompt" aria-label="Recent prompts"></div>
 <!-- explain.js: prompt syntax to insert, and the "?" explainer for one setting -->
 <div class="card libmenu syntaxpop" id="syntaxPop" popover data-tint="prompt" aria-label="Prompt syntax"></div>
+<!-- the prompt helper (helper.js): a few words → a prompt, or the prompt rewritten as tags or sentences, by Ollama on this PC -->
+<div class="card libmenu upmenu aipop" id="aiPop" popover data-tint="prompt" aria-label="Prompt helper">
+  <div class="row between"><h3>Prompt helper</h3><div class="seg" id="aiStyle" role="group" aria-label="Write as"><button type="button" data-v="tags" aria-pressed="false">Tags</button><button type="button" data-v="sentences" aria-pressed="false">Sentences</button></div></div>
+  <textarea id="aiIdea" rows="3" maxlength="1000" spellcheck="false" placeholder="A few words: who, where, doing what" aria-label="Your idea"></textarea>
+  <p class="hint" id="aiNote" aria-live="polite"></p>
+  <div class="row tight"><button class="primary sm" type="button" id="aiWrite">Write a prompt</button><button class="ghost sm" type="button" id="aiConvert">Convert my prompt</button><button class="ghost sm" type="button" id="aiCancel">Cancel</button></div>
+</div>
 <div class="card libmenu whypop" id="whyPop" popover aria-label="What this setting does"></div>
 <div class="card libmenu tagpop" id="tagPop" popover="manual" role="listbox" data-tint="prompt" aria-label="Tag suggestions"></div>
 
@@ -1628,6 +1649,14 @@
   <div class="sheetbody" id="cvdBody"></div>
 </dialog>
 
+<!-- CivitAI picture details (civitai.js): the picture, its settings and what it used -->
+<dialog id="cvpDlg" class="drawer" aria-label="Picture details" data-tint="civitai">
+  <div class="sheethead"><div class="cvdtitle"><b id="cvpName"></b><span class="hint">from CivitAI</span></div>
+    <a class="mini" id="cvpLink" target="_blank" rel="noopener noreferrer">Open on CivitAI</a>
+    <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody" id="cvpBody"></div>
+</dialog>
+
 <!-- Gallery: right-click (or long-press) a picture → everything you can do with it (app.js galMenu) -->
 <div class="card libmenu galmenu" id="galMenu" popover data-tint="gallery" aria-label="Picture actions"></div>
 
@@ -1680,6 +1709,8 @@
 <script type="module" src="zoom.js"></script>
 <script type="module" src="sets.js"></script>
 <script type="module" src="pics.js"></script>
+<script type="module" src="helper.js"></script>
+<script type="module" src="surprise.js"></script>
 <script type="module" src="cmdk.js"></script>
 </body>
 </html>

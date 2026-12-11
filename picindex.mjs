@@ -13,6 +13,7 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
 const no = (msg, code = 400) => Object.assign(new Error(msg), { code });
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const TAG_MAX = 20 * 2 ** 20, HEX16 = /^[0-9a-f]{16}$/;
+export const TAG_WAIT = { ms: 180e3 }; // how long one tagger answer may take (test.mjs makes it short)
 const hashFile = f => new Promise((ok, bad) => { const h = crypto.createHash('sha256'); fs.createReadStream(f).on('error', bad).on('data', d => h.update(d)).on('end', () => ok(h.digest('hex'))); });
 
 // file: the index file. history(): the gallery (newest first). busy(): a picture is being made or a model file renamed.
@@ -48,31 +49,43 @@ export function setup({ file, forge, forgeUp, busy, history, entryOf, incognito,
     if (tagger && Date.now() - tagger.at < 300e3) return tagger.model;
     let models = [];
     try { const r = await forge('GET', '/tagger/v1/interrogators'); models = Array.isArray(r?.models) ? r.models.filter(m => typeof m === 'string') : []; }
-    catch (e) { if (/^Can't reach Forge/.test(e.message)) throw e; } // Forge answered with an error: no tagger
+    catch (e) { if (/^Can't reach Forge/.test(e.message)) throw e; return ''; } // Forge answered with an error: no tagger now; not kept (Forge opens its port before the tagger's API is ready)
     tagger = { at: Date.now(), model: pickTagger(models) };
     return tagger.model;
   }
-  async function tagFile(f) { // its tags, surest first, as "tag, tag"
+  // A request that gives up after ms, or as soon as stopped() says so (the dataset's Stop). The request itself runs out in Forge.
+  const timed = (p, ms, stopped = () => false) => new Promise((ok, fail) => {
+    const end = () => { clearInterval(poll); clearTimeout(to); };
+    const poll = setInterval(() => { if (stopped()) { end(); fail(no('Stopped', 409)); } }, 500), to = setTimeout(() => { end(); fail(new Error('The tagger did not answer in time')); }, ms);
+    p.then(v => { end(); ok(v); }, e => { end(); fail(e); });
+  });
+  async function tagFile(f, stopped) { // its tags, surest first, as "tag, tag"
     if (fs.statSync(f).size > TAG_MAX) throw no('That picture is too big for the tagger: 20 MB at most', 413);
     const model = await taggerModel(); if (!model) throw no('Needs the WD14 Tagger extension', 409);
     const image = `data:${MIME[path.extname(f).toLowerCase()] || 'image/png'};base64,` + fs.readFileSync(f).toString('base64');
-    return tagList((await forge('POST', '/tagger/v1/interrogate', { image, model, threshold: 0.35 }))?.caption).join(', ');
+    // 3 minutes: the first time, Forge downloads the tagger's model
+    return tagList((await timed(forge('POST', '/tagger/v1/interrogate', { image, model, threshold: 0.35 }), TAG_WAIT.ms, stopped))?.caption).join(', ');
   }
 
   // ---------- the background run: one picture at a time, newest first, only while Forge is idle ----------
   let run = null, rest = 0, fails = 0;
-  const bad = new Set(); // files the tagger failed on in this run of Studio: not asked again until a rest
+  const bad = new Set(); // files Forge's tagger failed on: not asked again until a rest
+  const skip = new Set(); // files Studio itself can't send (too big, unreadable): not asked again in this run of Studio
+  // Studio's own refusals (too big) and file errors (ENOENT, EBUSY…) are about the file, not about Forge
+  const studioSide = e => e.code === 413 || typeof e.code === 'string';
   const want = () => settings().autoTag === true && !incognito();
   const canAsk = async () => want() && !busy() && await forgeUp() && !!await taggerModel();
   async function work() {
     for (const h of listed()) {
-      const f = stillOf(h), k = typeof f === 'string' && f.toLowerCase(); if (!k || bad.has(k)) continue;
+      const f = stillOf(h), k = typeof f === 'string' && f.toLowerCase(); if (!k || bad.has(k) || skip.has(k)) continue;
       const r = rowOf(f, h.time); if (!r || typeof r.tags === 'string') continue;
       if (!await canAsk()) return; // a picture started, Forge went, incognito or the switch went off: the next tick goes on
       try { r.tags = await tagFile(f); dirty(); fails = 0; }
       catch (e) {
-        bad.add(k); console.warn('Picture search: the tagger could not look at', path.basename(f) + ':', e.message);
-        if (++fails >= 3) { rest = Date.now() + 300e3; fails = 0; bad.clear(); return; } // three in a row: 5 minutes of rest
+        console.warn('Picture search: the tagger could not look at', path.basename(f) + ':', e.message);
+        if (studioSide(e)) { skip.add(k); continue; }
+        bad.add(k);
+        if (++fails >= 3) { rest = Date.now() + 300e3; fails = 0; bad.clear(); return; } // Forge failed three in a row: 5 minutes of rest
       }
       await sleep(250);
     }
@@ -95,9 +108,18 @@ export function setup({ file, forge, forgeUp, busy, history, entryOf, incognito,
   }
 
   // ---------- duplicates: exact copies (same bytes) on the server; look-alike fingerprints come from the page ----------
+  // Each file is read again here (a kept hash is used only while size and time still match), and counted once: two gallery entries
+  // for the same file (a name that was overwritten) or two names for the same file on disk (a hard link) are one file, not copies.
   async function exact() {
-    const bySize = new Map();
-    for (const h of listed()) { const r = rowOf(h.file, h.time); if (r) { if (!bySize.has(r.size)) bySize.set(r.size, []); bySize.get(r.size).push([h, r]); } }
+    const bySize = new Map(), files = load().files, once = new Set();
+    for (const h of listed()) {
+      if (typeof h.file !== 'string') continue;
+      let st, id; try { st = fs.statSync(h.file); const b = fs.statSync(h.file, { bigint: true }); id = b.ino ? `${b.dev}:${b.ino}` : path.resolve(h.file).toLowerCase(); } catch { continue; }
+      if (once.has(id)) continue; once.add(id);
+      const k = h.file.toLowerCase(); let r = files[k];
+      if (!r || r.size !== st.size || r.mtime !== st.mtimeMs) { r = files[k] = { size: st.size, mtime: st.mtimeMs }; seen.delete(k); dirty(); }
+      if (!bySize.has(r.size)) bySize.set(r.size, []); bySize.get(r.size).push([h, r]);
+    }
     const groups = [];
     for (const list of bySize.values()) {
       if (list.length < 2) continue;
@@ -150,13 +172,13 @@ export function setup({ file, forge, forgeUp, busy, history, entryOf, incognito,
         if (!tags && useTagger) {
           while (busy() && !job.stop) await sleep(1000); // never while a picture is being made
           if (job.stop) break;
-          try { if (await forgeUp() && await taggerModel()) { const t = await tagFile(h.file); tags = t ? t.split(', ') : []; if (r) { r.tags = t; dirty(); } } else useTagger = false; }
-          catch (e) { console.warn('Dataset: the tagger could not look at', path.basename(h.file) + ':', e.message); }
+          try { if (await forgeUp() && await taggerModel()) { const t = await tagFile(h.file, () => job.stop); tags = t ? t.split(', ') : []; if (r) { r.tags = t; dirty(); } } else useTagger = false; }
+          catch (e) { if (job.stop) break; console.warn('Dataset: the tagger could not look at', path.basename(h.file) + ':', e.message); }
         }
         tags ||= promptStyle(h.prompt) === 'tags' ? promptAsTags(h.prompt) : []; // no tagger: the prompt's own tags, or the trigger alone
         const name = String(job.images + 1).padStart(3, '0');
         fs.copyFileSync(h.file, path.join(job.folder, name + path.extname(h.file).toLowerCase()), fs.constants.COPYFILE_EXCL);
-        fs.writeFileSync(path.join(job.folder, name + '.txt'), captionOf(tags, opt));
+        fs.writeFileSync(path.join(job.folder, name + '.txt'), captionOf(tags, opt), { flag: 'wx' }); // never over a file that is there
         job.images++; job.done++;
       }
     } catch (e) { job.error = e.message; console.error('Dataset:', e.message); } // a full disk: what was copied stays

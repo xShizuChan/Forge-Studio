@@ -22,16 +22,17 @@ export function nineSeeds(seed, rand = Math.random) {
 // type, sampler, scheduler, steps, CFG and shift from the type's saved defaults (never its size or checkpoint); then what was
 // remembered for that checkpoint (modelnotes.js) on top. arch: the checkpoint's type; f.arch: the form's.
 // Text encoder / VAE: the checkpoint's own (its .json's vae_te, as Browse uses), else the type's saved ones when there are any,
-// else the form's (same type only). null: a type that needs them has none, so its picture can't be made.
+// and for another type always (even an empty list: the form's belong to the form's type and are never sent with it); the form's
+// only for the same type. null: a type that needs them has none, so its picture can't be made.
 const OTHER_TYPE = ['sampler', 'scheduler', 'steps', 'cfg', 'shift'], MEMORY = ['sampler', 'scheduler', 'steps', 'cfg', 'shift', 'clipSkip'];
 export const NEEDS_PARTS = ['anima', 'qwen', 'qwen21', 'zit', 'lumina', 'klein']; // checkpoints of these types hold no text encoder or VAE
 export function shootoutForm(f, ckpt, arch, defaults = {}, memory, own = []) {
   const out = { checkpoint: ckpt }, other = !!arch && arch !== f.arch, mine = Array.isArray(own) ? own.filter(Boolean) : [];
   if (other) { out.arch = arch; for (const k of OTHER_TYPE) if (defaults?.[k] !== undefined) out[k] = defaults[k]; }
   if (mine.length) out.modules = mine;
-  else if (other && defaults?.modules?.length) out.modules = defaults.modules;
+  else if (other) out.modules = Array.isArray(defaults?.modules) ? defaults.modules.filter(Boolean) : [];
   for (const k of MEMORY) if (memory?.[k] !== undefined && memory[k] !== null && memory[k] !== '') out[k] = memory[k];
-  const mods = out.modules || (other ? [] : f.modules || []);
+  const mods = out.modules || f.modules || [];
   return NEEDS_PARTS.includes(arch || f.arch) && !mods.length ? null : out;
 }
 

@@ -410,6 +410,10 @@ span.row { margin-top: 0; }
 .upmenu .seg { display: flex; }
 .libmenu.upmenu .seg button { flex: 1; width: auto; justify-content: center; padding: 5px 8px; }
 .libmenu.upmenu .primary { justify-content: center; background: var(--cta); color: var(--cta-text); }
+.aipop { width: 380px; max-width: min(380px, calc(100vw - 16px)); }
+.libmenu.aipop .row button { width: auto; justify-content: center; }
+.libmenu.aipop .seg button { width: auto; padding: 4px 10px; }
+.aipop textarea { width: 100%; resize: vertical; }
 .recentpop { width: 400px; max-width: min(400px, calc(100vw - 16px)); }
 .recentpop button:not(.danger) { flex-direction: column; align-items: flex-start; gap: 1px; }
 .recentpop .rtext { overflow-wrap: anywhere; }
@@ -1126,6 +1130,9 @@ button.chip:hover { border-color: var(--accent); background: var(--soft); }
 .cvjob .row { margin: 0; flex-wrap: nowrap; }
 .cvjob b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .cvjob .icon { width: 28px; height: 28px; }
+.cvused { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cvused li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.cvused li > b { overflow-wrap: anywhere; }
 .cvbar { height: 5px; border-radius: 99px; background: var(--field); overflow: hidden; margin: 4px 0; }
 .cvbar i { display: block; height: 100%; background: var(--busy); transition: width .5s ease; }
 .cvjob.done .cvbar i { background: var(--ok); }

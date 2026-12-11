@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES } from './public/emote.js';
@@ -39,7 +39,12 @@ import { autoScripts, argKind, autoArgs, slugOf, compat, worksWith } from './pub
 import { pictureStats, brokenLook, shrink } from './public/corrupt.js';
 import { makeCull } from './public/cull.js';
 import { tagList, captionOf, promptAsTags, jaccard, similarTo, dhash, hamming, nearGroups, keeper, pickTagger } from './public/picmath.js';
-import { setup as picsSetup } from './picindex.mjs';
+import { setup as picsSetup, TAG_WAIT } from './picindex.mjs';
+import { setup as ollamaSetup, modelOk, cleanAnswer, slotsKept, ollamaPrompt, MODELS } from './ollama.mjs';
+import { helperStyle, protect, restore } from './public/helper.js';
+import { surprise, swapSurprise, OUTFITS, SCENES, LOOKS } from './public/surprise.js';
+import { metaToInfotext, picResources, fixLoraNames } from './public/civitai.js';
+import { nsfwNum, slimPic } from './civitai.mjs';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
 assert.equal(fillTokens('[date] [time] [seed]', t), '2026-11-29 09-05-07 42');
@@ -1344,7 +1349,11 @@ console.log('ok');
   const animaForm = { arch: 'anima', checkpoint: 'a.safetensors', modules: ['ae.safetensors', 'qwen.safetensors'] };
   assert.deepEqual(shootoutForm(animaForm, 'b.safetensors', 'anima', {}), { checkpoint: 'b.safetensors' }); // same type: the form's own stay
   assert.equal(shootoutForm({ ...animaForm, modules: [] }, 'b.safetensors', 'anima', {}), null);
-  assert.ok(!('modules' in shootoutForm(form, 'z.safetensors', 'flux', { modules: [] }))); // not one that must have them: an empty list is never written
+  // batch 4 review fix: another type never takes the form's text encoder / VAE: its saved ones, even none
+  assert.deepEqual(shootoutForm(form, 'z.safetensors', 'flux', { modules: [] }).modules, []);
+  assert.deepEqual(shootoutForm(form, 'z.safetensors', 'flux', {}).modules, []);
+  assert.deepEqual(shootoutForm({ ...form, modules: ['ae.safetensors', 'qwen.safetensors'] }, 'z.safetensors', 'flux', {}).modules, []);
+  assert.equal(shootoutForm({ ...form, modules: ['ae.safetensors', 'qwen.safetensors'] }, 'anima.safetensors', 'anima', {}), null); // the form's are an SDXL form's: refused
   // LoRA previews: the tag at its weight, six trigger words at most, then the test prompt
   assert.equal(previewPrompt('mika', 0.8, 'mika, pink hair', '1girl'), '<lora:mika:0.8>, mika, pink hair, 1girl');
   assert.equal(previewPrompt('mika', 1, 'a, b\nc, d, e, f, g, h', ' 1girl, '), '<lora:mika:1>, a, b, c, d, e, f, 1girl');
@@ -1448,4 +1457,140 @@ console.log('ok');
     assert.equal(fs.readFileSync(path.join(ds2, '001.txt'), 'utf8'), 'mika, 1girl, smile, outdoors, blue sky, cloud');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   console.log('batch 4 ok');
+}
+{ // batch 4 review fixes: exact copies by real file, the tagger's rests and waits, dataset folders, Discord's metadata check
+  const seg = (m, body) => { const b = Buffer.alloc(4 + body.length); b[0] = 0xff; b[1] = m; b.writeUInt16BE(body.length + 2, 2); Buffer.from(body).copy(b, 4); return b; };
+  const jpg = (...mid) => Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xe0, 'JFIF\0xx'), ...mid, seg(0xda, 'sos'), Buffer.from([1, 2, 0xff, 0, 3, 0xff, 0xd0, 4]), Buffer.from([0xff, 0xd9])]);
+  assert.equal(metaLeft(jpg(), 'jpg'), false);
+  assert.equal(metaLeft(Buffer.concat([jpg(), Buffer.from('prompt')]), 'jpg'), true); // text after the end
+  assert.equal(metaLeft(jpg().subarray(0, -2), 'jpg'), true); // no end marker
+  assert.equal(metaLeft(jpg(seg(0xe1, 'Exif\0\0prompt')), 'jpg'), true);
+  const j2 = jpg(), at = j2.length - 2; // a comment after the first scan (progressive JPEGs have segments there)
+  assert.equal(metaLeft(Buffer.concat([j2.subarray(0, at), seg(0xfe, 'a prompt'), j2.subarray(at)]), 'jpg'), true);
+  assert.equal(metaLeft(Buffer.concat([j2.subarray(0, at), seg(0xc4, 'huff'), seg(0xda, 'sos'), Buffer.from([7]), j2.subarray(at)]), 'jpg'), false);
+  const chunk = (id, n) => { const b = Buffer.alloc(8 + n + (n & 1)); b.write(id, 0, 'latin1'); b.writeUInt32LE(n, 4); return b; };
+  const webp = (...cs) => { const body = Buffer.concat([Buffer.from('WEBP'), ...cs]), h = Buffer.alloc(8); h.write('RIFF'); h.writeUInt32LE(body.length, 4); return Buffer.concat([h, body]); };
+  assert.equal(metaLeft(webp(chunk('VP8X', 10), chunk('ICCP', 3), chunk('VP8 ', 5)), 'webp'), false);
+  assert.equal(metaLeft(webp(chunk('VP8 ', 4), chunk('EXIF', 4)), 'webp'), true);
+  assert.equal(metaLeft(webp(chunk('VP8 ', 4), chunk('ABCD', 4)), 'webp'), true); // an unknown chunk counts
+  const bad = webp(chunk('VP8 ', 4)); bad.writeUInt32LE(99, 16); assert.equal(metaLeft(bad, 'webp'), true); // a length past the end
+  assert.equal(metaLeft(Buffer.concat([webp(chunk('VP8 ', 4)), Buffer.from('x')]), 'webp'), true); // bytes after the RIFF
+  const dirent = n => ({ name: n, isFile: () => true });
+  assert.equal(datasetDir(['001.png', '001.txt', 'notes.md'].map(dirent)), true); assert.equal(datasetDir(['001.PNG', '001.TXT'].map(dirent)), true);
+  assert.equal(datasetDir(['a.png', 'b.txt', 'readme.txt'].map(dirent)), false); assert.equal(datasetDir([]), false);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-b4r-'));
+  try {
+    const pic = path.join(dir, 'p1.png'), cp = path.join(dir, 'p1 copy.png'), hl = path.join(dir, 'p1 link.png'), file = path.join(dir, 'picture-index.json');
+    fs.writeFileSync(pic, 'same bytes'); fs.copyFileSync(pic, cp); fs.linkSync(pic, hl);
+    const hist = [{ file: pic, time: 't1' }, { file: pic, time: 't2' }, { file: hl, time: 't3' }, { file: cp, time: 't4' }]; // t2: the same file again (a name overwritten)
+    let failList = 1, hang = false; const sent = [], st = { autoTag: false };
+    const forge = async (m, p) => { sent.push(p);
+      if (p === '/tagger/v1/interrogators') { if (failList-- > 0) throw new Error('Forge 404: not ready'); return { models: ['wd-vit-tagger-v3'] }; }
+      if (hang) return new Promise(() => {}); return { caption: { tag: { '1girl': .9 } } }; };
+    const r = picsSetup({ file, forge, forgeUp: async () => true, busy: () => false, history: () => hist, entryOf: (f, t) => hist.find(h => h.file === f && h.time === t),
+      incognito: () => false, settings: () => st, exportDir: f => f, keepFolder: () => {} });
+    const call = (m, p, body) => r(new URL('http://x/studio/pics/' + p), { method: m }, body ? JSON.stringify(body) : '');
+    assert.deepEqual(await call('POST', 'exact', {}), { groups: [[{ file: pic, time: 't1' }, { file: cp, time: 't4' }]] }); // one entry per real file: t2 and the hard link are the same file
+    fs.writeFileSync(cp, 'other byte'); // same size, new bytes, changed after it was hashed
+    assert.deepEqual(await call('POST', 'exact', {}), { groups: [] });
+    // a failed tagger list is not kept: asked again next time
+    assert.equal((await call('GET', 'tags')).tagger, false); assert.equal((await call('GET', 'tags')).tagger, true);
+    hang = true; TAG_WAIT.ms = 60; // a tagger that never answers gives up
+    await assert.rejects(call('POST', 'tag', { file: pic, time: 't1' }), /did not answer in time/);
+    hang = false; TAG_WAIT.ms = 180e3;
+    // pictures too big for the tagger are skipped for good and never make the run rest: the small one after them still gets its tags
+    const big = [1, 2, 3].map(i => path.join(dir, `big${i}.png`)); for (const f of big) { fs.writeFileSync(f, ''); fs.truncateSync(f, 21 * 2 ** 20); }
+    hist.length = 0; hist.push(...big.map((f, i) => ({ file: f, time: 'b' + i })), { file: cp, time: 't4' });
+    st.autoTag = true; sent.length = 0;
+    for (let i = 0; i < 60 && !(await call('GET', 'tags')).tags[cp]; i++) await new Promise(ok => setTimeout(ok, 50));
+    assert.equal((await call('GET', 'tags')).tags[cp], '1girl'); assert.equal(sent.filter(p => p === '/tagger/v1/interrogate').length, 1);
+    st.autoTag = false; r.flush();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  console.log('batch 4 review ok');
+}
+{ // batch 5: the prompt helper (Ollama), Surprise me, the CivitAI picture feed
+  assert.equal(helperStyle('xl'), 'tags'); assert.equal(helperStyle('sd'), 'tags'); assert.equal(helperStyle('anima'), 'sentences'); assert.equal(helperStyle('krea'), 'sentences'); assert.equal(helperStyle(''), 'sentences');
+  assert.ok(modelOk('gemma3:4b') && MODELS.every(modelOk)); for (const bad of ['a b', 'x;y', '--flag', '', 'a'.repeat(70), null]) assert.equal(modelOk(bad), false);
+  const pr = protect('<lora:mika:0.8>, 1girl, smile, <lora:style one:1>, outdoors');
+  assert.deepEqual(pr, { text: '1girl, smile, outdoors', loras: ['<lora:mika:0.8>', '<lora:style one:1>'] });
+  assert.equal(restore(pr.text, pr.loras), '1girl, smile, outdoors, <lora:mika:0.8>, <lora:style one:1>');
+  assert.equal(restore('A girl smiles.', ['<lora:a:1>']), 'A girl smiles. <lora:a:1>'); assert.equal(restore('x', []), 'x'); assert.deepEqual(protect(''), { text: '', loras: [] });
+  assert.equal(cleanAnswer('<think>x</think>"1girl, Long_Hair, smile, 1girl"', 'tags'), '1girl, long hair, smile');
+  assert.equal(cleanAnswer('Here is your prompt:\n```\n1girl, ^_^, o_o, {red dress, hat|blue dress}, __Outfits__, a b c d e f g\n```', 'tags'), '1girl, ^_^, o_o, {red dress, hat|blue dress}, __Outfits__');
+  assert.equal(cleanAnswer('- 1girl\n- smile.', 'tags'), '1girl, smile'); assert.equal(cleanAnswer('<think>only thinking', 'tags'), ''); assert.equal(cleanAnswer('', 'sentences'), '');
+  assert.equal(cleanAnswer('Sure, here it is:\n"A girl stands in the rain.\n\nShe smiles."', 'sentences'), 'A girl stands in the rain. She smiles.');
+  assert.ok(cleanAnswer('Word. '.repeat(400), 'sentences').length <= 1200); assert.equal(cleanAnswer(', , ,', 'tags'), '');
+  assert.equal(cleanAnswer(Array.from({ length: 50 }, (_, i) => 't' + i).join(', '), 'tags').split(', ').length, 40);
+  assert.equal(slotsKept('a {b|c}, __hair__', 'x {b|c} __hair__'), true); assert.equal(slotsKept('a {b|c}', 'a b'), false); assert.equal(slotsKept('plain', ''), true);
+  assert.match(ollamaPrompt('convert', 'tags', 'x').system, /Keep anything inside \{ \}/); assert.equal(ollamaPrompt('convert', 'tags', 'x').prompt, 'x');
+  assert.match(ollamaPrompt('idea', 'sentences', 'a girl').system, /plain English/); assert.match(ollamaPrompt('idea', 'sentences', 'a girl').prompt, /a girl$/);
+  assert.match(ollamaPrompt('surprise', 'tags', 'Start: 1girl').system, /Do not repeat the start/);
+  // the routes, with fetch stubbed: no ollama.exe → nothing is asked; a running one → the answer cleaned, the model unloaded at once
+  const realFetch = globalThis.fetch, asked = [], tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-b5-')), realPath = process.env.PATH;
+  let tags = { models: [{ name: 'huihui_ai/qwen2.5-abliterate:7b-instruct' }, { name: 'other:1b' }] };
+  globalThis.fetch = async (u, o = {}) => { asked.push([String(u).replace('http://127.0.0.1:11434', ''), o.body ? JSON.parse(o.body) : null]);
+    const p = String(u).replace('http://127.0.0.1:11434', ''), json = j => ({ ok: true, status: 200, json: async () => j });
+    if (p === '/api/tags') return json(tags); if (p === '/api/generate') return json({ response: '"1girl, Long_Hair, smile"\n' }); return { ok: false, status: 404, json: async () => ({ error: 'nope' }) }; };
+  try {
+    process.env.PATH = tmp; const set = { helperModel: 'other:1b' };
+    const r = ollamaSetup({ settings: () => set, localAppData: tmp }), call = (m, p, b) => r(new URL('http://x/studio/ollama' + p), { method: m }, b ? JSON.stringify(b) : '');
+    const s0 = await call('GET', ''); assert.equal(s0.exe, false); assert.equal(s0.up, false); assert.equal(asked.length, 0);
+    await assert.rejects(call('POST', '/pull', { model: '--flag' }), e => e.code === 400);
+    await assert.rejects(call('POST', '/start', {}), e => e.code === 409 && /not installed/.test(e.message));
+    fs.mkdirSync(path.join(tmp, 'Programs', 'Ollama'), { recursive: true }); fs.writeFileSync(path.join(tmp, 'Programs', 'Ollama', 'ollama.exe'), '');
+    const s1 = await call('GET', '?fresh=1'); assert.equal(s1.exe, true); assert.equal(s1.up, true); assert.equal(s1.models.length, 2); assert.equal(s1.winget, false);
+    await assert.rejects(call('POST', '/install', {}), e => e.code === 409);
+    const a = await call('POST', '/ask', { task: 'idea', style: 'tags', text: 'a girl' });
+    assert.equal(a.text, '1girl, long hair, smile'); assert.equal(a.model, 'other:1b');
+    const gen = asked.find(x => x[0] === '/api/generate')[1]; assert.equal(gen.keep_alive, 0); assert.equal(gen.stream, false); assert.equal(gen.model, 'other:1b');
+    set.helperModel = 'gone:1b'; await call('POST', '/ask', { task: 'convert', style: 'sentences', text: 'x' }); assert.equal(asked.at(-1)[1].model, 'huihui_ai/qwen2.5-abliterate:7b-instruct'); // not installed: the first one
+    await assert.rejects(call('POST', '/ask', { task: 'nope', style: 'tags', text: 'x' }), e => e.code === 400);
+    await assert.rejects(call('POST', '/ask', { task: 'idea', style: 'tags', text: 'x'.repeat(4001) }), e => e.code === 413);
+    tags = { models: [] }; await assert.rejects(call('POST', '/ask', { task: 'idea', style: 'tags', text: 'x' }), e => e.code === 409 && /no model yet/.test(e.message));
+    assert.ok(asked.every(([p]) => p.startsWith('/api/')));
+  } finally { globalThis.fetch = realFetch; process.env.PATH = realPath; fs.rmSync(tmp, { recursive: true, force: true }); }
+  // Surprise me: fixed picks for a fixed rand, never the adult group, swapped not stacked
+  let n = 0; const seq = () => [0, 0.5, 0.99, 0.25][n++ % 4];
+  const s1 = surprise(seq, 'tags'); n = 0; assert.deepEqual(surprise(seq, 'tags'), s1);
+  assert.deepEqual(s1.kinds, ['Pose', 'Outfit', 'Place', 'Mood']); assert.equal(s1.parts[1], OUTFITS[15].tags); assert.equal(s1.parts[2], SCENES[29].tags); assert.equal(s1.parts[3], LOOKS[3].tags);
+  n = 0; assert.equal(surprise(seq, 'text').parts[1], OUTFITS[15].text);
+  assert.equal(surprise(Math.random, 'tags', undefined, { outfit: false }).parts.length, 3); assert.deepEqual(surprise(() => 0, 'tags', undefined, { outfit: false }).kinds, ['Pose', 'Place', 'Mood']);
+  const spicy = new Set(BUILTIN_POSES.filter(p => p.cat === ADULT_CAT).map(p => p.name));
+  for (let i = 0; i < 500; i++) assert.ok(!spicy.has(surprise(Math.random, 'tags').names[0]));
+  assert.ok(OUTFITS.length >= 30 && SCENES.length >= 30 && LOOKS.length >= 15);
+  const first = swapSurprise('1girl, mika, smile', null, ['standing', 'sundress, sun hat']);
+  assert.equal(first, '1girl, mika, smile, standing, sundress, sun hat');
+  assert.equal(swapSurprise(first, ['standing', 'sundress, sun hat'], ['sitting']), '1girl, mika, smile, sitting');
+  assert.equal(swapSurprise('standing, 1girl, sundress', ['standing', 'sundress, sun hat'], ['x']), 'standing, 1girl, sundress, x'); // the old ones are not all there: added
+  assert.equal(swapSurprise('smile, 1girl, smile', ['smile'], ['x']), 'smile, 1girl, x'); // the last copy goes; the one typed before stays
+  // CivitAI pictures
+  assert.equal(nsfwNum(4), 4); assert.equal(nsfwNum('None'), 1); assert.equal(nsfwNum('Soft'), 2); assert.equal(nsfwNum('X'), 8); assert.equal(nsfwNum('XXX'), 16); assert.equal(nsfwNum('weird'), 32); assert.equal(nsfwNum(undefined), 32); assert.equal(nsfwNum('constructor'), 32);
+  assert.ok(!isMature({ nsfwLevel: nsfwNum('Soft') }) && isMature({ nsfwLevel: nsfwNum('Mature') }) && isMature({ nsfwLevel: nsfwNum('?') }));
+  const img = { id: 7, type: 'image', url: 'https://image.civitai.com/a/b/original=true/c.jpeg', width: 832, height: 1216, nsfwLevel: 'None', username: 'Mika',
+    stats: { likeCount: 3, heartCount: 2, laughCount: 1, cryCount: 0 }, meta: { prompt: 'p', comfy: '{"huge": 1}' } };
+  assert.deepEqual(slimPic(img), { id: 7, url: img.url, w: 832, h: 1216, nsfwLevel: 1, user: 'Mika', likes: 6, meta: { prompt: 'p' } });
+  assert.equal(slimPic({ ...img, type: 'video' }), null); assert.equal(slimPic({ ...img, url: 'https://evil.example/c.jpeg' }), null); assert.equal(slimPic(null), null);
+  assert.equal(slimPic({ ...img, meta: null }).meta, null);
+  const meta = { prompt: '1girl, smile, <lora:Mika_v2:0.8>', negativePrompt: 'lowres, bad hands', steps: 28, sampler: 'Euler a', cfgScale: 5.5, seed: 1234567890123, Size: '832x1216',
+    Model: 'illu, merged', 'Model hash': 'd463b3a7de', clipSkip: 2, 'Schedule type': 'Karras', comfy: 'x',
+    resources: [{ name: 'Mika_v2', type: 'lora', weight: 0.8, hash: 'AA11BB22CC' }, { hash: 'd463b3a7de', name: 'illu, merged', type: 'model' }],
+    hashes: { model: 'd463b3a7de', 'lora:Mika_v2': 'aa11bb22cc', 'lora:Other': 'ff00ff00ff', vae: 'e3b0c44298' },
+    civitaiResources: [{ type: 'checkpoint', modelVersionId: 111 }, { type: 'lora', weight: 0.6, modelVersionId: 222 }] };
+  const it = metaToInfotext(meta), back = parseInfo(it);
+  assert.equal(back.prompt, meta.prompt); assert.equal(back.negative, meta.negativePrompt);
+  assert.deepEqual([back.params.Steps, back.params.Sampler, back.params['CFG scale'], back.params.Seed, back.params.Size, back.params.Model, back.params['Clip skip'], back.params['Schedule type']],
+    ['28', 'Euler a', '5.5', '1234567890123', '832x1216', 'illu, merged', '2', 'Karras']);
+  const form = infotextToForm(it).form; assert.equal(form.steps, 28); assert.equal(form.cfg, 5.5); assert.equal(form.width, 832); assert.equal(form.height, 1216); assert.equal(form.scheduler, 'Karras');
+  assert.equal(parseInfo(metaToInfotext({ prompt: 'a\nb', steps: 4, width: 512, height: 768, seed: 1 })).params.Size, '512x768');
+  assert.equal(metaToInfotext({ comfy: 'x' }), ''); assert.equal(metaToInfotext(null), '');
+  const pr2 = picResources(meta);
+  assert.equal(pr2.filter(r => r.hash === 'd463b3a7de').length, 1); assert.equal(pr2.filter(r => r.hash === 'aa11bb22cc').length, 1); // resources, hashes and Model hash: once each
+  assert.deepEqual(pr2.find(r => r.hash === 'aa11bb22cc'), { kind: 'lora', name: 'Mika_v2', weight: 0.8, versionId: 0, hash: 'aa11bb22cc' });
+  assert.ok(pr2.some(r => r.versionId === 222 && r.kind === 'lora' && r.weight === 0.6) && pr2.some(r => r.name === 'Other' && r.hash === 'ff00ff00ff'));
+  assert.equal(pr2.length, 5); assert.ok(!pr2.some(r => r.hash === 'e3b0c44298')); assert.deepEqual(picResources(undefined), []);
+  assert.equal(fixLoraNames('1girl, <lora:Mika_v2:0.8>, smile', [{ name: 'Mika_v2', installedName: 'mika-anima-v2', weight: 0.8 }, { name: '', files: ['shiny'], installedName: 'shiny_style', weight: 0.6 }]),
+    '1girl, <lora:mika-anima-v2:0.8>, smile, <lora:shiny_style:0.6>');
+  assert.equal(fixLoraNames('a, <lora:shiny:1>', [{ name: 'Shiny Style', files: ['shiny'], installedName: 'shiny_style', weight: 0.6 }]), 'a, <lora:shiny_style:1>'); // a CivitAI file name in the tag
+  assert.equal(fixLoraNames('', [{ installedName: 'x' }]), '<lora:x:1>'); assert.equal(fixLoraNames('a', [{ name: 'y', installedName: '' }]), 'a');
+  console.log('batch 5 ok');
 }

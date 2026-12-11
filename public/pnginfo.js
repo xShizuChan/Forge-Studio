@@ -293,5 +293,5 @@ function setup() {
   $('#lbAll').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); useAll(h.infotext || h.prompt); };
   $('#lbInfoOpen').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); show('pnginfo'); read(stillUrl(h)); };
   draw();
-  window.PngInfo = { read, parseInfo, infoDiff, formOf: t => infotextToForm(t, ctx()), varySize };
+  window.PngInfo = { read, parseInfo, infoDiff, formOf: t => infotextToForm(t, ctx()), varySize, useAll };
 }

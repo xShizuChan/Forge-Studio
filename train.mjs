@@ -11,7 +11,7 @@ import { trainProgress, trainSteps, trainLeft } from './public/train.js';
 import { captionOf } from './public/picmath.js';
 import { VISION } from './ollama.mjs';
 import { makeGetter } from './comfy-get.mjs';
-import { KINDS, filesOf, trainRes, isSmall, blocksOf, prepare } from './trainfiles.mjs';
+import { KINDS, filesOf, trainRes, isSmall, isKlein9, blocksOf, prepare } from './trainfiles.mjs';
 export { trainProgress, trainSteps };
 
 const no = (msg, code = 400) => Object.assign(new Error(msg), { code });
@@ -34,7 +34,7 @@ export function trainerProblem(dir, exists = fs.existsSync) {
 export const trainConfig = ({ base, out, concepts, work, epochs, rank, lr, model, res }) => ({
   base_model_name: base, output_model_destination: out, concept_file_name: concepts, workspace_dir: path.join(work, 'workspace'), cache_dir: path.join(work, 'cache'),
   epochs, lora_rank: rank, lora_alpha: rank / 2, learning_rate: lr, tensorboard: false, samples: [],
-  ...(res && { resolution: String(res) }), ...(model && { transformer: { model_name: model } }) });
+  ...(res && { resolution: String(res) }), ...(model !== undefined && { transformer: { model_name: model } }) });
 // One concept: the dataset folder, each picture's caption from the .txt beside it (prompt_source "sample"), repeated per epoch.
 // Is a LoRA name taken? Forge lists a LoRA by its file name without the extension, in any of its LoRA folders and their subfolders, so
 // a .pt or .ckpt of that name counts. loras: the full paths of every LoRA file (the model scan); here: the names in the folder the new
@@ -45,15 +45,15 @@ export function loraNameTaken(name, loras, here) {
 }
 export const trainConcepts = ({ name, path: dir, repeats }) => [{ name, path: dir, enabled: true, include_subdirectories: false, balancing: repeats,
   balancing_strategy: 'REPEATS', text: { prompt_source: 'sample' } }];
-// Seconds per training step and before the first one, for a card about as fast as an RTX 5090 (SDXL and Anima measured on one; SD 1.5 is a guess).
+// Seconds per training step and before the first one, for a card about as fast as an RTX 5090 (measured on one at 1024, but SD 1.5 is a guess).
 // Others by their speed next to it, from their names; a card that is not here: by its memory, and the page says it is a wild guess.
-const PACE = { xl: [1.2, 40], sd: [0.35, 30], anima: [1.21, 60] };
+const PACE = { xl: [1.2, 40], sd: [0.35, 30], anima: [1.21, 60], klein: [1.65, 125], zit: [2.25, 100] };
 const CARDS = [[/5090(?! ?(d|laptop))/, 1], [/4090(?! ?laptop)/, .72], [/5080(?! ?laptop)/, .6], [/4080(?! ?laptop)/, .5], [/5070 ?ti(?! ?laptop)/, .5], [/4070 ?ti/, .4], [/5090/, .6], [/4090/, .42], [/3090/, .42], [/5070/, .36], [/4070 ?super/, .34],
   [/4070/, .28], [/3080/, .36], [/5060/, .25], [/4060/, .18], [/3070/, .24], [/3060/, .16], [/a6000|6000 ada/, .6]];
-export function pace(kind, blocks, gpu, own) { // → { step, start, sure }: seconds, and 2 = measured on this PC, 1 = known card, 0 = guess
+export function pace(kind, blocks, gpu, own, res) { // → { step, start, sure }: seconds, and 2 = measured on this PC, 1 = known card, 0 = guess
   if (own?.step > 0) return { step: own.step, start: own.start || PACE[kind][1], sure: 2 };
   const n = String(gpu?.name || '').toLowerCase(), hit = n && CARDS.find(([re]) => re.test(n))?.[1], f = hit || Math.min(.6, Math.max(.12, (gpu?.gb || 12) / 60));
-  return { step: PACE[kind][0] * (kind === 'anima' ? Math.max(1, (blocks || 28) / 28) : 1) / f, start: PACE[kind][1] / Math.max(.4, f), sure: hit ? 1 : 0 };
+  return { step: PACE[kind][0] * (kind === 'anima' ? Math.max(1, (blocks || 28) / 28) : 1) * (res ? Math.max(.3, (res / 1024) ** 2) : 1) / f, start: PACE[kind][1] / Math.max(.4, f), sure: hit ? 1 : 0 };
 }
 // One progress line taken into a run (me). The step count starts again with each epoch; the speed is measured from step lines only, and
 // from the third step on (the first ones are slow: loading, compiling). total: OneTrainer's own count replaces the expected one.
@@ -90,7 +90,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
   const readSpeeds = () => { try { return JSON.parse(fs.readFileSync(speeds, 'utf8')) || {}; } catch { return {}; } };
   async function baseOf(rel) { // { kind, main, name, file, small, blocks, res, pace, why }: why = it can't be trained on, in plain words
     const card = await gpu(), m = /^main:(\w+)$/.exec(typeof rel === 'string' ? rel : ''), main = !!m && !!KINDS[m[1]]?.official;
-    let kind = main ? m[1] : '', file = '', small = false, blocks = 0, name = main ? KINDS[kind].official : '', why = '';
+    let kind = main ? m[1] : '', file = '', small = false, blocks = 0, instead = false, name = main ? KINDS[kind].official : '', why = '';
     if (!main) {
       const c = typeof rel === 'string' && Object.values(models()).find(x => x.kind === 'ckpt' && x.rel === rel);
       if (!c) throw no('That checkpoint is not in Forge’s model folders any more', 404);
@@ -98,11 +98,17 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
       file = path.resolve(path.win32.isAbsolute(c.rel) ? c.rel : path.join(forgeDir(), 'models', ...c.rel.split('/'))); name = path.basename(file).replace(/\.[^.]+$/, '');
       if (/\.gguf$/i.test(file)) small = true;
       else if (/\.safetensors$/i.test(file)) { const head = readHeader(file); if (!head) why = `Studio could not read ${name}: the file may be damaged.`; else { small = isSmall(head); if (KINDS[kind].files) blocks = blocksOf(head); } }
-      if (small) why = `${name} is compressed to save space, and training needs a full-size checkpoint.`;
+      if (KINDS[kind].only) { // never on the checkpoint itself
+        const nine = kind === 'klein' && (/\.gguf$/i.test(file) ? /9b/i.test(name) : isKlein9(readHeader(file) || {}));
+        why = nine ? `${name} is the bigger Klein (9B), and Studio trains LoRAs for Klein 4B: one would not fit it. For Klein 9B, use OneTrainer itself.` : `${KINDS[kind].only} So the LoRA is trained on ${KINDS[kind].official}; it then works with ${KINDS[kind].fits}.`;
+        instead = !nine; small = false;
+      } else if (small) why = `${name} is compressed to save space, and training needs a full-size checkpoint.`;
       else if (!why && KINDS[kind].files && !blocks) why = `${name} is not a kind of ${KINDS[kind].label} file OneTrainer can read. Pick another checkpoint.`;
-    } else blocks = 28;
+    } else blocks = kind === 'anima' ? 28 : 0;
+    const ot = dirNow();
+    if (ot && !trainerProblem(ot) && !fs.existsSync(path.join(ot, KINDS[kind].preset))) { why = `Your OneTrainer is too old for ${KINDS[kind].label}: update it first (update.bat in its folder).`; small = instead = false; }
     const res = trainRes(kind, card.gb);
-    return { kind, main, name, file, small, blocks, res, why, pace: pace(kind, blocks, card, readSpeeds()[speedKey(kind, blocks, res)]), card: card.name };
+    return { kind, main, name, file, small, instead: instead || small, blocks, res, why, pace: pace(kind, blocks, card, readSpeeds()[speedKey(kind, blocks, res)], res), card: card.name };
   }
   async function getFiles(kind, main) {
     if (!KINDS[kind]?.files) throw no('There are no training files for that model type');
@@ -213,7 +219,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     fs.mkdirSync(outDir, { recursive: true });
     const cfg = path.join(home, 'config.json'), concepts = path.join(home, 'concepts.json');
     fs.writeFileSync(concepts, JSON.stringify(trainConcepts({ name, path: dataset, repeats }), null, 2));
-    let model = base.main ? { base: kindDir(kind) } : { base: base.file };
+    let model = base.main ? { base: kindDir(kind), model: '' } : { base: base.file };
     if (!base.main && KINDS[kind].files) model = await prepare({ file: base.file, files: kindDir(kind), home });
     fs.writeFileSync(cfg, JSON.stringify(trainConfig({ ...model, res: base.res, out, concepts, work: home, epochs, rank, lr }), null, 2));
     fs.mkdirSync(path.join(root, 'logs'), { recursive: true });

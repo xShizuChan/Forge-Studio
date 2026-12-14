@@ -48,9 +48,9 @@ import { metaToInfotext, metaParts, picResources, fixLoraNames } from './public/
 import { nsfwNum, slimPic, ttlCache, slimPage } from './civitai.mjs';
 import { pace, noteProgress } from './train.mjs';
 import { helperDefault, VISION } from './ollama.mjs';
-import { KINDS, filesOf, trainRes, isSmall, blocksOf, renamed, prepare } from './trainfiles.mjs';
+import { KINDS, filesOf, trainRes, isSmall, isKlein9, blocksOf, renamed, prepare } from './trainfiles.mjs';
 import { trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps, loraNameTaken } from './train.mjs';
-import { trainProgressText, trainGpuWhy, trainLeft, aboutTime, guessText } from './public/train.js';
+import { trainProgressText, trainGpuWhy, TRAIN_GB, KIND_NAMES, trainLeft, aboutTime, guessText } from './public/train.js';
 import { placeNote, TOURS } from './public/tour.js';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
@@ -1986,9 +1986,14 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
 { // training files, checkpoint headers, the time estimate
   for (const k of Object.keys(KINDS)) { assert.equal(KINDS[k].rates.length, 3); for (const f of filesOf(k, true)) { assert.match(f.sha256, /^[0-9a-f]{64}$/); assert.ok(f.bytes > 0 && f.url.startsWith('https://huggingface.co/')); } }
   assert.equal(filesOf('xl', true).length, 0); assert.equal(filesOf('anima', true).length - filesOf('anima', false).length, 1);
+  for (const k of ['zit', 'klein']) { assert.ok(KINDS[k].only); assert.equal(filesOf(k, false).length, filesOf(k, true).length); assert.ok(filesOf(k, true).some(f => f.kind === k + '/transformer' && f.bytes > 2e9)); } // always on the official model: one download
+  assert.deepEqual(Object.keys(TRAIN_GB).map(k => [k, TRAIN_GB[k], KIND_NAMES[k]]), Object.keys(KINDS).map(k => [k, KINDS[k].gb, KINDS[k].label])); // the page's list is the server's
   assert.equal(trainRes('anima', 32), 1024); assert.equal(trainRes('anima', 8), 512); assert.equal(trainRes('anima', null), 768); assert.equal(trainRes('xl', 32), undefined);
   const t = (dtype = 'BF16', shape = [2, 2]) => ({ dtype, shape, data_offsets: [0, 8] });
   assert.equal(isSmall({ 'a.weight': t('F8_E4M3') }), true); assert.equal(isSmall({ 'a.weight': t('I8') }), true); assert.equal(isSmall({ __metadata__: {}, 'a.weight': t(), 'pos.ids': t('I64', [1, 77]) }), false); assert.equal(isSmall({ 'a.weight': t('U8'), 'a.comfy_quant': t('U8', [40]) }), true);
+  assert.equal(isKlein9({ 'img_in.weight': t('BF16', [4096, 128]) }), true); assert.equal(isKlein9({ 'model.diffusion_model.img_in.weight': t('BF16', [3072, 128]) }), false);
+  assert.deepEqual(trainConfig({ base: 'b', out: 'o', concepts: 'c', work: 'w', epochs: 1, rank: 16, lr: 1, model: '' }).transformer, { model_name: '' }); // replaces the preset's download address
+  assert.ok(pace('zit', 0, { name: 'RTX 3060' }, null, 512).step < pace('zit', 0, { name: 'RTX 3060' }, null, 1024).step / 3);
   assert.equal(helperDefault([VISION[0], 'text:14b']), 'text:14b'); assert.equal(helperDefault([VISION[0]]), VISION[0]);
   assert.equal(blocksOf({ 'net.blocks.0.x': t(), 'net.blocks.39.x': t(), 'net.llm_adapter.blocks.55.x': t() }), 40); assert.equal(blocksOf({ 'model.diffusion_model.input_blocks.1.x': t() }), 0);
   assert.deepEqual(Object.keys(renamed({ __metadata__: {}, 'model.diffusion_model.blocks.0.a': t(), 'net.llm_adapter.b': t(), 'blocks.1.a': t() })), ['net.blocks.0.a', 'net.llm_adapter.b', 'net.blocks.1.a']);

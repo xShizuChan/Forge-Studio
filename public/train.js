@@ -38,11 +38,11 @@ export const guessText = (steps, pace, card) => { const s = pace.start + steps *
 
 // What the card needs for a LoRA of this kind (OneTrainer's LoRA preset): SDXL family 12 GB, SD 1.5 8 GB. gb: GB, 0 = no NVIDIA card,
 // null = not known (nothing is blocked then). → '' or why not, in plain words.
-export const TRAIN_GB = { xl: 12, sd: 8, anima: 8 }, KIND_NAMES = { xl: 'SDXL family', sd: 'SD 1.5', anima: 'Anima' };
+export const TRAIN_GB = { xl: 12, sd: 8, anima: 8, zit: 12, klein: 12 }, KIND_NAMES = { xl: 'SDXL family', sd: 'SD 1.5', anima: 'Anima', zit: 'Z-Image', klein: 'Flux 2 Klein' };
 export function trainGpuWhy(gb, arch) {
   if (gb === 0) return 'Training needs an NVIDIA graphics card, and none was found.';
   const need = TRAIN_GB[arch] || TRAIN_GB.sd;
-  return gb != null && gb < need ? `Training ${{ xl: 'an SDXL-family', anima: 'an Anima' }[arch] || 'an SD 1.5'} LoRA needs a graphics card with ${need} GB or more; yours has ${gb} GB.` : '';
+  return gb != null && gb < need ? `Training ${{ xl: 'an SDXL-family', anima: 'an Anima', zit: 'a Z-Image', klein: 'a Flux 2 Klein' }[arch] || 'an SD 1.5'} LoRA needs a graphics card with ${need} GB or more; yours has ${gb} GB.` : '';
 }
 
 if (globalThis.document) setup();
@@ -54,13 +54,14 @@ function setup() {
   let vision = null, capOn = false, capT = 0; // vision: the prompt helper's state for captions
   const num = el => Math.round(+el.value || 0);
   const main = () => /^main:/.test(base.value), gb = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+  const short = t => t.replace(/ \(.*\)$/, '');
   const archOf = rel => /^main:/.test(rel) ? rel.slice(5) : Object.values(lists.cats || {}).find(c => c.kind === 'ckpt' && c.rel === rel)?.arch;
   const stem = rel => rel.replace(/\\/g, '/').replace(/^Stable-diffusion\//, '').replace(/\.[^.]+$/, '');
   function fillBase() {
     const l = Object.values(lists.cats || {}).filter(c => c.kind === 'ckpt' && KIND_NAMES[c.arch]).map(c => [c.rel, `${stem(c.rel)} (${KIND_NAMES[c.arch]}${trainGpuWhy(window.gpuGB?.(), c.arch) ? `, needs ${TRAIN_GB[c.arch]} GB` : ''})`])
       .sort((x, y) => x[1].localeCompare(y[1]));
-    for (const [k, f] of Object.entries(st.files || {})) l.push([`main:${k}`, `${f.official}${f.main ? '' : `, ${gb(f.mainBytes)} download`}`]);
-    fill(base, [['', l.length ? 'Pick a checkpoint' : 'No SDXL-family, SD 1.5 or Anima checkpoint in Forge’s folder'], ...l]);
+    for (const [k, f] of Object.entries(st.files || {})) l.push([`main:${k}`, `${f.official}${trainGpuWhy(window.gpuGB?.(), k) ? `, needs a ${TRAIN_GB[k]} GB card` : f.main ? '' : `, ${gb(f.mainBytes)} download`}`]);
+    fill(base, [['', l.length ? 'Pick a checkpoint' : 'No checkpoint in Forge’s folder that can be trained on'], ...l]);
   }
   function sum() {
     const b = st.batch?.[archOf(base.value)] || 0, n = looked?.images;
@@ -69,12 +70,12 @@ function setup() {
     const f = st.files?.[info?.kind], ready = !f || (info.main ? f.main : f.parts), get = st.get || {};
     $('#trTime').textContent = n >= 5 && b && info && !info.why ? guessText(trainSteps(n, num($('#trRep')), num($('#trEpochs')), b), info.pace, info.card) : '';
     $('#trSmall').hidden = !info?.why; $('#trSmallText').textContent = info?.why || '';
-    $('#trUseMain').hidden = !(info?.small && st.files?.[info.kind]); $('#trUseMain').textContent = `Train on ${st.files?.[info?.kind]?.official || ''} instead`;
+    $('#trUseMain').hidden = !(info?.instead && st.files?.[info.kind]); $('#trUseMain').textContent = `Train on ${short(st.files?.[info?.kind]?.official || '')} instead`;
     $('#trFind').hidden = !info?.small; $('#trSmallTip').textContent = !info?.small ? '' : `${f ? 'A LoRA trained on the official model also works with your compressed checkpoint, though it may look a little different. ' : ''}Or get a full-size version: on its page, pick the one marked fp16, bf16 or full, not fp8, int8, nf4 or GGUF.`;
     const mine = f && get.what === info?.kind;
-    $('#trFiles').hidden = !(f && !info.why && !ready) && !get.busy;
+    $('#trFiles').hidden = !(f && !info.why && !ready && !gpuWhy) && !get.busy;
     $('#trFilesText').textContent = get.busy ? `${get.step === 'checking' ? 'Checking' : 'Downloading'} the training files… ${gb(get.done)} of ${gb(get.total)}`
-      : f ? `${mine && get.error ? get.error + ' ' : ''}Training ${info.main ? `on ${f.official}` : `an ${f.label} LoRA`} needs ${gb(info.main ? f.mainBytes : f.partsBytes)} of extra files, once. They go into Studio’s folder.` : '';
+      : f ? `${mine && get.error ? get.error + ' ' : ''}Training ${info.main ? `on ${short(f.official)}` : `an ${f.label} LoRA`} needs ${gb(info.main ? f.mainBytes : f.partsBytes)} of extra files, once. They go into Studio’s folder.` : '';
     $('#trFilesGet').hidden = !!get.busy; $('#trFilesStop').hidden = $('#trFilesBar').hidden = !get.busy; $('#trFilesBar i').style.width = (get.total ? 100 * get.done / get.total : 0) + '%';
     if (f) $('#trFilesLic').href = f.license; $('#trFilesLic').hidden = !f || !!get.busy;
     const own = Object.entries(st.files || {}).filter(([, x]) => x.any).map(([k]) => k); $('#trFilesOwn').hidden = !own.length || !!get.busy || !!st.busy; $('#trFilesOwn').dataset.kinds = own;

@@ -796,7 +796,7 @@
         <div class="row tight"><input id="trData" spellcheck="false" autocomplete="off" placeholder="D:\datasets\mika"><button class="ghost sm" id="trLast" hidden>Use my last dataset export</button></div>
         <p class="hint" id="trWarn"></p>
         <label class="lbl" for="trBase">Base checkpoint</label><select id="trBase"></select>
-        <p class="hint">SDXL-family, SD 1.5 and Anima checkpoints work here. The LoRA then works with checkpoints of that same type.</p>
+        <p class="hint">Trains LoRAs for SDXL-family, SD 1.5, Anima, Z-Image Turbo and Flux 2 Klein 4B. The LoRA then works with checkpoints of that same type.</p>
         <div class="trbox" id="trSmall" hidden><p id="trSmallText"></p><div class="row"><button class="primary sm" type="button" id="trUseMain" hidden></button><button class="ghost sm" type="button" id="trFind" title="Opens the CivitAI tab">Find a full-size one on CivitAI</button></div><p class="hint" id="trSmallTip"></p></div>
         <div class="trbox" id="trFiles" hidden><p id="trFilesText" role="status"></p><div class="mgbar" id="trFilesBar"><i></i></div><div class="row"><button class="primary sm" type="button" id="trFilesGet">Get training files</button><button class="ghost sm" type="button" id="trFilesStop">Stop</button><a class="mini" id="trFilesLic" target="_blank" rel="noopener noreferrer">About this model and its license</a></div></div>
         <label class="lbl" for="trName">Name of the new LoRA</label><input id="trName" maxlength="150" spellcheck="false" autocomplete="off">
@@ -806,7 +806,7 @@
           <p class="hint">Each picture needs a text file that says what is in it. AI on this PC can look at the pictures and write them. Nothing is sent online.</p>
           <div id="trCapNone"><p class="hint" id="trCapWhy"></p><div class="row"><button class="ghost sm" type="button" id="trCapSetup" hidden>Set up the prompt helper</button><button class="ghost sm" type="button" id="trCapPull" hidden>Download a model that sees pictures…</button></div></div>
           <div id="trCapForm" hidden>
-            <label class="lbl" for="trCapStyle">Write them as</label><select id="trCapStyle"><option value="tags">Tags (best for anime checkpoints)</option><option value="sentences">Plain sentences</option></select>
+            <label class="lbl" for="trCapStyle">Write them as</label><select id="trCapStyle"><option value="tags">Tags (best for SDXL-family, SD 1.5 and Anima)</option><option value="sentences">Plain sentences (best for Z-Image and Flux)</option></select>
             <label class="lbl" for="trCapLeave">Leave out</label><input id="trCapLeave" spellcheck="false" autocomplete="off" placeholder="blonde hair, gray eyes, maid outfit">
             <p class="hint">What is always the same about your character. Left out, the trigger word learns it.</p>
             <label class="row"><input type="checkbox" id="trCapAll"> Also replace the captions that are there (the old ones are kept in a folder beside them)</label>

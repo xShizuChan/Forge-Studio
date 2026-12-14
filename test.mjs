@@ -11,7 +11,7 @@ import { markBox, stampSpec } from './public/mark.js';
 import { classify, readHeader, archFromText, scan, nameProblem, sidecars, planRename, planDelete, planMerge, renameFiles, sameFile } from './models.mjs';
 import { renameIn, renameLoras } from './public/rename.mjs';
 import { makeHistory } from './public/undo.js';
-import { layout, leaves, mirror, relayout, TEMPLATES, atFor, sizeFor, cover, panelPrompt, panelNegative, wrap, crc32, zip } from './public/manga.js';
+import { layout, leaves, mirror, relayout, TEMPLATES, atFor, sizeFor, cover, panelPrompt, panelNegative, wrap, crc32, zip, screentone } from './public/manga.js';
 import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLoras, seedFor } from './public/video.js';
 import * as CV from './public/comfy-video.js';
 import { dilate, buildMask, sketchGrow, expandPlan, turned, cropRect } from './public/inpaint.js';
@@ -1178,6 +1178,13 @@ console.log('ok');
   const z = zip([{ name: 'a.txt', data: new TextEncoder().encode('hi') }]), dv = new DataView(z.buffer), end = z.length - 22;
   assert.equal(dv.getUint32(0, true), 0x04034b50); assert.equal(new TextDecoder().decode(z.slice(30, 37)), 'a.txthi');
   assert.equal(dv.getUint32(end, true), 0x06054b50); assert.equal(dv.getUint16(end + 10, true), 1); assert.equal(dv.getUint32(end + 16, true), 37); // one file; its directory entry after it
+  { // screentone: dots on even gray as dark as it was, black and white untouched, a thin line kept
+    const n = 60, flat = v => screentone(new Float32Array(n * n).fill(v), n, n, 1), avg = a => a.reduce((x, y) => x + y) / a.length;
+    const mid = flat(.5); assert.ok(Math.min(...mid) < .05 && Math.max(...mid) > .95 && Math.abs(avg(mid) - .5) < .08);
+    assert.equal(avg(flat(0)), 0); assert.equal(avg(flat(1)), 1); assert.ok(avg(flat(.3)) < avg(mid) && avg(mid) < avg(flat(.8)));
+    const g = new Float32Array(n * n).fill(1); for (let y = 0; y < n; y++) g[y * n + 30] = .1;
+    const o = screentone(g, n, n, 1); for (let y = 0; y < n; y++) assert.ok(o[y * n + 30] < .15 && o[y * n + 10] === 1);
+  }
   console.log('manga ok');
 }
 { // batch 1: the graphics card meter, wallpaper, Discord, smooth and ping-pong exports, the watermark

@@ -122,6 +122,36 @@ export function panelPrompt(b, lf, cards, arch) {
 }
 export const panelNegative = (b, lf, cards, arch, base = '') =>
   words([base, b.negative, ...lf.who.map(w => { const c = cards.find(x => x.id === w.id); return c && cardNegative(c, arch); })]).join(', ');
+// Average over a square of 2r+1 pixels, cut off at the edges.
+function boxBlur(src, w, h, r) {
+  const pass = (from, n, lines, step, next) => {
+    const to = new Float32Array(from.length);
+    for (let l = 0; l < lines; l++) {
+      const o = l * next; let sum = 0, cnt = 0;
+      for (let i = 0; i < Math.min(r, n); i++) { sum += from[o + i * step]; cnt++; }
+      for (let i = 0; i < n; i++) {
+        if (i + r < n) { sum += from[o + (i + r) * step]; cnt++; }
+        if (i - r - 1 >= 0) { sum -= from[o + (i - r - 1) * step]; cnt--; }
+        to[o + i * step] = sum / cnt;
+      }
+    }
+    return to;
+  };
+  return pass(pass(src, w, h, 1, w), h, w, w, 1);
+}
+// Printed manga: gray areas become soft-edged black dots on a 45° grid, and the drawing's own lines stay as they are (dots
+// over fine lines turn faces and hatching into noise). g: brightness 0..1 per pixel; k: pixels per page unit.
+export function screentone(g, w, h, k) {
+  const pitch = Math.max(3, 4.5 * k), f = 2 * Math.PI / (pitch * Math.SQRT2), r = Math.max(1, Math.round(pitch * .6));
+  const clamp = v => v < 0 ? 0 : v > 1 ? 1 : v, tone = boxBlur(g, w, h, r), busy = boxBlur(g.map((v, i) => Math.abs(v - tone[i])), w, h, r), out = new Float32Array(g.length);
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    const t = tone[i], line = clamp((g[i] - .5) * 1.15 + .5);
+    const flat = clamp((.1 - busy[i]) / .06) * clamp((t - .12) / .08) * clamp((.96 - t) / .04); // 1: an even gray area, 0: lines, black or white
+    const dot = clamp((2 * t - 1 - (Math.cos((x + y) * f) + Math.cos((x - y) * f)) / 2) * pitch * .45 + .5);
+    out[i] = line + (dot - line) * flat;
+  }
+  return out;
+}
 // Text broken into lines no wider than max: at spaces, or between letters for a word too long (or a language without spaces).
 export function wrap(c, text, max) {
   const out = [];
@@ -267,14 +297,12 @@ function setup() {
 
   // ---------- drawing ----------
   const trace = (c, poly) => { c.beginPath(); poly.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); };
-  // Black and white: gray, or screentone (black dots on a 45° grid, as printed manga does it). k: pixels per page unit.
+  // Black and white: gray, or screentone. k: pixels per page unit.
   function screen(c, w, h, look, k) {
-    const d = c.getImageData(0, 0, w, h), p = d.data, f = 2 * Math.PI / (Math.max(3, 4.5 * k) * Math.SQRT2);
-    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
-      let v = (.299 * p[i] + .587 * p[i + 1] + .114 * p[i + 2]) / 255;
-      if (look === 'tone') { v = (v - .5) * 1.15 + .5; v = v < .2 ? 0 : v > .9 ? 1 : (Math.cos((x + y) * f) + Math.cos((x - y) * f)) / 2 > 2 * v - 1 ? 0 : 1; }
-      p[i] = p[i + 1] = p[i + 2] = v * 255;
-    }
+    const d = c.getImageData(0, 0, w, h), p = d.data, g = new Float32Array(w * h);
+    for (let i = 0; i < g.length; i++) g[i] = (.299 * p[i * 4] + .587 * p[i * 4 + 1] + .114 * p[i * 4 + 2]) / 255;
+    const out = look === 'tone' ? screentone(g, w, h, k) : g;
+    for (let i = 0; i < g.length; i++) p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = out[i] * 255;
     c.putImageData(d, 0, 0);
   }
   // The paper and the pictures with the look applied; the editor keeps the last one (cache) while only bubbles move.

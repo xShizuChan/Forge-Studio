@@ -783,7 +783,7 @@
   <section id="train" class="view" data-tint="train">
     <div class="card narrow mg">
       <h2>Train a LoRA</h2>
-      <p class="hint">Teaches a checkpoint a character or a style from your own pictures; the new LoRA lands in Forge’s Lora folder. Make the pictures’ folder first: select them in the Gallery, then LoRA dataset…. Training keeps the graphics card busy for an hour or more, and nothing else can be made meanwhile.</p>
+      <p class="hint">Teaches a checkpoint a character or a style from your own pictures; the new LoRA lands in Forge’s Lora folder. Make the pictures’ folder first: select them in the Gallery, then LoRA dataset…. Training keeps the graphics card busy (Studio shows about how long before you start), and nothing else can be made meanwhile.</p>
       <div id="trNone" hidden>
         <p class="hint">Training uses OneTrainer, a free program that Studio does not include. Install it from its own page, then tell Studio where it is.</p>
         <div class="row"><a class="mini" id="trGet" href="https://github.com/Nerogar/OneTrainer" target="_blank" rel="noopener noreferrer">Get OneTrainer</a></div>
@@ -796,16 +796,31 @@
         <div class="row tight"><input id="trData" spellcheck="false" autocomplete="off" placeholder="D:\datasets\mika"><button class="ghost sm" id="trLast" hidden>Use my last dataset export</button></div>
         <p class="hint" id="trWarn"></p>
         <label class="lbl" for="trBase">Base checkpoint</label><select id="trBase"></select>
-        <p class="hint">Studio can set up training for SDXL-family and SD 1.5 checkpoints. For other model types, use OneTrainer itself.</p>
+        <p class="hint">SDXL-family, SD 1.5 and Anima checkpoints work here. The LoRA then works with checkpoints of that same type.</p>
+        <div class="trbox" id="trSmall" hidden><p id="trSmallText"></p><div class="row"><button class="primary sm" type="button" id="trUseMain" hidden></button><button class="ghost sm" type="button" id="trFind" title="Opens the CivitAI tab">Find a full-size one on CivitAI</button></div><p class="hint" id="trSmallTip"></p></div>
+        <div class="trbox" id="trFiles" hidden><p id="trFilesText" role="status"></p><div class="mgbar" id="trFilesBar"><i></i></div><div class="row"><button class="primary sm" type="button" id="trFilesGet">Get training files</button><button class="ghost sm" type="button" id="trFilesStop">Stop</button><a class="mini" id="trFilesLic" target="_blank" rel="noopener noreferrer">About this model and its license</a></div></div>
         <label class="lbl" for="trName">Name of the new LoRA</label><input id="trName" maxlength="150" spellcheck="false" autocomplete="off">
         <label class="lbl" for="trTrig">Trigger word</label><input id="trTrig" maxlength="100" spellcheck="false" autocomplete="off">
         <p class="hint">The word your dataset’s text files start with. Studio notes it beside the LoRA, so Forge’s LoRA list shows it.</p>
+        <details class="more" id="trCap"><summary>Write the captions with AI (optional)</summary>
+          <p class="hint">Each picture needs a text file that says what is in it. AI on this PC can look at the pictures and write them. Nothing is sent online.</p>
+          <div id="trCapNone"><p class="hint" id="trCapWhy"></p><div class="row"><button class="ghost sm" type="button" id="trCapSetup" hidden>Set up the prompt helper</button><button class="ghost sm" type="button" id="trCapPull" hidden>Download a model that sees pictures…</button></div></div>
+          <div id="trCapForm" hidden>
+            <label class="lbl" for="trCapStyle">Write them as</label><select id="trCapStyle"><option value="tags">Tags (best for anime checkpoints)</option><option value="sentences">Plain sentences</option></select>
+            <label class="lbl" for="trCapLeave">Leave out</label><input id="trCapLeave" spellcheck="false" autocomplete="off" placeholder="blonde hair, gray eyes, maid outfit">
+            <p class="hint">What is always the same about your character. Left out, the trigger word learns it.</p>
+            <label class="row"><input type="checkbox" id="trCapAll"> Also replace the captions that are there (the old ones are kept in a folder beside them)</label>
+            <div class="row"><button class="ghost sm" type="button" id="trCapGo">Write captions</button><button class="ghost sm danger" type="button" id="trCapStop" hidden>Stop</button></div>
+            <div class="mgbar" id="trCapBar" hidden><i></i></div><p class="hint" id="trCapText" role="status"></p>
+          </div>
+        </details>
         <label class="lbl" for="trEpochs">Epochs</label><input type="number" id="trEpochs" min="1" max="100" value="10">
         <label class="lbl" for="trRank">Size of the LoRA</label><select id="trRank"><option value="8">Small (rank 8)</option><option value="16" selected>Medium (rank 16)</option><option value="32">Large (rank 32)</option></select>
-        <label class="lbl" for="trLr">Learning speed</label><select id="trLr"><option value="0.00005">Careful</option><option value="0.0001" selected>Standard</option><option value="0.0003">Fast</option></select>
+        <label class="lbl" for="trLr">Learning speed</label><select id="trLr"><option value="0">Careful</option><option value="1" selected>Standard</option><option value="2">Fast</option></select>
         <label class="lbl" for="trRep">Repeats per picture</label><input type="number" id="trRep" min="1" max="50" value="4">
         <p class="hint" id="trSum"></p>
-        <div class="row"><button class="primary" id="trGo">Start</button><button class="ghost danger" id="trStop" hidden>Stop</button></div>
+        <p class="trtime" id="trTime"></p>
+        <div class="row"><button class="primary" id="trGo">Start</button><button class="ghost danger" id="trStop" hidden>Stop</button><button class="mini" type="button" id="trFilesOwn" hidden>Delete training files…</button></div>
         <div id="trProg" hidden><div class="mgbar"><i id="trBar"></i></div><p class="hint" id="trText"></p></div>
         <p class="hint" id="trClose" hidden>Closing Studio ends the training. Keep a Studio tab open while it trains: Studio closes itself a while after its last tab closes.</p>
         <details class="more"><summary>OneTrainer’s messages</summary><pre class="block forgelog" id="trLog" tabindex="0" aria-label="OneTrainer’s messages"></pre></details>

@@ -52,12 +52,12 @@ export const TOURS = {
     { at: '#mkExport', title: 'Export', text: 'Save one page or all of them to the gallery, or download them as PNGs or one .zip.' },
   ],
   train: [
-    { at: '#train .mg > h2', title: 'Train a LoRA', text: 'A LoRA teaches a model one character or style from your own pictures. Training takes an hour or more. Studio uses OneTrainer for it, a free program you install yourself.' },
+    { at: '#train .mg > h2', title: 'Train a LoRA', text: 'A LoRA teaches a model one character or style from your own pictures. Training takes from about 20 minutes to a few hours, and Studio shows its guess before you start. Studio uses OneTrainer for it, a free program you install yourself.' },
     { at: '#trDir', title: 'OneTrainer', text: 'Tell Studio where OneTrainer is, then press **Check**.' },
     { at: '#trData', title: 'Your pictures', text: 'A folder of pictures with a text file each. The easy way: in the Gallery, **Select** 15 to 40 good pictures, then **LoRA dataset…**.' },
-    { at: '#trBase', title: 'Base model', text: 'The checkpoint the LoRA is made for. It works with that model and others of its kind.' },
+    { at: '#trBase', title: 'Base model', text: 'The checkpoint the LoRA is made for. It works with that model and others of its kind. Anima needs some extra files once: Studio offers them here.' },
     { at: '#trTrig', title: 'Trigger word', text: 'The word that wakes the LoRA up in a prompt.' },
-    { at: '#trGo', title: 'Start', text: 'The bar shows how far it is. The new LoRA lands in Forge’s Lora folder.' },
+    { at: '#trGo', title: 'Start', text: 'The bar shows how far it is and about how long is left. The new LoRA lands in Forge’s Lora folder.' },
   ],
   merge: [
     { at: '#merge .mg > h2', title: 'Merge checkpoints', text: 'Mixes two models into a new one; the originals stay as they are. Both should be the same kind (two SDXL models, say).' },

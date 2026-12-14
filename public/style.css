@@ -998,6 +998,11 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 #mgProg.bad .hint { color: var(--bad); }
 #trProg.bad .mgbar i { background: var(--bad); }
 #trProg.bad .hint { color: var(--bad); }
+.trbox { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.trbox p { margin: 0 0 8px; }
+.trbox p:last-child { margin: 8px 0 0; }
+.trbox p:empty { display: none; }
+.trtime:empty { display: none; }
 /* ---------- Manga (manga.js) ---------- */
 .mkwrap { display: grid; grid-template-columns: 236px minmax(0, 1fr) 292px; gap: 14px; height: calc(100vh - var(--top) - 16px); min-height: 540px; }
 .mkside, .mkinsp { overflow: auto; scrollbar-width: thin; min-height: 0; }

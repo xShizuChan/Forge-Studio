@@ -12,8 +12,14 @@ In the Gallery, press **Select**, pick your pictures, then **LoRA dataset…**. 
 [go: Open the Gallery | gallery]
 
 ## 2. Train
-In **Train a LoRA**, set the **Dataset folder** (or **Use my last dataset export**), pick a **Base checkpoint** (SDXL-family or SD 1.5), name the LoRA and type the same trigger word. The defaults (10 epochs, Medium size, Standard speed, 4 repeats) are a good start. Press **Start**. It takes an hour or more. Keep a Studio tab open: closing Studio ends the training. The new LoRA lands in Forge's Lora folder; **Refresh models and LoRAs** in the Forge menu shows it.
+In **Train a LoRA**, set the **Dataset folder** (or **Use my last dataset export**), pick a **Base checkpoint** (SDXL-family, SD 1.5 or Anima), name the LoRA and type the same trigger word. The defaults (10 epochs, Medium size, Standard speed, 4 repeats) are a good start. Press **Start**. The line above **Start** says about how long it takes on your graphics card, and the bar counts down while it trains. Keep a Studio tab open: closing Studio ends the training. The new LoRA lands in Forge's Lora folder; **Refresh models and LoRAs** in the Forge menu shows it.
 [go: Open Train a LoRA | train]
+
+## Training on Anima
+Anima needs some extra files once. Pick an Anima checkpoint and press **Get training files**: Studio shows the size first, and only downloads what that type needs. If your checkpoint is compressed (fp8, int8 or GGUF), it can't be trained on. Studio then offers the official model instead, or you can get a full-size version: look for fp16, bf16 or full on its page.
+
+## Captions: tags or sentences
+Every picture needs a text file. If the prompt helper is set up with a model that can look at pictures, **Write the captions with AI** does it for you. SDXL-family and SD 1.5 read **tags**. Anima reads both tags and **plain sentences**. Open a few of the text files and fix what is wrong: the LoRA learns from them.
 
 ## Merge checkpoints
 **Merge** mixes two checkpoints into a new one; the originals stay as they are. Both must be the same kind of model. Pick **Checkpoint A** and **B**, and the **Multiplier**: 0.5 is half and half, 0.2 is mostly A. Name the result and press **Merge**. Forge can be off: it runs on this PC and takes a few minutes. **Add difference** is the advanced method that also needs a Checkpoint C.

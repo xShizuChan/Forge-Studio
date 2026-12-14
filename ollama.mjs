@@ -9,6 +9,8 @@ export const HOST = 'http://127.0.0.1:11434'; // ponytail: OLLAMA_HOST is not re
 // The models offered for download, the first is the default. Abliterated (uncensored) instruct models that answer straight away
 // (no thinking step): Qwen 2.5 14B is about 9 GB and fits next to Forge on a big card; the 7B one (about 5 GB) for smaller cards.
 export const MODELS = ['huihui_ai/qwen2.5-abliterate:14b-instruct', 'huihui_ai/qwen2.5-abliterate:7b-instruct'];
+// Models that can look at a picture (the Train tab's captions): about 6 GB and 3 GB.
+export const VISION = ['huihui_ai/qwen2.5-vl-abliterated:7b', 'huihui_ai/qwen2.5-vl-abliterated:3b'];
 const no = (msg, code = 409) => Object.assign(new Error(msg), { code });
 
 // ---------- pure helpers (test.mjs) ----------
@@ -27,6 +29,13 @@ export function ollamaPrompt(task, style, text) {
   if (task === 'convert') return { system: SYSTEM[style] + ' Rewrite the text below in that form. Keep every detail and add nothing new. Keep anything inside { } or between double underscores exactly as written.', prompt: text };
   return { system: SYSTEM[style], prompt: `Write a prompt for this idea:\n${text}` };
 }
+// The model that writes prompts until the user picks one: not a picture reader while there is another.
+export const helperDefault = list => list.find(m => !VISION.includes(m)) || list[0];
+// What a picture reader is asked for one training picture. leave: what the trigger word stands for, so it must not be named.
+export const captionPrompt = (style, leave = []) => (style === 'tags'
+  ? 'Describe this picture for training an image model, as one line of 8 to 25 comma-separated lowercase Danbooru tags and nothing else: framing (full body, upper body, close-up), view angle, pose, expression, what is held, clothes, background.'
+  : 'Describe this picture for training an image model, in 1 to 3 plain English sentences and nothing else: framing, view angle, pose, expression, what is held, clothes, background. Only what can be seen, no guesses about mood or meaning.')
+  + (leave.length ? ` Never mention these, they are known already: ${leave.join(', ')}.` : '');
 // Comma parts at the top level: a {a, b|c} slot stays one part.
 function splitTop(s) {
   const out = []; let depth = 0, cur = '';
@@ -126,7 +135,7 @@ export function setup({ settings, localAppData = process.env.LOCALAPPDATA || '' 
     return s;
   }
   function pull(model) {
-    if (!modelOk(model) || !MODELS.includes(model)) throw no('Studio downloads only the models it offers', 400); // the page lists MODELS only
+    if (!modelOk(model) || ![...MODELS, ...VISION].includes(model)) throw no('Studio downloads only the models it offers', 400); // the page lists MODELS only
     return begin('pull', `Downloading ${model}…`, async j => {
       const ctl = new AbortController(); j.stop = () => ctl.abort();
       const res = await fetch(HOST + '/api/pull', { method: 'POST', redirect: 'error', body: JSON.stringify({ model, name: model, stream: true }), signal: ctl.signal })
@@ -151,7 +160,7 @@ export function setup({ settings, localAppData = process.env.LOCALAPPDATA || '' 
     if (text.length > 4000) throw no('That is too long for the helper (4,000 characters at most)', 413);
     let list; try { list = await models(); } catch { state = null; throw no('Ollama is not running'); }
     if (!list.length) throw no('Ollama has no model yet');
-    const model = list.includes(settings().helperModel) ? settings().helperModel : list[0];
+    const model = list.includes(settings().helperModel) ? settings().helperModel : helperDefault(list);
     const gone = new AbortController(); res?.on('close', () => { if (!res.writableEnded) gone.abort(); }); // the page ended its request: so does Ollama
     let r;
     try {
@@ -167,9 +176,24 @@ export function setup({ settings, localAppData = process.env.LOCALAPPDATA || '' 
     return { text: out, slots: slotsKept(text, out), model };
   }
 
-  return async function route(url, req, body, res) {
+  // The first model that can see pictures ('' = none): Ollama says so in what a model is capable of.
+  async function vision() {
+    let list; try { list = await models(); } catch { return ''; }
+    for (const m of [...list].sort((a, b) => VISION.includes(b) - VISION.includes(a)))
+      try { if ((await call('POST', '/api/show', { model: m }, 5000)).capabilities?.includes('vision')) return m; } catch {}
+    return '';
+  }
+  // One picture in words. more: another picture follows, so the model stays loaded for a moment.
+  async function describe(file, { model, style, leave, more, signal }) {
+    const r = await call('POST', '/api/generate', { model, prompt: captionPrompt(style, leave), images: [fs.readFileSync(file).toString('base64')], stream: false, keep_alive: more ? '2m' : 0, options: { temperature: 0.2, num_predict: 300 } }, 180e3, signal);
+    return cleanAnswer(r.response, style);
+  }
+
+  const unload = model => call('POST', '/api/generate', { model, keep_alive: 0 }, 5000).catch(() => {});
+
+  async function route(url, req, body, res) {
     const p = url.pathname.slice('/studio/ollama'.length);
-    if (p === '' && req.method === 'GET') return { ...await look(url.searchParams.get('fresh') === '1'), job: view(), suggested: MODELS };
+    if (p === '' && req.method === 'GET') return { ...await look(url.searchParams.get('fresh') === '1'), job: view(), suggested: MODELS, fallback: state ? helperDefault(state.models) : '' };
     if (req.method !== 'POST') return null;
     const b = JSON.parse(body || '{}');
     if (p === '/install') return install();
@@ -178,5 +202,6 @@ export function setup({ settings, localAppData = process.env.LOCALAPPDATA || '' 
     if (p === '/stop') { if (job && !job.done) { job.stopped = true; job.stop(); } return { ok: true }; }
     if (p === '/ask') return ask(b, res);
     return null;
-  };
+  }
+  return Object.assign(route, { vision, describe, unload });
 }

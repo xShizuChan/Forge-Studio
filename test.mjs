@@ -46,8 +46,11 @@ import { helperStyle, protect, restore } from './public/helper.js';
 import { surprise, swapSurprise, OUTFITS, SCENES, LOOKS } from './public/surprise.js';
 import { metaToInfotext, metaParts, picResources, fixLoraNames } from './public/civitai.js';
 import { nsfwNum, slimPic, ttlCache, slimPage } from './civitai.mjs';
-import { PRESETS, trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps, loraNameTaken } from './train.mjs';
-import { trainProgressText, trainGpuWhy } from './public/train.js';
+import { pace, noteProgress } from './train.mjs';
+import { helperDefault, VISION } from './ollama.mjs';
+import { KINDS, filesOf, trainRes, isSmall, blocksOf, renamed, prepare } from './trainfiles.mjs';
+import { trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps, loraNameTaken } from './train.mjs';
+import { trainProgressText, trainGpuWhy, trainLeft, aboutTime, guessText } from './public/train.js';
 import { placeNote, TOURS } from './public/tour.js';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
@@ -1653,7 +1656,7 @@ console.log('ok');
   assert.equal(queueFor(q, 'tabB', gone, true), true); // the owner's page is gone: the next one takes them (by the GET that hands them over)
   assert.equal(queueFor({ ...q, order: [] }, 'tabB', alive), true); assert.equal(queueFor({ ...q, token: '' }, 'tabB', alive, true), true); // nothing kept, or no owner yet
   // OneTrainer
-  assert.deepEqual(PRESETS, { xl: 'training_presets/SDXL/#sdxl 1.0 LoRA.json', sd: 'training_presets/SD1.5/#sd 1.5 LoRA.json' });
+assert.equal(KINDS.xl.preset, 'training_presets/SDXL/#sdxl 1.0 LoRA.json');
   assert.deepEqual(trainProgress('epoch:  30%|███       | 3/10 [05:00<11:40, 100.00s/it]'), { epoch: 3, epochs: 10 });
   assert.deepEqual(trainProgress('step:  45%|████▌     | 45/100 [00:30<00:37,  1.47it/s, loss=0.123, smooth loss=0.118]'), { step: 45, steps: 100, loss: 0.123 });
   assert.deepEqual(trainProgress('\x1b[Astep: 100%|##########| 4/4 [00:01<00:00, 4.00it/s, loss=0.1]'), { step: 4, steps: 4, loss: 0.1 });
@@ -1979,6 +1982,38 @@ console.log('ok');
 // the trainer greys out on a card too small for the kind of LoRA; unknown card: nothing blocked
 assert.equal(trainGpuWhy(null, 'xl'), ''); assert.equal(trainGpuWhy(32, 'xl'), ''); assert.equal(trainGpuWhy(8, 'sd'), '');
 assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.match(trainGpuWhy(6, undefined), /8 GB or more/); assert.match(trainGpuWhy(0, 'sd'), /NVIDIA/);
+
+{ // training files, checkpoint headers, the time estimate
+  for (const k of Object.keys(KINDS)) { assert.equal(KINDS[k].rates.length, 3); for (const f of filesOf(k, true)) { assert.match(f.sha256, /^[0-9a-f]{64}$/); assert.ok(f.bytes > 0 && f.url.startsWith('https://huggingface.co/')); } }
+  assert.equal(filesOf('xl', true).length, 0); assert.equal(filesOf('anima', true).length - filesOf('anima', false).length, 1);
+  assert.equal(trainRes('anima', 32), 1024); assert.equal(trainRes('anima', 8), 512); assert.equal(trainRes('anima', null), 768); assert.equal(trainRes('xl', 32), undefined);
+  const t = (dtype = 'BF16', shape = [2, 2]) => ({ dtype, shape, data_offsets: [0, 8] });
+  assert.equal(isSmall({ 'a.weight': t('F8_E4M3') }), true); assert.equal(isSmall({ 'a.weight': t('I8') }), true); assert.equal(isSmall({ __metadata__: {}, 'a.weight': t(), 'pos.ids': t('I64', [1, 77]) }), false); assert.equal(isSmall({ 'a.weight': t('U8'), 'a.comfy_quant': t('U8', [40]) }), true);
+  assert.equal(helperDefault([VISION[0], 'text:14b']), 'text:14b'); assert.equal(helperDefault([VISION[0]]), VISION[0]);
+  assert.equal(blocksOf({ 'net.blocks.0.x': t(), 'net.blocks.39.x': t(), 'net.llm_adapter.blocks.55.x': t() }), 40); assert.equal(blocksOf({ 'model.diffusion_model.input_blocks.1.x': t() }), 0);
+  assert.deepEqual(Object.keys(renamed({ __metadata__: {}, 'model.diffusion_model.blocks.0.a': t(), 'net.llm_adapter.b': t(), 'blocks.1.a': t() })), ['net.blocks.0.a', 'net.llm_adapter.b', 'net.blocks.1.a']);
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-tf-')), files = path.join(d, 'files'), src = path.join(d, 'c.safetensors');
+  for (const p of ['transformer', 'vae']) { fs.mkdirSync(path.join(files, p), { recursive: true }); fs.writeFileSync(path.join(files, p, 'config.json'), '{"num_layers":28}'); }
+  const h = Buffer.from(JSON.stringify({ 'model.diffusion_model.blocks.2.a': t() })), n = Buffer.alloc(8); n.writeBigUInt64LE(BigInt(h.length)); fs.writeFileSync(src, Buffer.concat([n, h, Buffer.from('DATADATA')]));
+  const p = await prepare({ file: src, files, home: path.join(d, 'home') }), got = readHeader(p.model);
+  assert.deepEqual(Object.keys(got), ['net.blocks.2.a']); assert.equal(fs.readFileSync(p.model).subarray(-8).toString(), 'DATADATA');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(p.base, 'transformer', 'config.json'))).num_layers, 3); assert.ok(fs.existsSync(path.join(p.base, 'vae', 'config.json')));
+  fs.rmSync(path.join(d, 'home'), { recursive: true, force: true }); assert.ok(fs.existsSync(path.join(files, 'vae', 'config.json'))); // the links go, the official files stay
+  fs.rmSync(d, { recursive: true, force: true });
+  assert.equal(pace('xl', 0, { name: 'NVIDIA GeForce RTX 5090' }).step, 1.2); assert.ok(pace('xl', 0, { name: 'NVIDIA GeForce RTX 3060' }).step > 5); assert.equal(pace('xl', 0, { name: 'Odd card', gb: 24 }).sure, 0);
+  assert.ok(pace('anima', 40, { name: 'RTX 5090' }).step > pace('anima', 28, { name: 'RTX 5090' }).step); assert.deepEqual(pace('xl', 0, null, { step: 2, start: 30 }), { step: 2, start: 30, sure: 2 });
+  { // two epochs of 10 steps, 2 s each: the epoch line after the last step must not count as ten more steps
+    const me = { epoch: 0, epochs: 0, step: 0, steps: 0, at: 0, from: 0, total: 99 }; let now = 0; noteProgress(me, { epoch: 0, epochs: 2 }, now);
+    for (let e = 1; e <= 2; e++) { for (let i = 1; i <= 10; i++) noteProgress(me, { step: i, steps: 10 }, now += 2000); noteProgress(me, { epoch: e, epochs: 2 }, now); if (e === 1) { noteProgress(me, { step: 0, steps: 10 }, now); assert.equal(me.n, 10); } }
+    assert.equal(me.total, 20); assert.equal(me.n, 20); assert.equal((me.last - me.at) / 1000 / (me.n - me.from), 2);
+  }
+  const P = { step: 1, start: 60 };
+  assert.equal(trainLeft({ t0: 0, total: 100, pace: P, now: 60e3 }), 110); // nothing measured yet: the estimate runs down
+  assert.equal(trainLeft({ t0: 0, at: 100e3, from: 3, last: 200e3, n: 53, total: 103, pace: P, now: 200e3 }), 110); // measured: 2 s a step
+  assert.equal(aboutTime(30), 'less than a minute'); assert.equal(aboutTime(27 * 60), 'about 25 minutes'); assert.equal(aboutTime(71 * 60), 'about 1 hour 10 minutes'); assert.equal(aboutTime(120 * 60), 'about 2 hours');
+  assert.match(guessText(100, { ...P, sure: 1 }, 'NVIDIA GeForce RTX 5090'), /about 3 minutes on your RTX 5090/);
+  console.log('training files ok');
+}
 
 { // tidyAlpha: a lone speck goes, a pinhole is filled, see-through touching the edge stays
   const w = 12, h = 12, a = new Uint8Array(w * h);

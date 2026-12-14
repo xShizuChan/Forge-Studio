@@ -474,6 +474,8 @@ export function parseGpu(text) {
   const [used, total, temp, load] = p.map(Number);
   return total > 0 ? { used: Math.round(used), total: Math.round(total), temp: Math.round(temp), load: Math.round(load) } : null;
 }
+let gpuModel = null; // the card's name, read once: the trainer's time estimate
+const gpuCard = async () => { const g = await gpuInfo(); gpuModel ??= g ? await new Promise(ok => execFile(SMI, ['--query-gpu=name', '--format=csv,noheader'], { windowsHide: true, timeout: 3000 }, (e, out) => ok(e ? '' : String(out).split(/\r?\n/)[0].trim()))) : null; return { name: gpuModel || '', gb: g ? Math.round(g.total / 1024) : null }; };
 let gpuAt = 0, gpuLast = null, gpuFails = 0, gpuBusy = null, noGpu = false; // noGpu: no program, or three reads in a row failed: not asked again this run
 function gpuInfo() {
   if (noGpu || Date.now() - gpuAt < 2000) return Promise.resolve(gpuLast);
@@ -1790,7 +1792,7 @@ const busyNow = () => making() ? BUSY : forgePulling ? { ...BUSY, error: 'Forge 
 function watchPages() { // HIDDEN only: no page open for a while → Studio was closed
   const now = Date.now();
   for (const [id, p] of pages) if (!p.live && !pageOpen(p, now)) pages.delete(id);
-  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() || !!forgePulling || train.busy() || comfy.busy() });
+  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() || !!forgePulling || train.working() || comfy.busy() });
   emptySince = r.emptySince;
   if (r.due && data.settings.onClose !== 'keep') quit('its page was closed');
 }
@@ -1934,7 +1936,7 @@ const SAMPLE = { date: new Date(), seed: '1', preset: 'p', model: 'm' }; // to c
 // no picture, upscale, merge or rename starts (the graphics card and the base checkpoint are the trainer's).
 const train = trainSetup({ root: ROOT, forgeDir, settings: () => data.settings, keepDir: dir => { keep('trainerDir', dir || undefined); saveData(); },
   models: () => scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs()), incognito: () => !!incog,
-  busy: () => !!(making() || renaming || forgePulling || forgeCtl.busy() || civitai.busy()), hold: on => { renaming = on; }, forge, forgeUp, forgeCtl, move, explorer });
+  busy: () => !!(making() || renaming || forgePulling || forgeCtl.busy() || civitai.busy()), hold: on => { renaming = on; }, forge, forgeUp, forgeCtl, move, explorer, gpu: gpuCard, ollama });
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {

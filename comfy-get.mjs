@@ -15,7 +15,7 @@ const ARCHIVE = 'engine.7z', TOOL = '7zr.exe', TEMP = 'unpack-temp', VERSION = '
 // What Remove everything deletes besides Studio's model files (those by name): the engine, its archive and tools, and the input\ and
 // user\ folders the engine makes for itself.
 export const REMOVE_ALL = engine => [engine.folder, 'input', 'user', VERSION, ARCHIVE, ARCHIVE + '.part', TOOL, TOOL + '.part', TEMP];
-const STOPPED = 'The download stopped. Select Set up again to continue where it left off.', DAMAGED = 'The download was damaged. Try again.';
+const DAMAGED = 'The download was damaged. Try again.';
 const plain = m => Object.assign(new Error(m), { plain: true }); // a message for the user, passed on as is
 
 // ---------- pure helpers (test.mjs) ----------
@@ -59,7 +59,9 @@ export async function unpack(archive, into, { sevenZip } = {}) {
   return run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', archive, '-C', into]);
 }
 
-export function makeGetter({ dir, log = console.log }) {
+// again: the button that starts the download, for the message when it stops halfway.
+export function makeGetter({ dir, log = console.log, again = 'Set up' }) {
+  const STOPPED = `The download stopped. Select ${again} again to continue where it left off.`;
   dir = path.resolve(dir);
   const models = path.join(dir, 'models');
   const st = { busy: false, what: null, file: null, step: null, done: 0, total: 0, error: null };
@@ -215,9 +217,9 @@ export function makeGetter({ dir, log = console.log }) {
   // files already hold.
   const partBytes = (p, max) => Math.max(0, Math.min(size(p + '.part'), max)), archive = path.join(dir, ARCHIVE);
   const toFetch = (engine, files) => files.reduce((s, f) => s + f.bytes - partBytes(target(f), f.bytes), 0)
-    + (ready(engine) || size(archive) === engine.bytes ? 0 : engine.bytes - partBytes(archive, engine.bytes));
+    + (!engine || ready(engine) || size(archive) === engine.bytes ? 0 : engine.bytes - partBytes(archive, engine.bytes));
   // True while anything Studio put in the folder is still there: Change folder waits for Remove everything.
-  const left = (engine, files = []) => [...REMOVE_ALL(engine).map(p => path.join(dir, p)), ...files.flatMap(f => [target(f), target(f) + '.part'])].some(p => fs.existsSync(p));
+  const left = (engine, files = []) => [...(engine ? REMOVE_ALL(engine) : []).map(p => path.join(dir, p)), ...files.flatMap(f => [target(f), target(f) + '.part'])].some(p => fs.existsSync(p));
 
   return { state: () => ({ ...st }), have, getFiles, installEngine, engineReady: ready, cancel, removeFiles, removeAll, left, toFetch, unpack };
 }

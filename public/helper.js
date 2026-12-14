@@ -35,7 +35,7 @@ function setup() {
   let watching = false; // a job started or seen running in this page: its end gets a toast
   function draw() {
     $('#aiBtn').hidden = !ready();
-    const j = st?.job, run = j && !j.done, model = st && (st.models.includes(D.settings.helperModel) ? D.settings.helperModel : st.models[0]);
+    const j = st?.job, run = j && !j.done, model = st && (st.models.includes(D.settings.helperModel) ? D.settings.helperModel : st.fallback || st.models[0]);
     $('#sAiState').textContent = !st ? 'Studio could not check for Ollama' : !st.exe ? 'Not installed' : !st.up ? 'Installed, not running' : !st.models.length ? 'Running, no model yet' : `Ready: ${model}`;
     const want = st && st.up ? st.suggested.filter(m => !st.models.includes(m)) : [];
     $('#sAiActs').innerHTML = !st || run ? ''

@@ -1342,7 +1342,7 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
 @media (max-width: 640px) {
   header { gap: 8px; padding: 8px 12px; }
   header nav button { padding: 5px 4px; font-size: 13px; }
-  .brand { margin-right: 0; }
+  .brand { margin-right: 0; } #themeBtn { display: none; } /* one row of buttons; the colors are in Settings → Appearance too */
   main { padding: 12px 12px 24px; }
   .dock kbd { display: none; }
   .dock .primary { flex: 1; }

@@ -1246,6 +1246,47 @@ export function insideModelDirs(f, dirs = modelDirs(), real = fs.realpathSync) {
   } catch { return false; }
 }
 
+// ---------- Forge's defaults per model type, since its new presets (11 Dec 2026) ----------
+// Forge used to keep them in its settings (forge_checkpoint_anima, anima_t2i_step, …). Now presets\builtin.json has one preset per type,
+// presets\overrides.json the changed ones, and the setting forge_preset_models the checkpoint and VAE / text encoders by preset name.
+// Studio keeps working with the old names: these two translate. null: an older Forge, which has them in its settings itself.
+const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+export function typePresets(dir) {
+  const all = readJson(path.join(dir, 'presets', 'builtin.json')); if (!Array.isArray(all)) return null;
+  let over = null; try { over = readJson(path.join(dir, 'presets', 'overrides.json')); } catch {} // unreadable: Forge uses its built-in ones then, too
+  return Object.fromEntries(all.filter(p => p && /^\w+$/.test(p.arch) && p.t2i).map(p => [p.arch, over?.[p.arch]?.t2i ? over[p.arch] : p]));
+}
+export function presetOpts(types, models) {
+  const o = {};
+  for (const [a, p] of Object.entries(types)) {
+    const m = models?.[p.name] || {}, t = p.t2i, h = p.hr || {}, cfg2 = a === 'flux' ? p.distill && 'dcfg' : p.shift && 'shift';
+    Object.assign(o, { [`forge_checkpoint_${a}`]: m.checkpoint || '', [`forge_additional_modules_${a}`]: m.modules || [], [`${a}_t2i_sampler`]: t.sampler, [`${a}_t2i_scheduler`]: t.scheduler,
+      [`${a}_t2i_step`]: t.step, [`${a}_t2i_hr_step`]: h.step, [`${a}_t2i_cfg`]: t.cfg, [`${a}_t2i_hr_cfg`]: h.cfg, [`${a}_t2i_width`]: t.width, [`${a}_t2i_height`]: t.height,
+      ...(cfg2 && { [`${a}_t2i_dcfg`]: t[cfg2], [`${a}_t2i_hr_dcfg`]: h[cfg2] }) });
+  }
+  return o;
+}
+// The type's preset with Studio's values (old names) in it; what Studio does not set (Image → Image, the hires sampler, the name) stays.
+export function presetWith(p, a, o) {
+  const g = k => o[`${a}_t2i_${k}`], num = v => Number.isFinite(v) && v >= 0, str = v => typeof v === 'string' && v, n = structuredClone(p), cfg2 = a === 'flux' ? 'dcfg' : 'shift';
+  const put = (to, k, v, ok) => { if (ok(v)) to[k] = v; };
+  n.hr ||= { ...n.t2i };
+  put(n.t2i, 'sampler', g('sampler'), str); put(n.t2i, 'scheduler', g('scheduler'), str);
+  for (const k of ['step', 'cfg', 'width', 'height']) put(n.t2i, k, g(k), num);
+  put(n.hr, 'step', g('hr_step'), num); put(n.hr, 'cfg', g('hr_cfg'), num); put(n.t2i, cfg2, g('dcfg'), num); put(n.hr, cfg2, g('hr_dcfg'), num);
+  return n;
+}
+async function saveTypePreset({ arch, values }) {
+  const no = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
+  const dir = forgeDir(), p = typePresets(dir)?.[arch]; if (!p || !values || typeof values !== 'object') no('Forge has no such model type');
+  const f = path.join(dir, 'presets', 'overrides.json'); let over;
+  try { over = readJson(f) || {}; } catch { no('Forge’s presets\\overrides.json can’t be read: repair or delete it first', 409); }
+  const models = (await forge('GET', '/sdapi/v1/options')).forge_preset_models || {}, ck = values[`forge_checkpoint_${arch}`], mods = values[`forge_additional_modules_${arch}`];
+  await forge('POST', '/sdapi/v1/options', { forge_preset_models: { ...models, [p.name]: { ...models[p.name], ...(typeof ck === 'string' && ck && { checkpoint: ck }), ...(Array.isArray(mods) && { modules: mods.filter(m => typeof m === 'string') }) } } });
+  fs.writeFileSync(f + '.tmp', JSON.stringify({ ...over, [arch]: presetWith(p, arch, values) }, null, 2)); fs.renameSync(f + '.tmp', f);
+  return { ok: true };
+}
+
 // ---------- rename a model file (Settings → Models): the file and its sidecars, then what names it here and in Forge ----------
 // Past pictures, recent prompts, the model type defaults' extras and other tabs keep the old name. One rename at a time; no
 // generation meanwhile (generate() and upscale() refuse while renaming is set).
@@ -1260,6 +1301,11 @@ export function forgeFix(opts, { kind, was, now, from, to }) {
     if (kind === 'ckpt' && (k === 'sd_model_checkpoint' || k.startsWith('forge_checkpoint_')) && typeof v === 'string' && same(v.replace(/ \[[0-9a-f]+\]$/i, ''), was)) out[k] = now;
     if ((kind === 'vae' || kind === 'te') && /^forge_additional_modules(_\w+)?$/.test(k) && Array.isArray(v) && v.some(hit))
       out[k] = v.map(p => hit(p) ? p.slice(0, p.length - path.win32.basename(p).length) + name : p);
+    if (k === 'forge_preset_models' && v && typeof v === 'object') { // the newer Forge: { preset name: { checkpoint, modules } }, the same two kinds
+      const n = Object.fromEntries(Object.entries(v).map(([p, m]) => { const x = forgeFix({ forge_checkpoint_x: m?.checkpoint, forge_additional_modules_x: m?.modules }, { kind, was, now, from, to });
+        return [p, { ...m, ...(x.forge_checkpoint_x && { checkpoint: x.forge_checkpoint_x }), ...(x.forge_additional_modules_x && { modules: x.forge_additional_modules_x }) }]; }));
+      if (JSON.stringify(n) !== JSON.stringify(v)) out[k] = n;
+    }
   }
   return out;
 }
@@ -2203,6 +2249,10 @@ export const server = http.createServer(async (req, res) => {
       const out = await danbooru(url, req, res);
       return out === true ? undefined : out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
     }
+    if (url.pathname === '/studio/type-presets' && req.method === 'GET') { // the newer Forge's defaults per model type, under their old names; {} for an older one
+      const t = typePresets(forgeDir()); return send(res, 200, t ? presetOpts(t, (await forge('GET', '/sdapi/v1/options')).forge_preset_models) : {});
+    }
+    if (url.pathname === '/studio/type-presets' && req.method === 'POST') return send(res, 200, await saveTypePreset(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());
     // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path
     if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs()));

@@ -343,6 +343,7 @@ async function loadLists(refresh) {
   if (refresh) await Promise.all(['refresh-checkpoints', 'refresh-vae', 'refresh-loras'].map(e => api('/sdapi/v1/' + e, { method: 'POST' }).catch(() => {})));
   const [models, modules, samplers, scheds, loras, ups, opts, styles] = await Promise.all(
     ['sd-models', 'sd-modules', 'samplers', 'schedulers', 'loras', 'upscalers', 'options', 'prompt-styles'].map(e => api('/sdapi/v1/' + e)));
+  if ('forge_preset_models' in opts) Object.assign(opts, await api('/studio/type-presets').catch(() => ({}))); // Forge since 11 Dec 2026 keeps them in preset files
   forgeOpts = opts;
   const f = readForm();
   const archs = Object.keys(opts).map(k => k.match(/^forge_checkpoint_(\w+)$/)?.[1]).filter(Boolean);
@@ -557,7 +558,8 @@ async function saveTypeDefaults() {
   };
   if (`${a}_t2i_dcfg` in forgeOpts) Object.assign(o, { [`${a}_t2i_dcfg`]: f.shift, [`${a}_t2i_hr_dcfg`]: f.shift });
   try {
-    await api('/sdapi/v1/options', { method: 'POST', body: o });
+    if ('forge_preset_models' in forgeOpts) await api('/studio/type-presets', { method: 'POST', body: { arch: a, values: o } });
+    else await api('/sdapi/v1/options', { method: 'POST', body: o });
     Object.assign(forgeOpts, o);
     D.typeExtras = { ...D.typeExtras, [a]: { hr: f.hr, hrUpscaler: f.hrUpscaler, hrScale: f.hrScale, hrDenoise: f.hrDenoise } };
     if (await persist('typeExtras')) toast(`Saved as ${archLabel(a)} defaults`);

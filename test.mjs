@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES, tidyAlpha } from './public/emote.js';
@@ -1193,6 +1193,21 @@ console.log('ok');
   assert.deepEqual(parseGpu('4564, 32607, 35.31, 18\n'), { used: 4564, total: 32607, temp: 35, load: 18 });
   assert.deepEqual(parseGpu('\r\n4564, 32607, 35.6, 18\r\n1, 2, 3, 4\n'), { used: 4564, total: 32607, temp: 36, load: 18 }); // the first card, blank lines skipped
   for (const bad of ['N/A, N/A, 35, 1', '', '4564, 32607, 35', '1, 0, 35, 1', ', 100, 35, 1', 'a,b,c,d', null, undefined]) assert.equal(parseGpu(bad), null, String(bad));
+  { // Forge's newer presets, read and written under the old names
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-presets-')), s = { sampler: 'ER SDE', scheduler: 'Beta', step: 32, cfg: 4, width: 0, height: 0, batch_size: 1, shift: 3 };
+    assert.equal(typePresets(d), null); fs.mkdirSync(path.join(d, 'presets'));
+    const anima = { name: 'Anima', arch: 'anima', shift: true, t2i: s, hr: { ...s, sampler: 'Use same sampler' }, i2i: { ...s } }, sd = { name: 'SD1', arch: 'sd', t2i: { ...s, shift: undefined }, hr: s, i2i: s };
+    fs.writeFileSync(path.join(d, 'presets', 'builtin.json'), JSON.stringify([sd, anima]));
+    const o = presetOpts(typePresets(d), { Anima: { checkpoint: 'a.safetensors', modules: ['C:\\m\\v.safetensors'] } });
+    assert.deepEqual([o.forge_checkpoint_anima, o.forge_additional_modules_anima, o.anima_t2i_step, o.anima_t2i_dcfg, o.forge_checkpoint_sd, 'sd_t2i_dcfg' in o], ['a.safetensors', ['C:\\m\\v.safetensors'], 32, 3, '', false]);
+    const n = presetWith(anima, 'anima', { anima_t2i_step: 20, anima_t2i_dcfg: 5, anima_t2i_hr_step: 9, anima_t2i_width: 832, anima_t2i_cfg: NaN });
+    assert.deepEqual([n.t2i.step, n.t2i.shift, n.t2i.width, n.t2i.cfg, n.hr.step, n.hr.sampler, n.i2i.step, n.name, anima.t2i.step], [20, 5, 832, 4, 9, 'Use same sampler', 32, 'Anima', 32]);
+    fs.writeFileSync(path.join(d, 'presets', 'overrides.json'), JSON.stringify({ anima: n })); assert.equal(typePresets(d).anima.t2i.step, 20);
+    fs.writeFileSync(path.join(d, 'presets', 'overrides.json'), '{broken'); assert.equal(typePresets(d).anima.t2i.step, 32); fs.rmSync(d, { recursive: true });
+    assert.deepEqual(forgeFix({ forge_preset_models: { Anima: { checkpoint: 'x.safetensors', dtype: 'A' }, SDXL: { checkpoint: 'y.safetensors' } } }, { kind: 'ckpt', was: 'x.safetensors', now: 'z.safetensors' }),
+      { forge_preset_models: { Anima: { checkpoint: 'z.safetensors', dtype: 'A' }, SDXL: { checkpoint: 'y.safetensors' } } });
+    assert.deepEqual(forgeFix({ forge_preset_models: { Anima: { checkpoint: 'x.safetensors' } } }, { kind: 'ckpt', was: 'q.safetensors', now: 'z.safetensors' }), {});
+  }
   // a card too busy to answer comes back; only a PC without NVIDIA's program is never asked again
   let gs = gpuNext({ last: null, fails: 0, seen: false }, undefined, { used: 1 }); for (let i = 0; i < 2; i++) { gs = gpuNext(gs, null, null); assert.deepEqual(gs.last, { used: 1 }); }
   for (let i = 0; i < 5; i++) gs = gpuNext(gs, 'ENOENT', null); assert.equal(gs.last, null); assert.equal(gs.none, false); assert.equal(gs.wait, 15000);

@@ -476,17 +476,18 @@ export function parseGpu(text) {
 }
 let gpuModel = null; // the card's name, read once: the trainer's time estimate
 const gpuCard = async () => { const g = await gpuInfo(); gpuModel ??= g ? await new Promise(ok => execFile(SMI, ['--query-gpu=name', '--format=csv,noheader'], { windowsHide: true, timeout: 3000 }, (e, out) => ok(e ? '' : String(out).split(/\r?\n/)[0].trim()))) : null; return { name: gpuModel || '', gb: g ? Math.round(g.total / 1024) : null }; };
-let gpuAt = 0, gpuLast = null, gpuFails = 0, gpuBusy = null, noGpu = false; // noGpu: no program, or three reads in a row failed: not asked again this run
+// After one read (code: its error, g: its numbers or null). A busy card can answer too late for a while: the last numbers stay for two failed reads,
+// then the meter hides and Studio keeps asking, every 15 s. Only a PC that never had NVIDIA's program is not asked again (none).
+export const gpuNext = (s, code, g) => g ? { last: g, fails: 0, seen: true, none: false, wait: 2000 }
+  : { last: s.fails < 2 ? s.last : null, fails: s.fails + 1, seen: s.seen, none: code === 'ENOENT' && !s.seen, wait: s.fails < 2 ? 2000 : 15000 };
+let gpuAt = 0, gpuBusy = null, gpuState = { last: null, fails: 0, seen: false, none: false, wait: 2000 };
 function gpuInfo() {
-  if (noGpu || Date.now() - gpuAt < 2000) return Promise.resolve(gpuLast);
+  if (gpuState.none || Date.now() - gpuAt < gpuState.wait) return Promise.resolve(gpuState.last);
   return gpuBusy ||= new Promise(ok => {
     execFile(SMI, ['--query-gpu=memory.used,memory.total,temperature.gpu,utilization.gpu', '--format=csv,noheader,nounits'], { windowsHide: true, timeout: 3000 }, (err, out) => {
       gpuAt = Date.now(); gpuBusy = null;
-      gpuLast = err ? null : parseGpu(out);
-      if (err?.code === 'ENOENT') noGpu = true;
-      else if (gpuLast) gpuFails = 0;
-      else if (++gpuFails >= 3) noGpu = true;
-      ok(gpuLast);
+      gpuState = gpuNext(gpuState, err?.code, err ? null : parseGpu(out));
+      ok(gpuState.last);
     });
   });
 }
@@ -1965,9 +1966,9 @@ export const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/studio/forge' && req.method === 'GET') // the page asks every few seconds
       return send(res, 200, { up: await forgeUp(), boot: BOOT, ...forgeCtl.info(), extra: data.settings.forgeArgs || '', hidden: HIDDEN, restartable: LAUNCHER || BG, url: FORGE.origin, pages: pages.size, scan: lastScan });
-    if (url.pathname === '/studio/gpu' && req.method === 'GET') { // the header's graphics card meter: { gpu } (null: this read failed), or { none: true } for good
+    if (url.pathname === '/studio/gpu' && req.method === 'GET') { // the header's graphics card meter: { gpu } (null: no answer just now), or { none: true } for good
       const gpu = await gpuInfo();
-      return send(res, 200, noGpu ? { none: true } : { gpu });
+      return send(res, 200, gpuState.none ? { none: true } : { gpu });
     }
     if (url.pathname === '/studio/forge' && req.method === 'POST') { // { op: start | stop | restart | args | reveal-log, value }
       const { op, value, force } = JSON.parse(await readBody(req));

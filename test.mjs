@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES, tidyAlpha } from './public/emote.js';
@@ -1193,6 +1193,10 @@ console.log('ok');
   assert.deepEqual(parseGpu('4564, 32607, 35.31, 18\n'), { used: 4564, total: 32607, temp: 35, load: 18 });
   assert.deepEqual(parseGpu('\r\n4564, 32607, 35.6, 18\r\n1, 2, 3, 4\n'), { used: 4564, total: 32607, temp: 36, load: 18 }); // the first card, blank lines skipped
   for (const bad of ['N/A, N/A, 35, 1', '', '4564, 32607, 35', '1, 0, 35, 1', ', 100, 35, 1', 'a,b,c,d', null, undefined]) assert.equal(parseGpu(bad), null, String(bad));
+  // a card too busy to answer comes back; only a PC without NVIDIA's program is never asked again
+  let gs = gpuNext({ last: null, fails: 0, seen: false }, undefined, { used: 1 }); for (let i = 0; i < 2; i++) { gs = gpuNext(gs, null, null); assert.deepEqual(gs.last, { used: 1 }); }
+  for (let i = 0; i < 5; i++) gs = gpuNext(gs, 'ENOENT', null); assert.equal(gs.last, null); assert.equal(gs.none, false); assert.equal(gs.wait, 15000);
+  gs = gpuNext(gs, undefined, { used: 2 }); assert.deepEqual([gs.last, gs.wait], [{ used: 2 }, 2000]); assert.equal(gpuNext({ last: null, fails: 0, seen: false }, 'ENOENT', null).none, true);
   // wallpaper: only a saved picture on Windows
   const pic = { file: 'D:\\a.png', saved: true };
   assert.equal(wallpaperWhy(pic, 'win32'), '');

@@ -624,7 +624,7 @@ async function watchForge() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { watchForge(); watchGpu(); } });
 // The graphics card meter beside the Forge pill (server.mjs /studio/gpu): its own 3 s timer, only while this tab is on screen, during a job too.
-// No NVIDIA card or program: the server says { none: true } once and the meter stays away for good. Nothing is stored.
+// No NVIDIA program: the server says { none: true } once and the meter stays away for good. Nothing is stored.
 let gpuOff = false, gpuGBNow = null;
 window.gpuGB = () => gpuGBNow; // the LoRA trainer and the prompt helper grey out what the card can't run
 const gpuKnown = gb => { if (gb !== gpuGBNow) { gpuGBNow = gb; document.dispatchEvent(new Event('gpu')); } };

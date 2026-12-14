@@ -2268,7 +2268,7 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // A Forge that Studio started goes with it (Windows would end it anyway: it is Studio's child).
   for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} try { comfy.stopSync(); } catch {} wipeIncog(); pics.flush(); process.exit(0); });
   server.listen(PORT, '127.0.0.1', () => {
-    clearUnsaved(); qLoad();
+    clearUnsaved(); qLoad(); train.tidy();
     comfy.init().catch(e => console.error('Could not clear the video engine\'s leftovers:', e.message)); // its working folder, and an engine left from a crash
     console.log(`Forge Studio: ${page}  (Forge: ${FORGE.origin})`);
     openPage();

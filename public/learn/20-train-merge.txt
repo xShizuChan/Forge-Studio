@@ -12,16 +12,18 @@ In the Gallery, press **Select**, pick your pictures, then **LoRA dataset…**. 
 [go: Open the Gallery | gallery]
 
 ## 2. Train
-In **Train a LoRA**, set the **Dataset folder** (or **Use my last dataset export**), pick a **Base checkpoint** (SDXL-family, SD 1.5, Anima, Z-Image Turbo or Flux 2 Klein 4B), name the LoRA and type the same trigger word. The defaults (10 epochs, Medium size, Standard speed, 4 repeats) are a good start. Press **Start**. The line above **Start** says about how long it takes on your graphics card, and the bar counts down while it trains. Keep a Studio tab open: closing Studio ends the training. The new LoRA lands in Forge's Lora folder; **Refresh models and LoRAs** in the Forge menu shows it.
+In **Train a LoRA**, set the **Dataset folder** (or **Use my last dataset export**), pick a **Base checkpoint** (SDXL-family, SD 1.5, Anima, Z-Image Turbo, Krea 2, Flux 1 Dev or Flux 2 Klein 4B), name the LoRA and type the same trigger word. The defaults (10 epochs, Medium size, Standard speed, 4 repeats) are a good start. Press **Start**. The line above **Start** says about how long it takes on your graphics card, and the bar counts down while it trains. Keep a Studio tab open: closing Studio ends the training. The new LoRA lands in Forge's Lora folder; **Refresh models and LoRAs** in the Forge menu shows it.
 [go: Open Train a LoRA | train]
 
-## Training on Anima, Z-Image and Flux 2 Klein
+## Training on Anima, Z-Image, Krea and Flux
 Anima needs some extra files once. Pick an Anima checkpoint and press **Get training files**: Studio shows the size first, and only downloads what that type needs. If your checkpoint is compressed (fp8, int8 or GGUF), it can't be trained on. Studio then offers the official model instead, or you can get a full-size version: look for fp16, bf16 or full on its page.
 
-Z-Image Turbo and Flux 2 Klein are always trained on a model made for training, because the normal versions are sped up and don't learn well. Pick your checkpoint, press **Train on … instead**, then **Get training files** (about 20.5 GB for Z-Image, 16 GB for Klein). The finished LoRA works with your normal Z-Image Turbo or Klein 4B checkpoint, but not with the bigger Klein 9B. When you make pictures with it, describe your character in the prompt too (hair, eyes, clothes), not only the trigger word: these models follow the description closely.
+Z-Image Turbo, Krea 2 and Flux 2 Klein are always trained on a model made for training, because the normal versions are sped up and don't learn well. Pick your checkpoint, press **Train on … instead**, then **Get training files** (about 20.5 GB for Z-Image, 35.5 GB for Krea 2, 16 GB for Klein). The finished LoRA works with your normal Z-Image Turbo, Krea 2 or Klein 4B checkpoint, but not with the bigger Klein 9B. When you make pictures with it, describe your character in the prompt too (hair, eyes, clothes), not only the trigger word: these models follow the description closely.
+
+Flux 1 Dev is trained on a full-size Flux 1 Dev checkpoint of your own. Its helper files are about 10 GB, but Studio uses the ones Forge already has if they are the full-size versions (fp16).
 
 ## Captions: tags or sentences
-Every picture needs a text file. If the prompt helper is set up with a model that can look at pictures, **Write the captions with AI** does it for you. SDXL-family and SD 1.5 read **tags**. Anima reads both tags and **plain sentences**. Z-Image and Flux 2 Klein read **plain sentences** best. Open a few of the text files and fix what is wrong: the LoRA learns from them.
+Every picture needs a text file. If the prompt helper is set up with a model that can look at pictures, **Write the captions with AI** does it for you. SDXL-family and SD 1.5 read **tags**. Anima reads both tags and **plain sentences**. Z-Image, Krea 2 and Flux read **plain sentences** best. Open a few of the text files and fix what is wrong: the LoRA learns from them.
 
 ## Merge checkpoints
 **Merge** mixes two checkpoints into a new one; the originals stay as they are. Both must be the same kind of model. Pick **Checkpoint A** and **B**, and the **Multiplier**: 0.5 is half and half, 0.2 is mostly A. Name the result and press **Merge**. Forge can be off: it runs on this PC and takes a few minutes. **Add difference** is the advanced method that also needs a Checkpoint C.

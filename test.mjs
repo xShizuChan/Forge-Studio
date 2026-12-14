@@ -46,10 +46,11 @@ import { helperStyle, protect, restore } from './public/helper.js';
 import { surprise, swapSurprise, OUTFITS, SCENES, LOOKS } from './public/surprise.js';
 import { metaToInfotext, metaParts, picResources, fixLoraNames } from './public/civitai.js';
 import { nsfwNum, slimPic, ttlCache, slimPage } from './civitai.mjs';
-import { pace, noteProgress } from './train.mjs';
+import { pace, learned, noteProgress } from './train.mjs';
 import { helperDefault, VISION } from './ollama.mjs';
-import { KINDS, filesOf, trainRes, isSmall, isKlein9, blocksOf, renamed, prepare } from './trainfiles.mjs';
-import { trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps, loraNameTaken } from './train.mjs';
+import crypto from 'node:crypto';
+import { KINDS, filesOf, trainRes, isSmall, isKlein9, fluxWhy, kreaNames, presetOf, prepareFlux, blocksOf, renamed, prepare } from './trainfiles.mjs';
+import { trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps, loraNameTaken, setup as trainSetup } from './train.mjs';
 import { trainProgressText, trainGpuWhy, TRAIN_GB, KIND_NAMES, trainLeft, aboutTime, guessText } from './public/train.js';
 import { placeNote, TOURS } from './public/tour.js';
 
@@ -1986,7 +1987,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
 { // training files, checkpoint headers, the time estimate
   for (const k of Object.keys(KINDS)) { assert.equal(KINDS[k].rates.length, 3); for (const f of filesOf(k, true)) { assert.match(f.sha256, /^[0-9a-f]{64}$/); assert.ok(f.bytes > 0 && f.url.startsWith('https://huggingface.co/')); } }
   assert.equal(filesOf('xl', true).length, 0); assert.equal(filesOf('anima', true).length - filesOf('anima', false).length, 1);
-  for (const k of ['zit', 'klein']) { assert.ok(KINDS[k].only); assert.equal(filesOf(k, false).length, filesOf(k, true).length); assert.ok(filesOf(k, true).some(f => f.kind === k + '/transformer' && f.bytes > 2e9)); } // always on the official model: one download
+  for (const k of ['zit', 'klein', 'krea']) { assert.ok(KINDS[k].only); assert.equal(filesOf(k, false).length, filesOf(k, true).length); assert.ok(filesOf(k, true).some(f => /^(diffusion_pytorch_model|krea2_raw)/.test(f.name) && f.bytes > 7e9)); } // always on the official model: one download
   assert.deepEqual(Object.keys(TRAIN_GB).map(k => [k, TRAIN_GB[k], KIND_NAMES[k]]), Object.keys(KINDS).map(k => [k, KINDS[k].gb, KINDS[k].label])); // the page's list is the server's
   assert.equal(trainRes('anima', 32), 1024); assert.equal(trainRes('anima', 8), 512); assert.equal(trainRes('anima', null), 768); assert.equal(trainRes('xl', 32), undefined);
   const t = (dtype = 'BF16', shape = [2, 2]) => ({ dtype, shape, data_offsets: [0, 8] });
@@ -1994,6 +1995,11 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.equal(isKlein9({ 'img_in.weight': t('BF16', [4096, 128]) }), true); assert.equal(isKlein9({ 'model.diffusion_model.img_in.weight': t('BF16', [3072, 128]) }), false);
   assert.deepEqual(trainConfig({ base: 'b', out: 'o', concepts: 'c', work: 'w', epochs: 1, rank: 16, lr: 1, model: '' }).transformer, { model_name: '' }); // replaces the preset's download address
   assert.ok(pace('zit', 0, { name: 'RTX 3060' }, null, 512).step < pace('zit', 0, { name: 'RTX 3060' }, null, 1024).step / 3);
+  const fx = (ch, more) => ({ 'model.diffusion_model.img_in.weight': t('BF16', [3072, ch]), ...more }), gd = { 'model.diffusion_model.guidance_in.in_layer.weight': t() };
+  assert.equal(fluxWhy(fx(64, gd)), ''); assert.match(fluxWhy(fx(64)), /Schnell/); assert.match(fluxWhy(fx(384, gd)), /filling in/); assert.match(fluxWhy({}), /not a kind/);
+  assert.deepEqual(Object.entries(kreaNames({ __metadata__: {}, 'blocks.3.mod.lin': t('F32', [36864]), 'blocks.3.attn.qknorm.knorm.scale': t(), 'txtfusion.refiner_blocks.1.mlp.up.weight': t(), 'last.norm.scale': t(), 'txtmlp.3.bias': t() })).map(([k, v]) => k + (k.endsWith('table') ? v.shape : '')),
+    ['transformer_blocks.3.scale_shift_table6,6144', 'transformer_blocks.3.attn.norm_k.weight', 'text_fusion.refiner_blocks.1.ff.up.weight', 'final_layer.norm.weight', 'txt_in.linear_2.bias']);
+  assert.throws(() => kreaNames({ 'new.thing': t() }), /does not know/); assert.match(presetOf('krea', 16), /16GB/); assert.match(presetOf('krea', 32), /24GB/); assert.equal(presetOf('xl', 8), KINDS.xl.preset);
   assert.equal(helperDefault([VISION[0], 'text:14b']), 'text:14b'); assert.equal(helperDefault([VISION[0]]), VISION[0]);
   assert.equal(blocksOf({ 'net.blocks.0.x': t(), 'net.blocks.39.x': t(), 'net.llm_adapter.blocks.55.x': t() }), 40); assert.equal(blocksOf({ 'model.diffusion_model.input_blocks.1.x': t() }), 0);
   assert.deepEqual(Object.keys(renamed({ __metadata__: {}, 'model.diffusion_model.blocks.0.a': t(), 'net.llm_adapter.b': t(), 'blocks.1.a': t() })), ['net.blocks.0.a', 'net.llm_adapter.b', 'net.blocks.1.a']);
@@ -2003,6 +2009,26 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   const p = await prepare({ file: src, files, home: path.join(d, 'home') }), got = readHeader(p.model);
   assert.deepEqual(Object.keys(got), ['net.blocks.2.a']); assert.equal(fs.readFileSync(p.model).subarray(-8).toString(), 'DATADATA');
   assert.equal(JSON.parse(fs.readFileSync(path.join(p.base, 'transformer', 'config.json'))).num_layers, 3); assert.ok(fs.existsSync(path.join(p.base, 'vae', 'config.json')));
+  const pf = prepareFlux({ file: src, files, home: path.join(d, 'home2') }); assert.equal(pf.base, files); assert.equal(pf.env.HF_HUB_OFFLINE, '1');
+  assert.ok(fs.existsSync(path.join(pf.env.HF_HUB_CACHE, 'models--black-forest-labs--FLUX.1-dev', 'snapshots', fs.readFileSync(path.join(pf.env.HF_HUB_CACHE, 'models--black-forest-labs--FLUX.1-dev', 'refs', 'main'), 'utf8'), 'transformer', 'config.json')));
+  { // a big training file this PC has already is linked, not downloaded; another file of that size is not, and neither is touched
+    const good = Buffer.alloc(5e7, 1), bad = Buffer.alloc(5e7, 2), te = path.join(d, 'te.safetensors'), root = path.join(d, 'studio'), sha = crypto.createHash('sha256').update(good).digest('hex');
+    KINDS.tst = { label: 'T', files: [['vae/m.safetensors', 5e7, sha, 'https://example.invalid/m']] };
+    const tr = trainSetup({ root, forgeDir: () => d, settings: () => ({}), models: () => ({ [te]: { kind: 'te' } }), busy: () => false, forgeUp: async () => false, forgeCtl: { managed: () => false } });
+    const post = b => tr(new URL('http://x/studio/train'), { method: 'POST' }, JSON.stringify(b)), wait = async () => { for (let i = 0; i < 200; i++) { const s = await tr(new URL('http://x/studio/train'), { method: 'GET' }); if (!s.get.busy) return s; await new Promise(r => setTimeout(r, 20)); } throw new Error('never ended'); };
+    fs.writeFileSync(te, bad); await post({ op: 'files', kind: 'tst' }); let st = await wait(), to = path.join(root, 'train', 'models', 'tst', 'vae', 'm.safetensors');
+    assert.match(st.get.error, /different version/); assert.equal(st.files.tst.parts, false); assert.equal(st.files.tst.partsBytes, 5e7); assert.ok(!fs.existsSync(to));
+    const te2 = path.join(d, 'te2.safetensors'); fs.writeFileSync(te2, good);
+    const tr2 = trainSetup({ root, forgeDir: () => d, settings: () => ({}), models: () => ({ [te2]: { kind: 'te' } }), busy: () => false, forgeUp: async () => false, forgeCtl: { managed: () => false } });
+    await tr2(new URL('http://x/studio/train'), { method: 'POST' }, JSON.stringify({ op: 'files', kind: 'tst' }));
+    for (let i = 0; i < 200 && !fs.existsSync(to); i++) await new Promise(r => setTimeout(r, 20));
+    assert.equal(fs.statSync(to).ino, fs.statSync(te2).ino);
+    await new Promise(r => setTimeout(r, 50)); await tr2(new URL('http://x/studio/train'), { method: 'POST' }, JSON.stringify({ op: 'filesremove', kind: 'tst' }));
+    assert.ok(!fs.existsSync(to)); assert.ok(fs.readFileSync(te2).equals(good)); assert.ok(fs.readFileSync(te).equals(bad)); delete KINDS.tst;
+    const run = path.join(root, 'train', '1234567890123', 'base'); fs.mkdirSync(run, { recursive: true }); // a run of a Studio that is still open
+    const tr3 = trainSetup({ root, forgeDir: () => d, settings: () => ({}), models: () => ({}), busy: () => false, forgeUp: async () => false, forgeCtl: { managed: () => false } });
+    assert.ok(fs.existsSync(run)); tr3.tidy(); assert.ok(!fs.existsSync(run)); // only the Studio that owns the port tidies
+  }
   fs.rmSync(path.join(d, 'home'), { recursive: true, force: true }); assert.ok(fs.existsSync(path.join(files, 'vae', 'config.json'))); // the links go, the official files stay
   fs.rmSync(d, { recursive: true, force: true });
   assert.equal(pace('xl', 0, { name: 'NVIDIA GeForce RTX 5090' }).step, 1.2); assert.ok(pace('xl', 0, { name: 'NVIDIA GeForce RTX 3060' }).step > 5); assert.equal(pace('xl', 0, { name: 'Odd card', gb: 24 }).sure, 0);
@@ -2010,7 +2036,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   { // two epochs of 10 steps, 2 s each: the epoch line after the last step must not count as ten more steps
     const me = { epoch: 0, epochs: 0, step: 0, steps: 0, at: 0, from: 0, total: 99 }; let now = 0; noteProgress(me, { epoch: 0, epochs: 2 }, now);
     for (let e = 1; e <= 2; e++) { for (let i = 1; i <= 10; i++) noteProgress(me, { step: i, steps: 10 }, now += 2000); noteProgress(me, { epoch: e, epochs: 2 }, now); if (e === 1) { noteProgress(me, { step: 0, steps: 10 }, now); assert.equal(me.n, 10); } }
-    assert.equal(me.total, 20); assert.equal(me.n, 20); assert.equal((me.last - me.at) / 1000 / (me.n - me.from), 2);
+    assert.equal(learned({ ...me, t0: 0 }).step, 2); assert.equal(learned({ ...me, t0: -50e3 }).start, 50); assert.equal(learned({ t0: 0, at: 1000e3, from: 400, last: 1080e3, n: 440, warm: [180e3, 40] }).start, 100); assert.equal(me.total, 20); assert.equal(me.n, 20); assert.equal((me.last - me.at) / 1000 / (me.n - me.from), 2);
   }
   const P = { step: 1, start: 60 };
   assert.equal(trainLeft({ t0: 0, total: 100, pace: P, now: 60e3 }), 110); // nothing measured yet: the estimate runs down

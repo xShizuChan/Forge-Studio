@@ -4,6 +4,8 @@
 // is moved into Forge's Lora folder (never over a LoRA that is there) with a sidecar that names its trigger word. Node stdlib only.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import { cleanLog } from './forge-proc.mjs';
 import { nameProblem, readHeader } from './models.mjs';
@@ -11,7 +13,7 @@ import { trainProgress, trainSteps, trainLeft } from './public/train.js';
 import { captionOf } from './public/picmath.js';
 import { VISION } from './ollama.mjs';
 import { makeGetter } from './comfy-get.mjs';
-import { KINDS, filesOf, trainRes, isSmall, isKlein9, blocksOf, prepare } from './trainfiles.mjs';
+import { KINDS, filesOf, trainRes, isSmall, isKlein9, fluxWhy, presetOf, blocksOf, prepare, prepareKrea, prepareFlux } from './trainfiles.mjs';
 export { trainProgress, trainSteps };
 
 const no = (msg, code = 400) => Object.assign(new Error(msg), { code });
@@ -47,7 +49,7 @@ export const trainConcepts = ({ name, path: dir, repeats }) => [{ name, path: di
   balancing_strategy: 'REPEATS', text: { prompt_source: 'sample' } }];
 // Seconds per training step and before the first one, for a card about as fast as an RTX 5090 (measured on one at 1024, but SD 1.5 is a guess).
 // Others by their speed next to it, from their names; a card that is not here: by its memory, and the page says it is a wild guess.
-const PACE = { xl: [1.2, 40], sd: [0.35, 30], anima: [1.21, 60], klein: [1.65, 125], zit: [2.25, 100] };
+const PACE = { krea: [2.35, 220], flux: [9.6, 95], xl: [1.2, 40], sd: [0.35, 30], anima: [1.21, 60], klein: [1.65, 125], zit: [2.25, 100] };
 const CARDS = [[/5090(?! ?(d|laptop))/, 1], [/4090(?! ?laptop)/, .72], [/5080(?! ?laptop)/, .6], [/4080(?! ?laptop)/, .5], [/5070 ?ti(?! ?laptop)/, .5], [/4070 ?ti/, .4], [/5090/, .6], [/4090/, .42], [/3090/, .42], [/5070/, .36], [/4070 ?super/, .34],
   [/4070/, .28], [/3080/, .36], [/5060/, .25], [/4060/, .18], [/3070/, .24], [/3060/, .16], [/a6000|6000 ada/, .6]];
 export function pace(kind, blocks, gpu, own, res) { // → { step, start, sure }: seconds, and 2 = measured on this PC, 1 = known card, 0 = guess
@@ -55,6 +57,8 @@ export function pace(kind, blocks, gpu, own, res) { // → { step, start, sure }
   const n = String(gpu?.name || '').toLowerCase(), hit = n && CARDS.find(([re]) => re.test(n))?.[1], f = hit || Math.min(.6, Math.max(.12, (gpu?.gb || 12) / 60));
   return { step: PACE[kind][0] * (kind === 'anima' ? Math.max(1, (blocks || 28) / 28) : 1) * (res ? Math.max(.3, (res / 1024) ** 2) : 1) / f, start: PACE[kind][1] / Math.max(.4, f), sure: hit ? 1 : 0 };
 }
+// What a finished run teaches about this PC: seconds per step at the end of it, and loading and warming up as the start (not a slow stretch later on, when something else used the card).
+export const learned = me => { const step = (me.last - me.at) / 1000 / (me.n - me.from), [w, k] = me.warm || [me.last, me.n]; return { step, start: Math.max(0, (w - me.t0) / 1000 - k * step) }; };
 // One progress line taken into a run (me). The step count starts again with each epoch; the speed is measured from step lines only, and
 // from the third step on (the first ones are slow: loading, compiling). total: OneTrainer's own count replaces the expected one.
 export function noteProgress(me, r, now) {
@@ -63,7 +67,11 @@ export function noteProgress(me, r, now) {
   if (me.epochs && me.steps) me.total = me.epochs * me.steps;
   const n = me.epoch * me.steps + me.step;
   if (!me.at && n >= 3) { me.at = now; me.from = n; }
-  if (me.at && n > me.from) { me.last = now; me.n = n; }
+  if (me.at && n > me.from) { // the speed of the last 40 steps or so: some models warm up for many steps
+    me.last = now; me.n = n; (me.seen ||= [[me.at, me.from]]).push([now, n]);
+    if (me.seen.length > 41) { me.warm ||= [now, n]; me.seen.shift(); } // warm: past the slow first steps
+    [me.at, me.from] = me.seen[0];
+  }
 }
 // root: Studio's folder. forgeDir(): Forge's. models(): a fresh model scan. busy(): a picture, merge, rename or Forge start / stop is under
 // way. hold(on): server.mjs's renaming flag (no picture, merge or rename starts while it trains). keepDir(dir): the trainerDir setting.
@@ -82,8 +90,34 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
   // ---------- training files (trainfiles.mjs): Studio's train\models\<type>, only what the user asked for ----------
   const getter = makeGetter({ dir: path.join(root, 'train'), again: 'Get training files' }), kindDir = k => path.join(root, 'train', 'models', k);
   const missing = (k, main) => filesOf(k, main).filter(f => !getter.have(f));
+  // Big files this PC has already (Forge's text encoders and VAEs, another type's files), found by their size and linked instead of
+  // downloaded once their checksum matches. A link takes no space, and deleting it leaves the other one alone.
+  let twins = null, twinsAt = 0, linking = null, linkNote = null; const notTwin = new Set(); // linking: { what, done, total, stopped }
+  const size = f => { try { return fs.statSync(f).size; } catch { return -1; } };
+  function twin(f) {
+    if (f.bytes < 5e7) return '';
+    if (Date.now() - twinsAt > 15e3) {
+      twinsAt = Date.now(); twins = [];
+      for (const [p, c] of Object.entries(models())) if (c.kind === 'vae' || c.kind === 'te') twins.push([p, size(p)]);
+      for (const k of Object.keys(KINDS)) for (const x of filesOf(k, true)) if (x.bytes >= 5e7 && getter.have(x)) twins.push([target(x), x.bytes]);
+    }
+    return twins.find(([p, n]) => n === f.bytes && p !== target(f) && !notTwin.has(p + f.sha256))?.[0] || '';
+  }
+  const target = f => path.join(root, 'train', 'models', f.kind, f.name);
+  async function linkTwins(need) {
+    for (const f of need) for (let p; !linking.stopped && (p = twin(f));) {
+      const h = createHash('sha256'); let ok = false;
+      try { for await (const c of fs.createReadStream(p, { highWaterMark: 8 << 20 })) { if (linking.stopped) return; h.update(c); linking.done += c.length; } ok = h.digest('hex') === f.sha256; } catch {}
+      if (!ok) { notTwin.add(p + f.sha256); linking.other = true; continue; }
+      const to = target(f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.rmSync(to, { force: true }); fs.rmSync(to + '.part', { force: true });
+      try { fs.linkSync(p, to); } catch { try { await pipeline(fs.createReadStream(p, { highWaterMark: 8 << 20 }), async function* (src) { for await (const c of src) { if (linking.stopped) throw new Error('stopped'); yield c; } }, fs.createWriteStream(to + '.part')); fs.renameSync(to + '.part', to); } catch { fs.rmSync(to + '.part', { force: true }); if (linking.stopped) return; notTwin.add(p + f.sha256); linking.other = true; continue; } } // another drive: copied
+      break;
+    }
+  }
+  const getting = () => linking ? { busy: true, what: linking.what, step: 'checking', done: linking.done, total: linking.total, error: null } : linkNote ? { ...getter.state(), ...linkNote } : getter.state();
+  const toGet = l => getter.toFetch(null, l.filter(f => !twin(f)));
   const filesView = () => Object.fromEntries(Object.keys(KINDS).filter(k => KINDS[k].files).map(k => [k, { label: KINDS[k].label, official: KINDS[k].official, license: KINDS[k].license,
-    parts: !missing(k, false).length, main: !missing(k, true).length, partsBytes: getter.toFetch(null, missing(k, false)), mainBytes: getter.toFetch(null, missing(k, true)),
+    parts: !missing(k, false).length, main: !missing(k, true).length, partsBytes: toGet(missing(k, false)), mainBytes: toGet(missing(k, true)), extra: KINDS[k].convert ? filesOf(k, true).reduce((s, f) => s + f.bytes, 0) : 0, reuse: missing(k, true).reduce((s, f) => s + (twin(f) ? f.bytes : 0), 0),
     any: getter.left(null, filesOf(k, true)) }]));
   // ---------- the base checkpoint: 'main:<type>' is the official model, anything else a checkpoint of Forge's ----------
   const speeds = path.join(root, 'train', 'speeds.json'), speedKey = (k, blocks, res) => `${k}:${blocks || 0}:${res || 0}`; // measured by finished runs on this PC
@@ -103,18 +137,25 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
         why = nine ? `${name} is the bigger Klein (9B), and Studio trains LoRAs for Klein 4B: one would not fit it. For Klein 9B, use OneTrainer itself.` : `${KINDS[kind].only} So the LoRA is trained on ${KINDS[kind].official}; it then works with ${KINDS[kind].fits}.`;
         instead = !nine; small = false;
       } else if (small) why = `${name} is compressed to save space, and training needs a full-size checkpoint.`;
+      else if (!why && kind === 'flux') { const w = /\.safetensors$/i.test(file) ? fluxWhy(readHeader(file) || {}) : 'is not a .safetensors file'; if (w) why = `${name} ${w}.`; }
       else if (!why && KINDS[kind].files && !blocks) why = `${name} is not a kind of ${KINDS[kind].label} file OneTrainer can read. Pick another checkpoint.`;
     } else blocks = kind === 'anima' ? 28 : 0;
     const ot = dirNow();
-    if (ot && !trainerProblem(ot) && !fs.existsSync(path.join(ot, KINDS[kind].preset))) { why = `Your OneTrainer is too old for ${KINDS[kind].label}: update it first (update.bat in its folder).`; small = instead = false; }
+    if (ot && !trainerProblem(ot) && !fs.existsSync(path.join(ot, presetOf(kind, card.gb)))) { why = `Your OneTrainer is too old for ${KINDS[kind].label}: update it first (update.bat in its folder).`; small = instead = false; }
     const res = trainRes(kind, card.gb);
-    return { kind, main, name, file, small, instead: instead || small, blocks, res, why, pace: pace(kind, blocks, card, readSpeeds()[speedKey(kind, blocks, res)], res), card: card.name };
+    return { kind, main, name, file, small, instead: instead || small, blocks, res, why, how: why && KINDS[kind].how || '', preset: presetOf(kind, card.gb), pace: pace(kind, blocks, card, readSpeeds()[speedKey(kind, blocks, res)], res), card: card.name };
   }
   async function getFiles(kind, main) {
     if (!KINDS[kind]?.files) throw no('There are no training files for that model type');
     if (run?.p || starting) throw no('Wait until the training is done', 409);
-    if (getter.state().busy) throw no('Training files are being downloaded already', 409);
-    getter.getFiles(kind, filesOf(kind, main)).catch(() => {}); // the state has the message
+    if (getting().busy) throw no('Training files are being downloaded already', 409);
+    linkNote = null; const need = missing(kind, main), have = need.filter(twin); linking = { what: kind, done: 0, total: have.reduce((s, f) => s + f.bytes, 0) };
+    linkTwins(have).catch(e => console.error('Training files:', e.message)).then(() => {
+      const { stopped, other } = linking; linking = null; twinsAt = 0;
+      linkNote = other && !stopped ? { what: kind, error: 'A file on this PC looked right but is a different version, so there is more to download than it said.' } : null;
+      if (linkNote) return; // the page shows the new size, and asks again
+      if (!stopped && missing(kind, main).length) return getter.getFiles(kind, filesOf(kind, main)); // the state has the message
+    }).catch(() => {});
     return state();
   }
   // ---------- captions: a .txt for each picture, written by the prompt helper's Ollama ----------
@@ -157,25 +198,26 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     return state();
   }
 
-  // Studio was closed or crashed during a training: its working files (a checkpoint's copy is several GB) go. The links in base\ are only unlinked.
-  try { for (const d of fs.readdirSync(path.join(root, 'train'))) if (/^\d{13}$/.test(d)) for (const x of ['base', 'cache', 'workspace']) { const f = path.join(root, 'train', d, x); if (fs.existsSync(f)) rmTree(f); } } catch {}
+  // Called once this Studio owns its port, never by a second one that only opens the page: Studio was closed or crashed during a training: its working files (a checkpoint's copy is several GB) go. The links in base\ are only unlinked.
+  const tidy = () => { try { for (const d of fs.readdirSync(path.join(root, 'train'))) if (/^\d{13}$/.test(d)) for (const x of ['base', 'cache', 'workspace']) { const f = path.join(root, 'train', d, x); if (fs.existsSync(f)) rmTree(f); } } catch {} };
+  let halt = null; // stops the copying before OneTrainer runs
   let starting = false; // between Start and OneTrainer running
   let run = null; // { p (null once ended), name, trigger, epoch, epochs, step, steps, loss, error, done, stopped, tail, warn, restart }
   async function state() {
     const dir = dirNow(), problem = dir ? trainerProblem(dir) : 'not found', up = await forgeUp(), now = Date.now();
     return { dir, problem, found: !problem, busy: !!run?.p || starting, starting: starting && !run?.p, ...(run && !(starting && !run.p) && { name: run.name, trigger: run.trigger, epoch: run.epoch, epochs: run.epochs, step: run.step, steps: run.steps,
       loss: run.loss, error: run.error, done: run.done, stopped: run.stopped, warn: run.warn, elapsed: Math.round((now - run.t0) / 1000), left: run.p ? trainLeft({ ...run, now }) : 0, log: cleanLog(run.tail, 200) }),
-      lastDataset: settings().datasetFolder || '', batch: problem ? {} : Object.fromEntries(Object.keys(KINDS).map(k => [k, presetBatch(dir, k)])), files: filesView(), get: getter.state(),
+      lastDataset: settings().datasetFolder || '', batch: problem ? {} : Object.fromEntries(Object.keys(KINDS).map(k => [k, presetBatch(dir, k)])), files: filesView(), get: getting(),
       cap: cap && { busy: cap.busy, done: cap.done, of: cap.of, failed: cap.failed, stopped: !!cap.stopped, error: cap.error }, forge: { up, managed: forgeCtl.managed() } };
   }
 
   async function start(b) {
     if (starting) throw no('A LoRA is being trained already', 409);
-    starting = true; try { return await begin(b); } finally { starting = false; }
+    starting = true; halt = new AbortController(); try { return await begin(b); } finally { starting = false; halt = null; }
   }
   async function begin(b) {
     if (cap?.busy) throw no('Wait until the captions are written', 409);
-    if (getter.state().busy) throw no('Wait until the training files are downloaded', 409);
+    if (getting().busy) throw no('Wait until the training files are downloaded', 409);
     if (run?.p) throw no('A LoRA is being trained already', 409);
     if (incognito()) throw no('Training is off while incognito: it writes a LoRA file, a config and a log', 409);
     const dir = dirNow(), why = dir ? trainerProblem(dir) : 'OneTrainer was not found: tell Studio where it is first';
@@ -197,8 +239,9 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     if (!RANKS.includes(rank)) throw no(`Size of the LoRA: one of ${RANKS.join(', ')}`);
     if (!lr) throw no('Pick a learning speed');
     if (!Number.isInteger(repeats) || repeats < 1 || repeats > 50) throw no('Repeats per picture: 1 to 50');
-    if (!base.main && KINDS[kind].files) { // the checkpoint may be copied for OneTrainer, and goes again afterward
-      const need = fs.statSync(base.file).size + 4e9, s = fs.statfsSync(root);
+    const whole = base.main ? KINDS[kind].convert && path.join(kindDir(kind), KINDS[kind].convert) : KINDS[kind].files && base.file;
+    if (whole) { // the checkpoint may be copied for OneTrainer, and goes again afterward
+      const need = (kind === 'flux' ? 0 : kind === 'krea' ? filesOf(kind, true).reduce((s, f) => s + f.bytes, 0) : fs.statSync(whole).size) + 4e9, s = fs.statfsSync(root);
       if (s.bavail * s.bsize < need) throw no(`Training needs about ${Math.ceil(need / 1e9)} GB of free space beside Studio while it runs`);
     }
     // The graphics card: a Forge with a model loaded next to a training runs out of memory. The page asks; this is the check.
@@ -220,16 +263,19 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     const cfg = path.join(home, 'config.json'), concepts = path.join(home, 'concepts.json');
     fs.writeFileSync(concepts, JSON.stringify(trainConcepts({ name, path: dataset, repeats }), null, 2));
     let model = base.main ? { base: kindDir(kind), model: '' } : { base: base.file };
-    if (!base.main && KINDS[kind].files) model = await prepare({ file: base.file, files: kindDir(kind), home });
-    fs.writeFileSync(cfg, JSON.stringify(trainConfig({ ...model, res: base.res, out, concepts, work: home, epochs, rank, lr }), null, 2));
+    if (kind === 'krea') model = await prepareKrea({ files: kindDir(kind), home, signal: halt.signal });
+    else if (kind === 'flux') model = prepareFlux({ file: base.file, files: kindDir(kind), home });
+    else if (!base.main && KINDS[kind].files) model = await prepare({ file: base.file, files: kindDir(kind), home, signal: halt.signal });
+    if (halt.signal.aborted) throw new Error('stopped');
+    fs.writeFileSync(cfg, JSON.stringify(trainConfig({ base: model.base, model: model.model, res: base.res, out, concepts, work: home, epochs, rank, lr }), null, 2));
     fs.mkdirSync(path.join(root, 'logs'), { recursive: true });
     log = fs.createWriteStream(path.join(root, 'logs', 'train.log'));
     log.on('error', e => console.error('Could not write logs\\train.log:', e.message));
     // Page values reach OneTrainer only through the two JSON files; the arguments are Studio's own. STUDIO_TRAIN_PY: another program (tests).
     const py = process.env.STUDIO_TRAIN_PY || path.join(dir, 'venv', 'Scripts', 'python.exe');
-    p = spawn(py, ['scripts/train.py', '--preset-path', KINDS[kind].preset, '--config-path', cfg], { cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' } });
-    } catch (e) { log?.end(); rmTree(home); hold(false); if (restart) forgeCtl.start().catch(() => {}); throw no(`Training could not start: ${e.message}`, 500); }
+    p = spawn(py, ['scripts/train.py', '--preset-path', base.preset, '--config-path', cfg], { cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, ...model.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' } });
+    } catch (e) { log?.end(); rmTree(home); hold(false); if (restart) forgeCtl.start().catch(() => {}); if (halt.signal.aborted) throw no('Stopped. Nothing was added to Forge.', 409); throw no(`Training could not start: ${e.message}`, 500); }
     const me = run = { p, name, trigger, epoch: 0, epochs: 0, step: 0, steps: 0, loss: null, error: '', done: '', stopped: false, tail: '', restart,
       t0: Date.now(), at: 0, from: 0, total: trainSteps(seen.images, repeats, epochs, presetBatch(dir, kind)), pace: base.pace,
       warn: seen.bare ? `${seen.bare} picture${seen.bare === 1 ? ' has' : 's have'} no text file: ${seen.bare === 1 ? 'it trains' : 'they train'} without a description.` : '' };
@@ -252,7 +298,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
           try { fs.writeFileSync(side, JSON.stringify({ description: `Trained with OneTrainer on ${base.name}`, 'sd version': kind, 'activation text': trigger,
             'preferred weight': 0, 'negative text': '', notes: `${epochs} epochs, rank ${rank}, learning rate ${lr}, ${repeats} repeats per picture` }, null, 4), { flag: 'wx' }); } catch {}
           me.done = name;
-          if (me.n - me.from >= 20) try { fs.writeFileSync(speeds, JSON.stringify({ ...readSpeeds(), [speedKey(kind, base.blocks, base.res)]: { step: (me.last - me.at) / 1000 / (me.n - me.from), start: (me.at - me.t0) / 1000 } }, null, 2)); } catch {}
+          if (me.n - me.from >= 20) try { fs.writeFileSync(speeds, JSON.stringify({ ...readSpeeds(), [speedKey(kind, base.blocks, base.res)]: learned(me) }, null, 2)); } catch {}
           if (!restart && await forgeUp()) forge('POST', '/sdapi/v1/refresh-loras').catch(() => {});
         }
       } catch (e) { me.error = e.message; console.error('Training:', e.message); }
@@ -268,6 +314,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
   // Stop: the whole process tree (venv's python.exe runs the real Python as its child), then finish() tidies up.
   // ponytail: Stop is a hard stop with no resume; OneTrainer's own backups cover that if it is needed
   function stop() {
+    if (starting && !run?.p) return halt?.abort();
     if (run?.p) { run.stopped = true; if (process.platform === 'win32') spawn('taskkill', ['/pid', String(run.p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => run?.p?.kill()); else run.p.kill(); }
   }
 
@@ -285,8 +332,8 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
       if (b.op === 'stop') { stop(); return state(); }
       if (b.op === 'base') { const { file, ...r } = await baseOf(b.base); return { ...r, ready: !KINDS[r.kind].files || !missing(r.kind, r.main).length }; }
       if (b.op === 'files') return getFiles(b.kind, b.main === true);
-      if (b.op === 'filesstop') { getter.cancel(); return state(); }
-      if (b.op === 'filesremove') { if (!KINDS[b.kind]?.files) throw no('Unknown model type'); if (run?.p || starting) throw no('Wait until the training is done', 409); getter.removeFiles(filesOf(b.kind, true)); return state(); }
+      if (b.op === 'filesstop') { if (linking) linking.stopped = true; else getter.cancel(); return state(); }
+      if (b.op === 'filesremove') { if (!KINDS[b.kind]?.files) throw no('Unknown model type'); if (run?.p || starting) throw no('Wait until the training is done', 409); if (linking) throw no('Training files are being downloaded', 409); getter.removeFiles(filesOf(b.kind, true)); twinsAt = 0; return state(); }
       if (b.op === 'vision') { const o = await ollama?.(new URL('http://x/studio/ollama?fresh=1'), { method: 'GET' }, ''); return { up: !!o?.up, job: o?.job, model: o?.up ? await ollama.vision() : '', suggested: VISION }; }
       if (b.op === 'caption') return caption(b);
       if (b.op === 'captionstop') { cap?.stop(); return state(); }
@@ -296,7 +343,8 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     }
     return null;
   }
+  route.tidy = tidy;
   route.busy = () => !!run?.p || starting;
-  route.working = () => route.busy() || getter.state().busy || !!cap?.busy; // Studio does not close itself meanwhile
+  route.working = () => route.busy() || getting().busy || !!cap?.busy; // Studio does not close itself meanwhile
   return route;
 }

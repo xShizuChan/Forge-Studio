@@ -16,6 +16,11 @@ Forge Studio is a separate project. It is not made by, affiliated with or endors
 - Incognito mode, a light / dark / black theme with color palettes, custom backgrounds, and a phone-friendly layout.
 - Errors in plain words, with what to try, and a **?** next to every setting that matters.
 - A **Danbooru** browser that sends a picture's tags (or the picture) to the prompt, Image → Image, Inpaint or Video; an **Extensions** tab with Forge Neo's extension list; and a **Learn** tab with short narrated lessons and buttons that set things up for you.
+- **Manga**: comic pages with panel layouts, a picture from Forge in every panel, speech bubbles and sound effects.
+- **Train a LoRA** from your own pictures (with OneTrainer, a separate free program), and **Merge** to mix two or three checkpoints into a new one.
+- **Background remover**: clean cut-outs, stickers and emotes.
+- **Generate forever**, **Pick from 9**, **Compare checkpoints**, and a queue that survives closing the tab.
+- A **prompt helper** that runs on your own PC (with Ollama), **Surprise me** and a style catalog.
 - **Copy a dance** (in Video mode): pick a character picture and a dance clip, and Studio makes a clip of your character doing that dance, with the dance's sound. It needs a one-time setup and a fairly strong NVIDIA card (see Requirements).
 - **Then** boxes next to Generate (fix the face, upscale, remove the background after every picture), a **Reference image** section (IP-Adapter made simple), CivitAI notes for the model you picked, and **Arrange**, which lets you drag the tabs and sections where you like.
 
@@ -26,6 +31,8 @@ Forge Studio is a separate project. It is not made by, affiliated with or endors
 | Gallery | Characters |
 |---|---|
 | ![Gallery](docs/screenshots/gallery.jpg) | ![Characters](docs/screenshots/characters.png) |
+| **Manga** | **Train a LoRA** |
+| ![Manga](docs/screenshots/manga.png) | ![Train a LoRA](docs/screenshots/train.png) |
 | **Simple view** | **Settings** |
 | ![Simple view](docs/screenshots/simple.png) | ![Settings](docs/screenshots/settings.png) |
 | **Themes** | **Phone** |

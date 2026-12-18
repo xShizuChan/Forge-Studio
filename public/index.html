@@ -358,7 +358,7 @@
           <button class="ghost sm" id="shootBtn" title="Same prompt and seed, one picture per checkpoint, side by side">Compare checkpoints…</button>
           <p class="hint ckptmem" id="ckptMem" hidden><span id="ckptMemText"></span> <button class="mini" id="ckptForget" type="button" title="Stop using the remembered settings for this checkpoint">Forget</button></p>
           <div class="note modelnotes" id="modelNotes" hidden></div> <!-- modelnotes.js -->
-          <span class="lbl">VAE / Text encoder</span><div id="modules" data-k="modules" class="checks" data-empty="Waiting for Forge…"></div>
+          <details class="modfold" data-fold="modules"><summary><span class="lbl">VAE / Text encoder</span><span class="modsum"></span></summary><div id="modules" data-k="modules" class="checks" data-empty="Waiting for Forge…"></div></details>
         </div>
       </details>
 
@@ -437,7 +437,7 @@
               <div><label class="lbl" for="hrSampler">Sampler</label><select data-k="hrSampler" id="hrSampler"><option value="Use same sampler">Same as main</option></select></div>
               <div><label class="lbl" for="hrScheduler">Scheduler</label><select data-k="hrScheduler" id="hrScheduler"><option value="Use same scheduler">Same as main</option></select></div>
             </div>
-            <span class="lbl">VAE / Text encoder</span><div id="hrModules" data-k="hrModules" class="checks" data-empty="Waiting for Forge…"></div>
+            <details class="modfold" data-fold="hrModules"><summary><span class="lbl">VAE / Text encoder</span><span class="modsum"></span></summary><div id="hrModules" data-k="hrModules" class="checks" data-empty="Waiting for Forge…"></div></details>
             <p class="hint">None selected = same as main.</p>
             <label class="lbl" for="hrPrompt">Hires prompt</label><textarea id="hrPrompt" data-k="hrPrompt" rows="2" placeholder="Empty = main prompt"></textarea>
             <label class="lbl" for="hrNegative">Hires negative</label><textarea id="hrNegative" data-k="hrNegative" rows="2" placeholder="Empty = main negative"></textarea>

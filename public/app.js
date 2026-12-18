@@ -399,6 +399,18 @@ function syncShift(f = readForm()) {
   box.querySelector('.lbl').firstChild.textContent = fam === 'flux' ? 'Distilled CFG' : 'Shift';
 }
 $('#checkpoint').addEventListener('change', () => syncShift());
+// The VAE / Text encoder lists fold up; the folded line names what is selected
+function modSums() {
+  for (const d of document.querySelectorAll('.modfold')) {
+    const on = [...d.querySelectorAll('input:checked')].map(i => i.closest('label').querySelector('.cklabel').textContent);
+    d.querySelector('.modsum').textContent = on.length ? on.join(', ') : d.dataset.fold === 'hrModules' ? 'Same as main' : 'None selected';
+  }
+}
+for (const d of document.querySelectorAll('.modfold')) {
+  d.open = store.get('fold.' + d.dataset.fold) === '1';
+  d.ontoggle = () => store.set('fold.' + d.dataset.fold, d.open ? '1' : '0');
+  d.addEventListener('change', modSums);
+}
 function drawModelLists(f = readForm()) {
   if (!lists.models.length) return; // Forge's lists not here yet: emptying the selects now would lose the picked models
   const ckpts = lists.models.map(m => ({ value: m.title.replace(/ \[[0-9a-f]+\]$/, ''), label: m.model_name, cat: modelCat(m.filename) }));
@@ -421,6 +433,7 @@ function drawModelLists(f = readForm()) {
   $('#modules').dataset.empty = narrow && mods.length ? `None for ${archLabel(f.arch)}. ${where} Or press “Show all types”.` : $('#hrModules').dataset.empty;
   tickList($('#modules'), narrow ? mods.filter(it => it.fits.includes(f.arch) || want.includes(it.value)).map(it => it.fits.includes(f.arch) ? { ...it, cat: { ...it.cat, arch: f.arch, sub: '' } } : it) : mods, want);
   tickList($('#hrModules'), mods, f.hrModules || []);
+  modSums();
   const n = ckpts.filter(it => it.cat.arch === f.arch).length;
   $('#modelAll').hidden = !f.arch || !catsKnown();
   $('#modelAll').textContent = modelAll ? `Only ${archLabel(f.arch)}` : 'Show all types';

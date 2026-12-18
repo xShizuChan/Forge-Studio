@@ -1650,3 +1650,10 @@ input.dsmax { width: 90px; flex: none; }
 .touroffer { position: fixed; left: 16px; bottom: 16px; z-index: 900; max-width: min(400px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; box-shadow: var(--pop); animation: pop .2s var(--ease); }
 .touroffer .row { flex-wrap: wrap; }
 @media (prefers-reduced-motion: reduce) { .tourspot, .tournote { transition: none; } .touroffer { animation: none; } }
+.modfold > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; user-select: none; }
+.modfold > summary::-webkit-details-marker { display: none; }
+.modfold > summary::before { content: ""; width: 5px; height: 5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg) translateY(-1px); transition: transform .15s; flex: none; }
+.modfold[open] > summary::before { transform: rotate(45deg) translateY(-2px); }
+.modfold .modsum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+.modfold[open] .modsum { display: none; }
+

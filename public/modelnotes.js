@@ -46,15 +46,10 @@ function setup() {
     const used = [n.sampler, n.steps && `${n.steps} steps`, n.cfg && `CFG ${n.cfg}`, n.clip && `clip skip ${n.clip}`].filter(Boolean).join(' · ');
     box.innerHTML = `<b>${esc(n.name)}</b>${n.version ? ` <span class="hint">${esc(n.version)}</span>` : ''}${n.base ? ` · ${esc(n.base)}` : ''}` +
       (n.words?.length ? `<div><span class="hint">Trigger words:</span> ${esc(n.words.slice(0, 6).join(', '))}</div>` : '') +
-      (used ? `<div><span class="hint">The creator's ${n.n} sample pictures mostly used:</span> ${esc(used)} <button class="mini" id="mnApply" type="button">Apply these</button></div>` : '<div class="hint">Its sample pictures carry no settings.</div>') +
+      (used ? `<div><span class="hint">The creator's ${n.n} sample pictures mostly used:</span> ${esc(used)}</div><div class="hint">Studio uses these the first time you pick this checkpoint.</div>` : '<div class="hint">Its sample pictures carry no settings.</div>') +
       `<div class="row tight"><a class="mini" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Open on CivitAI</a><button class="mini" id="mnHide" type="button" title="Hide these notes for this model">Hide</button></div>`;
   }
   box.onclick = e => {
-    if (e.target.closest('#mnApply')) {
-      const p = applyPatch(cur, opts('sampler'), opts('scheduler'));
-      if (!Object.keys(p).length) return toast('Nothing of that is available in this Forge');
-      window.Undo?.mark('Applied CivitAI’s settings'); writeForm(p); toast(`Applied: ${Object.entries(p).map(([k, v]) => `${k} ${v}`).join(', ')}`);
-    }
     if (e.target.closest('#mnHide')) { const h = hashOf(); if (h) store.set(key(h), JSON.stringify({ ...cur, hidden: true })); box.hidden = true; }
   };
   async function look() {

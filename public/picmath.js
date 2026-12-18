@@ -51,6 +51,38 @@ export function similarTo(tags, rows, n = 200, min = 0.25) {
     .sort((a, b) => b.score - a.score || a.i - b.i).slice(0, n).map(({ file, score }) => ({ file, score }));
 }
 
+// Style DNA (PNG Info): which checkpoints and LoRAs made the gallery pictures most like these tags. rows: [{ tags, model, loras }].
+// The top most alike at or above min are kept; each checkpoint and LoRA gets their likeness added up. has(kind, name): still
+// installed ('ckpt' / 'lora'); the others are left out before the lists are cut to 3 checkpoints and 5 LoRAs.
+// → { used (pictures kept), checkpoints: [{ name, n (pictures), share (0 to 1 of all likeness) }], loras: [same] }, best first.
+export function styleDna(tags, rows, { top = 30, min = 0.12, has = () => true } = {}) {
+  const kept = rows.map((r, i) => ({ r, s: jaccard(tags, r.tags || []), i })).filter(x => x.s >= min).sort((a, b) => b.s - a.s || a.i - b.i).slice(0, top);
+  const sum = kept.reduce((t, x) => t + x.s, 0);
+  const tally = (kind, names, max) => {
+    const m = new Map();
+    for (const x of kept) for (const name of names(x.r)) {
+      const k = String(name || '').trim().toLowerCase(); if (!k) continue;
+      const e = m.get(k) || m.set(k, { name: String(name).trim(), n: 0, score: 0, seen: -1 }).get(k);
+      if (e.seen !== x.i) { e.seen = x.i; e.n++; e.score += x.s; } // a name twice in one picture counts once
+    }
+    return [...m.values()].filter(e => has(kind, e.name)).sort((a, b) => b.score - a.score || b.n - a.n).slice(0, max).map(({ name, n, score }) => ({ name, n, share: sum ? score / sum : 0 }));
+  };
+  return { used: kept.length, checkpoints: tally('ckpt', r => [r.model], 3), loras: tally('lora', r => r.loras || [], 5) };
+}
+// Tags that say how a picture is made, not what it shows.
+export const STYLE_TAGS = ['monochrome', 'greyscale', 'sketch', 'lineart', 'watercolor', 'oil painting', 'traditional media', 'pixel art', 'chibi', 'realistic',
+  'photorealistic', '3d', 'flat color', 'cel shading', 'anime coloring', 'pastel colors', 'limited palette', 'high contrast', 'vibrant colors', 'muted color',
+  'soft lighting', 'dramatic lighting', 'backlighting', 'rim lighting', 'cinematic lighting', 'depth of field', 'bokeh', 'film grain', 'chromatic aberration',
+  'bloom', 'lens flare', 'glowing', 'dark', 'night', 'sunset', 'golden hour', 'retro artstyle', 'painterly', 'thick outlines', 'neon lights'];
+const styleKey = t => fold(t).replace(/ /g, ''); // back_lighting, Back lighting and backlighting are one
+const STYLE = new Map(STYLE_TAGS.map(t => [styleKey(t), t]));
+// The style tags among tags, each once, in their order, as STYLE_TAGS writes them; at most max.
+export function styleWords(tags, max = 10) {
+  const out = [];
+  for (const t of tags) { const w = STYLE.get(styleKey(t)); if (w && !out.includes(w)) out.push(w); if (out.length >= max) break; }
+  return out;
+}
+
 // Difference hash: w × h gray values (row by row) → one bit per neighbor pair (left darker than right), 64 bits as 16 hex characters.
 export function dhash(gray, w = 9, h = 8) {
   let hex = '', nib = 0, bits = 0;

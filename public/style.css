@@ -1077,6 +1077,9 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 .pidrop b { color: var(--text); font-size: 13px; }
 .pidrop img { max-height: calc(100vh - var(--top) - 190px); width: 100%; object-fit: contain; }
 #piOut .fieldhead ~ .fieldhead { margin-top: 14px; }
+.dnalist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; } /* Style DNA: a checkpoint or LoRA, why, and Use / Add */
+.dnalist li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dnalist li > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .block.none { color: var(--muted); font-style: italic; }
 .pigrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; margin: 0; }
 .pigrid > div { background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; min-width: 0; }

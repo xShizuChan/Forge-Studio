@@ -391,6 +391,13 @@ function fillGrouped(sel, items, keep, head = []) {
   if (keep) sel.value = keep;
 }
 let modelAll = store.get('modelAll') === '1'; // Model section: every type's files, not only the chosen type's
+// SD 1.5 and SDXL have no shift (Forge ignores the box), so it hides; Flux.1 calls it Distilled CFG
+function syncShift(f = readForm()) {
+  const fam = f.arch || modelCat(lists.models.find(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === f.checkpoint)?.filename).arch, box = $('[data-k="shift"]').closest('label');
+  box.hidden = fam === 'sd' || fam === 'xl';
+  box.querySelector('.lbl').firstChild.textContent = fam === 'flux' ? 'Distilled CFG' : 'Shift';
+}
+$('#checkpoint').addEventListener('change', () => syncShift());
 function drawModelLists(f = readForm()) {
   if (!lists.models.length) return; // Forge's lists not here yet: emptying the selects now would lose the picked models
   const ckpts = lists.models.map(m => ({ value: m.title.replace(/ \[[0-9a-f]+\]$/, ''), label: m.model_name, cat: modelCat(m.filename) }));
@@ -407,6 +414,7 @@ function drawModelLists(f = readForm()) {
     if (!items.length) el.want = want;
   };
   const want = f.modules || [];
+  syncShift(f);
   const where = 'Put VAE files in Forge’s models\\VAE folder and text encoders in models\\text_encoder, then press Refresh at the top.';
   $('#hrModules').dataset.empty = 'No VAE or text encoder files found. ' + where; // Forge's lists are here: say so instead of "Waiting for Forge…"
   $('#modules').dataset.empty = narrow && mods.length ? `None for ${archLabel(f.arch)}. ${where} Or press “Show all types”.` : $('#hrModules').dataset.empty;
@@ -528,10 +536,12 @@ $('#sModelScan').onclick = () => loadLists(true).then(() => toast('Model folders
 // ---------- model types: Forge's own per-type presets, shared with Forge's UI ----------
 // Forge keeps <type>_t2i_step/_cfg/_dcfg/_width/…, forge_checkpoint_<type> and forge_additional_modules_<type> in its settings.
 // Hires on/off, upscaler, scale and denoise have no Forge setting, so Studio keeps those in D.typeExtras.
+// Settings you saved for the type (Save as defaults) win; a type you never saved gets Studio's recommended ones (explain.js RECOMMENDED).
 function typeDefaults(a) {
-  const o = forgeOpts, g = k => o[`${a}_t2i_${k}`], f = { arch: a };
+  const o = forgeOpts, g = k => o[`${a}_t2i_${k}`], rec = window.recommendFor?.(a, o[`forge_checkpoint_${a}`]), f = { arch: a, ...rec };
   if (o[`forge_checkpoint_${a}`]) f.checkpoint = o[`forge_checkpoint_${a}`];
   f.modules = (o[`forge_additional_modules_${a}`] || []).map(p => p.split(/[\\/]/).pop());
+  if (rec && 'forge_preset_models' in o && !g('saved')) return { ...f, ...(D.typeExtras?.[a] || {}) };
   if (g('sampler')) f.sampler = g('sampler');
   if (g('scheduler')) f.scheduler = g('scheduler');
   if (g('step') > 0) f.steps = g('step');
@@ -571,16 +581,13 @@ async function saveTypeDefaults() {
   } catch (e) { fail(e, 'Could not save'); }
 }
 $('#archSave').onclick = saveTypeDefaults;
-// Recommended settings: Forge's built-in values for the model type (not the defaults you saved over them)
-async function recommended() {
+// Recommended settings: Studio's own values for the model type (explain.js RECOMMENDED), not the defaults you saved
+function recommended() {
   const f = readForm(), a = f.arch || modelCat(lists.models.find(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === f.checkpoint)?.filename).arch;
   if (!a) return toast('Pick a model type first');
-  const o = await api('/studio/type-presets?builtin=1').catch(() => ({})), g = k => o[`${a}_t2i_${k}`];
-  if (g('step') === undefined) return toast(`This Forge has no recommended settings for ${archLabel(a)}`);
-  const p = { sampler: g('sampler'), scheduler: g('scheduler'), steps: g('step'), cfg: g('cfg') };
-  if (g('dcfg') !== undefined) p.shift = g('dcfg');
+  const p = window.recommendFor?.(a, f.checkpoint); if (!p) return toast(`No recommended settings for ${archLabel(a)}`);
   window.Undo?.mark(`Recommended settings for ${archLabel(a)}`); writeForm(p);
-  toast(`Recommended for ${archLabel(a)}: ${p.sampler}, ${p.scheduler}, ${p.steps} steps, CFG ${p.cfg}${p.shift !== undefined ? `, shift ${p.shift}` : ''}`);
+  toast(`Recommended for ${archLabel(a)}: ${p.sampler}, ${p.scheduler}, ${p.steps} steps, CFG ${p.cfg}${p.shift !== undefined ? `, ${a === 'flux' ? 'distilled CFG' : 'shift'} ${p.shift}` : ''}, ${p.width}×${p.height}`);
 }
 $('#recBtn').onclick = recommended;
 

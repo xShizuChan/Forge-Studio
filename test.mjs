@@ -1037,6 +1037,10 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(checkSettings({ ...ok, clipSkip: 4 }).map(x => x.id), ['clip']);
   assert.deepEqual(checkSettings({ ...ok, arch: '', cfg: 15, steps: 3, clipSkip: 5 }).map(x => x.id), ['cfg', 'steps']); // worst first, two at most
   assert.deepEqual(checkSettings({ ...ok, cfg: 30, steps: 2 }, 'video'), []);
+  assert.deepEqual(checkSettings({ ...ok, arch: 'zit', cfg: 1, steps: 9 }), [], 'few-step types are not "too few steps"');
+  const { recommendFor } = await import('./public/explain.js');
+  assert.equal(recommendFor('krea', 'Lox Krea 2 V5').steps, 25); assert.equal(recommendFor('krea', 'Krea-2-Raw').cfg, 3.5);
+  assert.equal(recommendFor('qwen', 'qwen-image-lightning').steps, 8); assert.equal(recommendFor('xl', 'waifu').shift, undefined); assert.equal(recommendFor('wan'), undefined);
   for (const [k, w] of Object.entries(WHY)) assert.ok(w.name && w.what && w.range, k);
 }
 // ---- danbooru.mjs / danbooru.js ----
@@ -1213,7 +1217,7 @@ console.log('ok');
     assert.deepEqual([o.forge_checkpoint_anima, o.forge_additional_modules_anima, o.anima_t2i_step, o.anima_t2i_dcfg, o.forge_checkpoint_sd, 'sd_t2i_dcfg' in o], ['a.safetensors', ['C:\\m\\v.safetensors'], 32, 3, '', false]);
     const n = presetWith(anima, 'anima', { anima_t2i_step: 20, anima_t2i_dcfg: 5, anima_t2i_hr_step: 9, anima_t2i_width: 832, anima_t2i_cfg: NaN });
     assert.deepEqual([n.t2i.step, n.t2i.shift, n.t2i.width, n.t2i.cfg, n.hr.step, n.hr.sampler, n.i2i.step, n.name, anima.t2i.step], [20, 5, 832, 4, 9, 'Use same sampler', 32, 'Anima', 32]);
-    fs.writeFileSync(path.join(d, 'presets', 'overrides.json'), JSON.stringify({ anima: n })); assert.equal(typePresets(d).anima.t2i.step, 20); assert.equal(typePresets(d, true).anima.t2i.step, 32, 'recommended: Forge’s own values');
+    fs.writeFileSync(path.join(d, 'presets', 'overrides.json'), JSON.stringify({ anima: n })); assert.equal(typePresets(d).anima.t2i.step, 20); assert.equal(typePresets(d).anima.saved, true); assert.equal(presetOpts(typePresets(d), {}).anima_t2i_saved, true);
     fs.writeFileSync(path.join(d, 'presets', 'overrides.json'), '{broken'); assert.equal(typePresets(d).anima.t2i.step, 32); fs.rmSync(d, { recursive: true });
     assert.deepEqual(forgeFix({ forge_preset_models: { Anima: { checkpoint: 'x.safetensors', dtype: 'A' }, SDXL: { checkpoint: 'y.safetensors' } } }, { kind: 'ckpt', was: 'x.safetensors', now: 'z.safetensors' }),
       { forge_preset_models: { Anima: { checkpoint: 'z.safetensors', dtype: 'A' }, SDXL: { checkpoint: 'y.safetensors' } } });

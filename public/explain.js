@@ -9,16 +9,41 @@ const DISTILLED = ['flux', 'krea', 'klein', 'zit'];
 const FAST = /lightning|turbo|hyper|lcm|dmd|schnell|-?4step|-?8step/i;
 const XL_LIKE = ['xl', 'anima', 'flux', 'krea', 'klein', 'qwen', 'qwen21', 'lumina', 'zit', 'moss', 'pid'];
 
+// Studio's recommended settings per model type, from the makers' own pages (checked Dec 2026). A checkpoint whose name says
+// it is a fast one (turbo, lightning…) or a raw base gets that variant. Used by "Recommended settings" and by a model type
+// the user never saved defaults for. shift: Flux.1 reads it as Distilled CFG. Wan video keeps video.js's own.
+export const RECOMMENDED = {
+  sd: { sampler: 'DPM++ 2M', scheduler: 'Karras', steps: 25, cfg: 7, width: 512, height: 768 },
+  xl: { sampler: 'Euler a', scheduler: 'Automatic', steps: 28, cfg: 5, width: 832, height: 1216, fast: { steps: 8, cfg: 1.5, scheduler: 'SGM Uniform' } },
+  flux: { sampler: 'Euler', scheduler: 'Simple', steps: 20, cfg: 1, shift: 3.5, width: 832, height: 1216 },
+  klein: { sampler: 'Euler', scheduler: 'Flux2', steps: 4, cfg: 1, shift: 2, width: 1024, height: 1024 },
+  qwen: { sampler: 'Euler', scheduler: 'Simple', steps: 50, cfg: 4, shift: 1.15, width: 928, height: 1664, fast: { steps: 8, cfg: 1 } },
+  qwen21: { sampler: 'Euler', scheduler: 'Simple', steps: 40, cfg: 1, shift: 0.69, width: 1536, height: 2048, fast: { steps: 8 } },
+  lumina: { sampler: 'Res Multistep', scheduler: 'Linear Quadratic', steps: 30, cfg: 4.5, shift: 6, width: 960, height: 1344 },
+  zit: { sampler: 'Res Multistep', scheduler: 'Simple', steps: 9, cfg: 1, shift: 3, width: 832, height: 1216 },
+  anima: { sampler: 'ER SDE', scheduler: 'Beta', steps: 32, cfg: 4, shift: 3, width: 896, height: 1152, fast: { steps: 10, cfg: 1 } },
+  pid: { sampler: 'LCM', scheduler: 'Simple', steps: 4, cfg: 1, shift: 1.5, width: 1024, height: 1024 },
+  krea: { sampler: 'Euler', scheduler: 'Beta', steps: 25, cfg: 1, shift: 1.15, width: 832, height: 1216, raw: { steps: 50, cfg: 3.5 } },
+  moss: { sampler: 'Euler', scheduler: 'Simple', steps: 50, cfg: 4, shift: 5, width: 1024, height: 1024 },
+};
+// The settings for a type and checkpoint name: the base, or its fast / raw variant. undefined for a type without any.
+export function recommendFor(a, checkpoint = '') {
+  const r = RECOMMENDED[a]; if (!r) return undefined;
+  const { fast, raw, ...base } = r, name = String(checkpoint);
+  return { ...base, ...(fast && FAST.test(name) && fast), ...(raw && /\braw\b/i.test(name) && raw) };
+}
+
 // what: plain words. range: the usual values. try: a value worth a try, per model type ('' = any), or none.
 export const WHY = {
   cfg: { name: 'CFG', what: 'How hard the model sticks to your words. Low: more freedom, softer colors. High: follows the prompt harder, but colors burn and details turn crunchy.',
-    range: '4–7 for SD 1.5, SDXL, Illustrious and Anima. 1 for Flux, Krea, Klein and Z-Image (they listen to Shift instead). 1–2 for Lightning / Turbo checkpoints.',
-    try: { sd: 7, xl: 5, anima: 5, flux: 1, krea: 1, klein: 1, zit: 1, '': 5 } },
+    range: '4–7 for SD 1.5, SDXL, Illustrious and Anima. 1 for Flux, Krea 2, Klein and Z-Image: they were made for CFG 1, and higher only doubles the time. 1–2 for Lightning / Turbo checkpoints.',
+    try: { ...Object.fromEntries(Object.entries(RECOMMENDED).map(([a, r]) => [a, r.cfg])), '': 5 } },
   steps: { name: 'Steps', what: 'How many passes the model takes to clear the noise away. Few: blurry or unfinished. Many: slower, and past about 30 nothing changes.',
     range: '20–30 for most models. 4–8 for Lightning / Turbo / Hyper checkpoints. Draft mode also helps while you try prompts.',
-    try: { sd: 25, xl: 28, anima: 28, flux: 20, krea: 20, klein: 4, zit: 8, '': 25 } },
-  shift: { name: 'Shift', what: 'The prompt strength for Flux-type models (also called distilled CFG). Other models ignore it. For Wan video it moves the balance between motion and detail.',
-    range: '3.5 for Flux and Krea, 5 for Wan. Lower is freer, higher is stricter and flatter.', try: { flux: 3.5, krea: 3.5, klein: 3.5, wan: 5 } },
+    try: { ...Object.fromEntries(Object.entries(RECOMMENDED).map(([a, r]) => [a, r.steps])), '': 25 } },
+  shift: { name: 'Shift', what: 'For the newer model types (Krea 2, Z-Image, Qwen, Anima, Klein, Wan): how the steps are spread between the big shapes and the fine detail. Higher spends more steps on the layout, lower on detail and texture. Below 0 breaks the picture. For Flux.1 this box is Distilled CFG instead: how strongly it follows the prompt. SD 1.5 and SDXL have no shift, so the box hides.',
+    range: '1.15 for Krea 2, 3 for Z-Image and Anima, 2 for Klein, 3.5 Distilled CFG for Flux.1, 5 for Wan. Small changes matter: try steps of 0.5.',
+    try: { ...Object.fromEntries(Object.entries(RECOMMENDED).filter(([, r]) => r.shift !== undefined).map(([a, r]) => [a, r.shift])), wan: 5 } },
   clipSkip: { name: 'Clip skip', what: 'How many of the text reader\'s last layers to skip. Anime models (Illustrious, NoobAI, Pony) were trained with 2, so 2 reads their tags as meant.',
     range: '2 for SDXL anime models, 1 for most others. Flux-type models ignore it.', try: { xl: 2, sd: 1, '': 2 } },
   sampler: { name: 'Sampler', what: 'The way the noise is cleared step by step. They differ in look and speed more than in quality. Euler and DPM++ 2M are safe everywhere; the "a" (ancestral) ones add a bit of randomness at every step, so the picture keeps changing with more steps.',
@@ -60,9 +85,9 @@ export function checkSettings(f, m = 'txt2img') {
   const add = (id, msg, fix, label) => out.push({ id, msg, fix, label });
   if (m === 'video') return out;
   if (fast && (steps > 12 || cfg > 2.5)) add('fast', `"${f.checkpoint}" looks like a Lightning / Turbo checkpoint: those want 4–8 steps at CFG 1–2. ${steps} steps at CFG ${cfg} gives a burnt, over-sharp picture.`, { steps: 8, cfg: 1.5 }, 'Use 8 steps, CFG 1.5');
-  else if (DISTILLED.includes(a) && cfg > 1.5) add('dcfg', `CFG ${cfg} on a ${a === 'zit' ? 'Z-Image' : 'Flux-type'} model: it listens to Shift, and a CFG above 1 only doubles the time and washes the colors out.`, { cfg: 1 }, 'Set CFG to 1');
+  else if (DISTILLED.includes(a) && cfg > 1.5) add('dcfg', `CFG ${cfg} on a ${a === 'zit' ? 'Z-Image' : 'Flux-type'} model: it was made for CFG 1, and a CFG above 1 only doubles the time and washes the colors out.`, { cfg: 1 }, 'Set CFG to 1');
   else if (!fast && !DISTILLED.includes(a) && cfg > 10) add('cfg', `CFG ${cfg} is very high: most models want 4–7. Above 10 the colors burn and edges turn crunchy.`, { cfg: a === 'sd' ? 7 : 5 }, `Set CFG to ${a === 'sd' ? 7 : 5}`);
-  if (!fast && steps > 0 && steps < 10) add('steps', `${steps} steps is few: the picture comes out blurry or unfinished. 20–30 is usual.`, { steps: 25 }, 'Use 25 steps');
+  if (!fast && steps > 0 && steps < 10 && !(RECOMMENDED[a]?.steps < 10)) add('steps', `${steps} steps is few: the picture comes out blurry or unfinished. 20–30 is usual.`, { steps: 25 }, 'Use 25 steps');
   else if (steps > 60) add('many', `${steps} steps: past about 30 nothing changes, it only takes longer.`, { steps: 30 }, 'Use 30 steps');
   if (m === 'txt2img' && w > 0 && h > 0) {
     if (XL_LIKE.includes(a) && Math.min(w, h) < 768) add('small', `${w}×${h} is small for this model type: it was trained near 1024 px, and small pictures come out with broken faces and bodies.`, size(w, h, 1024), `Use ${sizeText(w, h, 1024)}`);
@@ -79,6 +104,7 @@ const sizeText = (w, h, s) => { const z = size(w, h, s); return `${z.width}×${z
 if (globalThis.document) setup();
 
 function setup() {
+  window.RECOMMENDED = RECOMMENDED; window.recommendFor = recommendFor; // app.js: Recommended settings, type defaults
   const pop = $('#whyPop'), SEL = k => WHY[k].sel || `[data-k="${k}"]`;
   // ---------- the "?" buttons ----------
   for (const k of Object.keys(WHY)) {

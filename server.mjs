@@ -1251,17 +1251,17 @@ export function insideModelDirs(f, dirs = modelDirs(), real = fs.realpathSync) {
 // presets\overrides.json the changed ones, and the setting forge_preset_models the checkpoint and VAE / text encoders by preset name.
 // Studio keeps working with the old names: these two translate. null: an older Forge, which has them in its settings itself.
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
-export function typePresets(dir, builtin = false) { // builtin: Forge's own recommended values, without what you saved over them
+export function typePresets(dir) {
   const all = readJson(path.join(dir, 'presets', 'builtin.json')); if (!Array.isArray(all)) return null;
-  let over = null; try { if (!builtin) over = readJson(path.join(dir, 'presets', 'overrides.json')); } catch {} // unreadable: Forge uses its built-in ones then, too
-  return Object.fromEntries(all.filter(p => p && /^\w+$/.test(p.arch) && p.t2i).map(p => [p.arch, over?.[p.arch]?.t2i ? over[p.arch] : p]));
+  let over = null; try { over = readJson(path.join(dir, 'presets', 'overrides.json')); } catch {} // unreadable: Forge uses its built-in ones then, too
+  return Object.fromEntries(all.filter(p => p && /^\w+$/.test(p.arch) && p.t2i).map(p => [p.arch, over?.[p.arch]?.t2i ? { ...over[p.arch], saved: true } : p])); // saved: the user's own, else Studio's recommended ones apply
 }
 export function presetOpts(types, models) {
   const o = {};
   for (const [a, p] of Object.entries(types)) {
     const m = models?.[p.name] || {}, t = p.t2i, h = p.hr || {}, cfg2 = a === 'flux' ? p.distill && 'dcfg' : p.shift && 'shift';
     Object.assign(o, { [`forge_checkpoint_${a}`]: m.checkpoint || '', [`forge_additional_modules_${a}`]: m.modules || [], [`${a}_t2i_sampler`]: t.sampler, [`${a}_t2i_scheduler`]: t.scheduler,
-      [`${a}_t2i_step`]: t.step, [`${a}_t2i_hr_step`]: h.step, [`${a}_t2i_cfg`]: t.cfg, [`${a}_t2i_hr_cfg`]: h.cfg, [`${a}_t2i_width`]: t.width, [`${a}_t2i_height`]: t.height,
+      [`${a}_t2i_step`]: t.step, [`${a}_t2i_hr_step`]: h.step, [`${a}_t2i_cfg`]: t.cfg, [`${a}_t2i_hr_cfg`]: h.cfg, [`${a}_t2i_width`]: t.width, [`${a}_t2i_height`]: t.height, [`${a}_t2i_saved`]: !!p.saved,
       ...(cfg2 && { [`${a}_t2i_dcfg`]: t[cfg2], [`${a}_t2i_hr_dcfg`]: h[cfg2] }) });
   }
   return o;
@@ -1269,7 +1269,7 @@ export function presetOpts(types, models) {
 // The type's preset with Studio's values (old names) in it; what Studio does not set (Image → Image, the hires sampler, the name) stays.
 export function presetWith(p, a, o) {
   const g = k => o[`${a}_t2i_${k}`], num = v => Number.isFinite(v) && v >= 0, str = v => typeof v === 'string' && v, n = structuredClone(p), cfg2 = a === 'flux' ? 'dcfg' : 'shift';
-  const put = (to, k, v, ok) => { if (ok(v)) to[k] = v; };
+  delete n.saved; const put = (to, k, v, ok) => { if (ok(v)) to[k] = v; };
   n.hr ||= { ...n.t2i };
   put(n.t2i, 'sampler', g('sampler'), str); put(n.t2i, 'scheduler', g('scheduler'), str);
   for (const k of ['step', 'cfg', 'width', 'height']) put(n.t2i, k, g(k), num);
@@ -2250,7 +2250,7 @@ export const server = http.createServer(async (req, res) => {
       return out === true ? undefined : out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
     }
     if (url.pathname === '/studio/type-presets' && req.method === 'GET') { // the newer Forge's defaults per model type, under their old names; {} for an older one
-      const t = typePresets(forgeDir(), url.searchParams.has('builtin')); return send(res, 200, t ? presetOpts(t, (await forge('GET', '/sdapi/v1/options')).forge_preset_models) : {});
+      const t = typePresets(forgeDir()); return send(res, 200, t ? presetOpts(t, (await forge('GET', '/sdapi/v1/options')).forge_preset_models) : {});
     }
     if (url.pathname === '/studio/type-presets' && req.method === 'POST') return send(res, 200, await saveTypePreset(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());

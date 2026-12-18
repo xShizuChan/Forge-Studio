@@ -23,7 +23,7 @@ export const RECOMMENDED = {
   zit: { sampler: 'Res Multistep', scheduler: 'Simple', steps: 9, cfg: 1, shift: 3, width: 832, height: 1216 },
   anima: { sampler: 'ER SDE', scheduler: 'Beta', steps: 32, cfg: 4, shift: 3, width: 896, height: 1152, fast: { steps: 10, cfg: 1 } },
   pid: { sampler: 'LCM', scheduler: 'Simple', steps: 4, cfg: 1, shift: 1.5, width: 1024, height: 1024 },
-  krea: { sampler: 'Euler', scheduler: 'Beta', steps: 25, cfg: 1, shift: 1.15, width: 832, height: 1216, raw: { steps: 50, cfg: 3.5 } },
+  krea: { sampler: 'Euler', scheduler: 'Beta', steps: 8, cfg: 1, shift: 1.15, width: 832, height: 1216, raw: { steps: 50, cfg: 3.5 } },
   moss: { sampler: 'Euler', scheduler: 'Simple', steps: 50, cfg: 4, shift: 5, width: 1024, height: 1024 },
 };
 // The settings for a type and checkpoint name: the base, or its fast / raw variant. undefined for a type without any.

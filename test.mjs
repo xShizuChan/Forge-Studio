@@ -1039,7 +1039,7 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(checkSettings({ ...ok, cfg: 30, steps: 2 }, 'video'), []);
   assert.deepEqual(checkSettings({ ...ok, arch: 'zit', cfg: 1, steps: 9 }), [], 'few-step types are not "too few steps"');
   const { recommendFor } = await import('./public/explain.js');
-  assert.equal(recommendFor('krea', 'Lox Krea 2 V5').steps, 25); assert.equal(recommendFor('krea', 'Krea-2-Raw').cfg, 3.5);
+  assert.equal(recommendFor('krea', 'Lox Krea 2 V5').steps, 8); assert.equal(recommendFor('krea', 'Krea-2-Raw').cfg, 3.5);
   assert.equal(recommendFor('qwen', 'qwen-image-lightning').steps, 8); assert.equal(recommendFor('xl', 'waifu').shift, undefined); assert.equal(recommendFor('wan'), undefined);
   for (const [k, w] of Object.entries(WHY)) assert.ok(w.name && w.what && w.range, k);
 }

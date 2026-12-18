@@ -1817,7 +1817,7 @@ document.addEventListener('click', e => {
 });
 // Fix face / hands under the preview and in an open image
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-fix]'); if (!b) return;
+  const b = e.target.closest('.libmenu [data-fix]'); if (!b) return; // only the Vary menus: the settings check's own fix buttons also carry data-fix
   const h = b.closest('#lightbox') ? lbItems[lbIndex] : shown; if (!h) return;
   if ($('#lightbox').open) $('#lightbox').close();
   fix(h, b.dataset.fix);

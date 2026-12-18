@@ -2274,6 +2274,11 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.equal(styleDna(mine, [row(mine, 'A', ['Mika Test', 'mika test'])]).loras[0].n, 1, 'one LoRA twice in a picture counts once');
     assert.deepEqual(styleWords(['1girl', 'monochrome', 'smile', 'Back_Lighting', 'backlighting']), ['monochrome', 'backlighting']);
     assert.deepEqual(styleWords(['Film Grain', 'NIGHT', 'sunset', 'dark'], 2), ['film grain', 'night']); assert.deepEqual(styleWords([]), []);
+    const { dnaCandidate } = await import('./public/pnginfo.js'), info = '1girl, smile\nSteps: 20, Seed: 7';
+    assert.equal(dnaCandidate({ file: 'a.png', infotext: '1girl\nSteps: 20, Seed: 1' }, info), true);
+    assert.equal(dnaCandidate({ file: 'a.png', infotext: info + '\n' }, info), false, 'the dropped picture itself');
+    for (const k of ['source', 'draft', 'grid', 'sheet']) assert.equal(dnaCandidate({ file: 'a.png', [k]: k === 'draft' ? { steps: 8 } : 'x' }, info), false, k);
+    assert.equal(dnaCandidate({ file: 'a.png', infotext: '' }, ''), true, 'a picture without settings matches nothing by text'); assert.equal(dnaCandidate({}, info), false);
   }
   console.log('batch 9 ok');
 }

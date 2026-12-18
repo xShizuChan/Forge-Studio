@@ -182,6 +182,11 @@ export async function pngChunks(bytes) {
   return out;
 }
 
+// Style DNA: may a gallery entry count as evidence for the dropped picture (text: its infotext)? Not a copy of another picture
+// (upscale, cut-out, fix: source), a draft, a grid or a sheet, and not the picture itself (the same stored text).
+export const dnaCandidate = (h, text) => !!h?.file && !h.source && !h.draft && !h.grid && !h.sheet
+  && !(String(text || '').trim() && String(h.infotext || '').trim() === String(text).trim());
+
 // WD14 Tagger's answer as a prompt: the surest tags first, at most max; long_hair → long hair, but not ^_^ or :d (short or
 // letterless tags are faces); brackets escaped so they don't read as weights.
 export function tagsToPrompt(caption, max = 40) {
@@ -263,7 +268,7 @@ function setup() {
   function dnaHtml(d) {
     if (!d) return '';
     const ev = n => d.used === 1 ? 'made your one similar picture' : `made ${n} of your ${d.used} most similar pictures`;
-    const row = (kind, x) => `<li><span><b>${esc(x.name)}</b><span class="hint">${kind === 'ckpt' ? 'Checkpoint' : 'LoRA'} · ${ev(x.n)}</span></span>` +
+    const row = (kind, x) => `<li><span><b>${esc(x.name)}</b><span class="hint">${kind === 'ckpt' ? 'Checkpoint' : 'LoRA'} · ${ev(x.n)}${x.clash ? ` · made for ${esc(x.clash)}, not the model in Create` : ''}</span></span>` +
       `<button class="mini" data-dna="${kind}" data-name="${esc(x.name)}">${kind === 'ckpt' ? 'Use' : 'Add'}</button></li>`;
     const own = [d.own.ckpt, ...d.own.loras].filter(Boolean), found = d.checkpoints.length + d.loras.length;
     return '<div id="piDnaBox"><h3>Closest style you own</h3>' +
@@ -281,24 +286,39 @@ function setup() {
     let tags = tagsNow();
     if (tags.length < 3) { await describe(); if (cur !== c) return; tags = tagsNow(); } // describe() says what is missing (Forge off, no tagger)
     if (!tags.length) return;
-    const rows = D.history.filter(h => h.file && !isVid(h)).map(h => ({ tags: [...(picTags.get(h.file)?.split(', ') || []), ...promptAsTags(h.prompt)],
+    const rows = D.history.filter(h => dnaCandidate(h, c.text) && !isVid(h)).map(h => ({ tags: [...(picTags.get(h.file)?.split(', ') || []), ...promptAsTags(h.prompt)],
       model: window.GalFilter.modelOf(h), loras: window.GalFilter.loraNames(h) })); // as Find similar sees them (pics.js)
     const has = (kind, name) => !listed || (kind === 'ckpt' ? !!ckptOf(name) : lists.loras.some(l => l.name.toLowerCase() === name.toLowerCase()));
     const r = c.res, own = { ckpt: !r.empty && r.checkpoint?.found ? r.form.checkpoint : '', loras: r.empty ? [] : r.loras.filter(l => l.installed).map(l => l.name) };
     c.dna = { ...styleDna(tags, rows, { has }), words: styleWords(tags), own, listed };
+    for (const x of c.dna.loras) { const k = await loraClashOf(x.name); if (k) x.clash = k.map(archLabel).join(' or '); }
     if (cur === c) { draw(); $('#piDnaBox')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
   }
   $('#piDna').onclick = dna;
-  function dnaUse(kind, name) {
-    if (kind === 'ckpt') { // as a click in Browse → Checkpoints
+  // The model types a LoRA is made for when the checkpoint in Create is none of them (prompttools.js loraClash), else null.
+  async function loraClashOf(name) {
+    const l = lists.loras.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!l) return null;
+    const { sureType, loraClash } = await import('./prompttools.js'), f = readForm(); // loaded by the page already
+    return loraClash(modelCat(l.path), sureType(modelCat(ckptOf(f.checkpoint)?.filename), f.arch));
+  }
+  async function dnaUse(kind, name) {
+    if (kind === 'ckpt') { // as Compare checkpoints → Use this checkpoint: another model type brings its type, defaults and VAE / text encoder
+      const m = ckptOf(name), f = readForm();
+      if (!m) { window.Undo?.mark('Style DNA'); writeForm({ checkpoint: name }); return toast(`Checkpoint in Create: ${name}`); } // Forge's list not loaded
+      const { shootoutForm } = await import('./sets.js'); // loaded by the page already
+      const value = m.title.replace(/ \[[0-9a-f]+\]$/, ''), now = ckptOf(f.checkpoint), formA = f.arch || (now && modelCat(now.filename).arch) || '';
+      const arch = modelCat(m.filename).arch || formA, vt = netMeta(m.filename).json?.vae_te, memory = D.settings.ckptMemory !== false ? D.ckptSettings || {} : {};
+      const use = shootoutForm({ ...f, arch: formA }, value, arch, arch ? typeDefaults(arch) : {}, memory[value] || (({ how, ...s }) => s)(window.CkptMem?.seed(value) || {}), Array.isArray(vt) ? vt.map(fileName) : []);
+      if (!use) return toast(`${value} needs a text encoder and VAE, and none is set for ${archLabel(arch)}. Pick them once in Create with that type, or in Browse.`, 'bad');
       window.Undo?.mark('Style DNA');
-      const m = ckptOf(name), value = m ? m.title.replace(/ \[[0-9a-f]+\]$/, '') : name, vt = m && netMeta(m.filename).json?.vae_te;
-      writeForm({ checkpoint: value, ...(Array.isArray(vt) && vt.length && { modules: vt.map(fileName) }) });
-      const back = window.CkptMem?.restore(value, { marked: true, quiet: true });
-      return toast(`Checkpoint in Create: ${value}${back ? `. Your settings for it are back: ${back}` : ''}`);
+      writeForm(use);
+      const other = use.arch && use.arch !== f.arch; if (other) { selPreset = null; renderPresets(); } // a new model type, as the type box does
+      return toast(`Checkpoint in Create: ${value}${other ? `, with the ${archLabel(use.arch)} model type and its settings` : ''}`);
     }
     if (kind === 'lora') { // as a click in Browse → LoRAs: its usual weight and trigger words come along
       if (window.LoraPick.hasLora($('#prompt').value, name)) return toast(`${name} is in the prompt already`);
+      const k = await loraClashOf(name);
+      if (k) return toast(`${name} is made for ${k.map(archLabel).join(' or ')}, not for the checkpoint in Create, so it was not added`, 'bad');
       const l = lists.loras.find(x => x.name.toLowerCase() === name.toLowerCase()), j = l ? netMeta(l.path).json || {} : {};
       return window.LoraPick.pick({ name: l?.name || name, neg: j['negative text'] || '', weight: +j['preferred weight'] || 0 });
     }

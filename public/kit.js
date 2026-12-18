@@ -1,7 +1,7 @@
 // Forge Studio: a character's whole set. One click on a character card (Make… → The whole set…) makes seven pictures of it: a
 // profile picture, a phone wallpaper, four stickers (cut out when the background remover is installed) and a manga cameo that
 // goes into the manga on one more click. The pictures go through Sets.make (sets.js) and its result dialog. A module loaded after
-// app.js (uses $, readForm, mode, ask, api, toast, archLabel, cutJob, show…); the helpers at the top touch no DOM (test.mjs).
+// app.js (uses $, readForm, family, mode, ask, api, toast, archLabel, cutJob, show…); the helpers at the top touch no DOM (test.mjs).
 import { IDEAS, ideaSize } from './ideas.js';
 import { applyCard, applyNegative, blockText, splitParts, isQuality } from './cards.js';
 import { tidy, poseForm } from './poses.js';
@@ -40,7 +40,7 @@ if (globalThis.document) setup();
 function setup() {
   async function make(card) {
     if (mode === 'video') return toast('Leave Video first: the set is made of pictures (Text → Image)', 'bad');
-    const f = readForm(), a = $('#arch').value, list = kitCells(card, a, poseForm(a, f.checkpoint)), name = card.name;
+    const f = readForm(), a = $('#arch').value, size = family(f), list = kitCells(card, a, poseForm(a, f.checkpoint)), name = card.name; // size: the checkpoint's own type, as Ideas
     const noLora = !card.types?.[a]?.lora;
     const q = `Make ${list.length} pictures of ${name}: a profile picture, a phone wallpaper, 4 stickers and a manga cameo? They use the checkpoint and settings in the form now.` +
       (noLora ? `\n\nThis card has no LoRA for ${archLabel(a) || 'the model type in Model'}: only its words go in, so ${name} may not look the same in every picture.` : '');
@@ -50,14 +50,15 @@ function setup() {
     // the form's model and settings, not its extras (as a character sheet: cards.js makeSheet)
     const own = { hrPrompt: '', hrNegative: '', cn: false, fc: false, ld: false, subseed: -1, subseedStrength: 0 };
     for (const k of Object.keys(f)) if (/^ad\d+(Prompt|Neg)$/.test(k)) own[k] = '';
-    const cells = list.map(x => { const [width, height] = ideaSize(x.shape, a);
+    const cells = list.map(x => { const [width, height] = ideaSize(x.shape, size);
       return { over: { ...own, prompt: withCard(c0, a, x.words, quality, x.pick), negative, seed: -1, batch: 1, script: '', width, height }, cap: x.cap, data: { key: x.key, cut: x.cut } }; });
     window.Sets.make('kit', `${name}: the whole set`, cells, {
       mode: 'txt2img', keep: true, cols: 4, // seven pictures in two rows: the cameo's button needs no scrolling
       hint: 'Click a picture to open it, with everything you can do to a picture.' + (cut ? '' : ' Install the background remover to get see-through stickers (open a picture → Remove background ▾).'),
-      cell(c) { // a sticker is cut out as soon as it is made; one that fails stays as drawn
-        if (c.data.cut && cut) cutJob(c.entry, undefined, ens => { const en = ens?.find(x => x.file && !x.error); if (en) { c.fin = en; window.Sets.redraw(); } });
-      },
+      cuts: [], cutting: false,
+      // The stickers are cut out one after another, each when the one before has landed. One that fails ends the chain (the rest stay
+      // as drawn) and, as a soft job, does not pause the user's other waiting jobs.
+      cell(c, s) { if (c.data.cut && cut) { s.cuts.push(c); if (!s.cutting) nextCut(s); } },
       btns: (c, i) => c.data.key !== 'cameo' ? '' : c.manga === 'in' ? '<span class="hint">In your manga ✓</span>'
         : `<button class="ghost sm" data-act="manga" data-i="${i}"${c.manga ? ' disabled' : ''}>Add to my manga</button>`,
       async act(c) {
@@ -65,12 +66,17 @@ function setup() {
         c.manga = 'busy'; window.Sets.redraw();
         try {
           const r = await window.Manga.take({ tpl: 'splash', items: [{ en: c.fin || c.entry }] });
-          c.manga = 'in'; toast(`Added as a new page at the end of “${r.book}”`);
+          c.manga = r.pages ? 'in' : ''; // not added: take() or place() has said why
+          if (r.pages) toast(`Added as a new page at the end of “${r.book}”`);
         } catch (e) { c.manga = ''; toast('Could not add it to your manga: ' + e.message, 'bad'); }
         window.Sets.redraw();
       },
       finish: (s, made) => window.Sets.open(s, made),
     });
+  }
+  function nextCut(s) {
+    const c = s.cuts.shift(); s.cutting = !!c; if (!c) return;
+    cutJob(c.entry, undefined, ens => { const en = ens?.find(x => x.file && !x.error); if (en) { c.fin = en; window.Sets.redraw(); } nextCut(s); }, true);
   }
   window.Kit = { make };
   (window.COMMANDS ||= []).push({ name: 'Character: make the whole set', hint: 'A profile picture, a phone wallpaper, 4 stickers and a manga cameo',

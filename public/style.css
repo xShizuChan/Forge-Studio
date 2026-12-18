@@ -840,6 +840,7 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .sheet { width: min(780px, 96vw); height: min(700px, 92vh); }
 .sheet.small { width: min(440px, 96vw); height: fit-content; }
 #ideasDlg { height: fit-content; max-height: 92vh; } /* ideas.js: as wide as the size picker, as tall as its ideas */
+#setDlg { height: fit-content; max-height: 92vh; } /* sets.js: as tall as its pictures */
 /* spot.js: the picture with its circles on top */
 #spotDlg { height: fit-content; max-height: 92vh; }
 #spotDlg input { width: 100%; }

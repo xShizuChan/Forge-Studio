@@ -838,6 +838,7 @@ dialog[open] { animation: pop .2s var(--ease); }
 dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .sheet { width: min(780px, 96vw); height: min(700px, 92vh); }
 .sheet.small { width: min(440px, 96vw); height: fit-content; }
+#ideasDlg { height: fit-content; max-height: 92vh; } /* ideas.js: as wide as the size picker, as tall as its ideas */
 .ask .sheetbody { display: flex; flex-direction: column; gap: 12px; }
 .ask h2 { margin: 0; }
 .ask p { margin: 0; white-space: pre-line; line-height: 1.5; }

@@ -116,7 +116,7 @@
       <div class="drawerhead"><h2>Library</h2><button class="icon ghost" data-drawer-close aria-label="Close the library"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="card" data-sec="presets" data-title="Presets">
         <div class="cardhead"><h2>Presets</h2>
-          <span class="row tight"><button class="mini" id="presetFolder" title="Make a folder for presets"><svg class="i"><use href="#i-folder"/></svg>Folder</button>
+          <span class="row tight"><button class="mini" id="ideasBtn" hidden title="Ready-made setups: pick one and Studio sets the size and adds the words">Ideas…</button><button class="mini" id="presetFolder" title="Make a folder for presets"><svg class="i"><use href="#i-folder"/></svg>Folder</button>
           <button class="mini" id="presetNew" title="Save the current settings and prompts as a new preset">+ New</button></span></div>
         <ul id="presetList" class="list" data-empty="No presets yet. Set things up the way you like, then press + New."></ul>
         <div class="row small"><button class="ghost" id="presetUpdate" title="Overwrite the selected preset with what's on screen">Update</button><button class="ghost danger" id="presetDelete">Delete</button></div>
@@ -223,7 +223,7 @@
         <div class="frame" id="frame">
           <img id="previewImg" alt="Latest image" title="Click to open">
           <video id="previewVid" muted loop autoplay playsinline hidden title="Click to open"></video>
-          <div id="previewEmpty" class="placeholder"><svg class="i"><use href="#i-spark"/></svg><b>Your picture appears here</b><span id="previewSize"></span></div>
+          <div id="previewEmpty" class="placeholder"><svg class="i"><use href="#i-spark"/></svg><b>Your picture appears here</b><span id="previewSize"></span><button class="mini" id="ideasEmpty" type="button" hidden>See ideas</button></div> <!-- ideas.js: shows only while there are ideas for the season -->
           <span class="badge" id="previewBadge" hidden>Unsaved</span>
           <button class="pvlive" id="pvLive" hidden title="Show the picture being made right now">Back to live</button>
           <button class="lbnav lbfull" id="pvFull" hidden aria-label="Fullscreen" title="Fullscreen: only the picture, ← → to step through (also a double-click)"><svg class="i"><use href="#i-full"/></svg></button>
@@ -1254,6 +1254,13 @@
   <p class="hint sheetfoot">Sizes are about 1 megapixel in the platform's shape. Turn on Hires fix to reach the platform's full size.</p>
 </dialog>
 
+<!-- Ideas (ideas.js): ready-made setups, in season now -->
+<dialog id="ideasDlg" class="sheet" aria-labelledby="ideasTitle" data-tint="size">
+  <div class="sheethead"><h2 id="ideasTitle">What do you want to make?</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody" id="ideasList"></div>
+  <p class="hint sheetfoot">Pick one: Studio sets the size and adds the words. You only type who or what it shows. Ctrl+Z puts it all back.</p>
+</dialog>
+
 <!-- Model browser: LoRAs and checkpoints, with previews and trigger words read from Forge's model folders -->
 <dialog id="netDlg" class="sheet wide" aria-label="Browse LoRAs and checkpoints" data-tint="model">
   <div class="sheethead wrap">
@@ -1810,6 +1817,7 @@
 <script type="module" src="pics.js"></script>
 <script type="module" src="helper.js"></script>
 <script type="module" src="surprise.js"></script>
+<script type="module" src="ideas.js"></script>
 <script type="module" src="train.js"></script>
 <script type="module" src="cmdk.js"></script>
 <script type="module" src="tour.js"></script>

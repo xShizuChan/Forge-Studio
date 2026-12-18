@@ -2144,5 +2144,28 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     const one = ['mika', 'rooftop', 'golden hour'], two = ['kira', 'beach', 'dreamy'];
     assert.equal(swapSurprise(swapSurprise('red scarf', null, one), one, two), 'red scarf, kira, beach, dreamy', 'a second pull replaces the first');
   }
+  { // Ideas: seasons, the list, sizes, and putting an idea into the prompt
+    const { seasonOf, ideasFor, ideaSize, applyIdea, IDEAS, WHO } = await import('./public/ideas.js');
+    assert.equal(seasonOf(new Date(2026, 9, 31)), 'halloween'); assert.equal(seasonOf(new Date(2026, 10, 1)), 'halloween'); assert.equal(seasonOf(new Date(2026, 10, 2)), '');
+    assert.equal(seasonOf(new Date(2026, 9, 1)), 'halloween'); assert.equal(seasonOf(new Date(2026, 8, 30)), '');
+    assert.equal(seasonOf(new Date(2026, 11, 18)), 'christmas'); assert.equal(seasonOf(new Date(2026, 11, 26)), 'christmas'); assert.equal(seasonOf(new Date(2026, 11, 27)), '');
+    assert.equal(seasonOf(new Date(2027, 6, 4)), 'summer'); assert.equal(seasonOf(new Date(2027, 5, 1)), 'summer'); assert.equal(seasonOf(new Date(2027, 7, 31)), 'summer'); assert.equal(seasonOf(new Date(2027, 0, 15)), '');
+    const xmas = ideasFor(new Date(2026, 11, 18)); assert.equal(xmas.length, 4); assert.ok(xmas.every(x => x.season === 'christmas')); assert.equal(ideasFor(new Date(2027, 2, 1)).length, 0);
+    const shapes = ['square', 'portrait', 'landscape', 'tall', 'wide'];
+    assert.equal(new Set(IDEAS.map(x => x.id)).size, IDEAS.length); assert.equal(IDEAS.length, 12);
+    for (const x of IDEAS) { assert.ok(x.tags && x.text && x.name && x.hint, x.id); assert.ok(shapes.includes(x.shape), x.id); assert.ok(!/\b(tick|ticked)\b/i.test(x.name + x.hint + x.text), x.id); }
+    for (const s of shapes) { for (const v of ideaSize(s, 'xl')) assert.equal(v % 16, 0); for (const v of ideaSize(s, 'sd')) assert.equal(v % 16, 0); assert.ok(ideaSize(s, 'sd')[0] * ideaSize(s, 'sd')[1] < ideaSize(s, 'xl')[0] * ideaSize(s, 'xl')[1] + 1); }
+    const cabin = IDEAS.find(x => x.id === 'c-cabin'), santa = IDEAS.find(x => x.id === 'c-santa');
+    const a = applyIdea('', null, cabin, 'tags', 'xl'); assert.ok(a.prompt.startsWith(WHO.tags + ', christmas, snowy cabin')); assert.deepEqual(a.select, [0, WHO.tags.length]); assert.equal(a.count, null); assert.deepEqual(Object.keys(a.form), ['width', 'height']); assert.deepEqual(a.form, { width: 1216, height: 832 });
+    assert.equal(applyIdea('', null, cabin, 'text', 'xl').prompt.startsWith(WHO.text + ', by a snowy cabin'), true);
+    const b = applyIdea('mika, red scarf', null, cabin, 'tags', 'xl'); assert.ok(b.prompt.startsWith('mika, red scarf, christmas, snowy cabin')); assert.equal(b.select, null);
+    const c = applyIdea(a.prompt, a.last, santa, 'tags', 'xl'); assert.ok(c.prompt.startsWith(WHO.tags + ', christmas, santa hat')); assert.ok(!/cabin/.test(c.prompt)); assert.equal(c.select, null, 'the subject is typed or placeholder text, kept');
+    const d = applyIdea(b.prompt, b.last, santa, 'tags', 'xl'); assert.ok(d.prompt.startsWith('mika, red scarf, christmas, santa hat')); assert.ok(!/cabin/.test(d.prompt));
+    const e = applyIdea('mika, snowy cabin, hello', b.last, santa, 'tags', 'xl'); assert.ok(e.prompt.includes('santa hat'), 'words changed by hand: the old ones are not taken out');
+    // Then steps and the count: an idea turns off only what an idea turned on
+    const up = { ...cabin, up: true, count: 4 }, u = applyIdea('mika', null, up, 'tags', 'xl', { recUp: false }); assert.equal(u.form.recUp, true); assert.equal(u.count, 4); assert.deepEqual(u.last.on, ['recUp']);
+    const v = applyIdea(u.prompt, u.last, santa, 'tags', 'xl', { recUp: true }); assert.equal(v.form.recUp, false); assert.equal(v.count, 1);
+    const w = applyIdea('mika', null, up, 'tags', 'xl', { recUp: true }); assert.deepEqual(w.last.on, [], 'the user had it on: it stays'); assert.equal(applyIdea(w.prompt, w.last, santa, 'tags', 'xl', { recUp: true }).form.recUp, undefined);
+  }
   console.log('batch 7 ok');
 }

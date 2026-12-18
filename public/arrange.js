@@ -1,8 +1,7 @@
-// Arrange (the ⠿ button in the top bar): move the UI around like a game lets you. While it is on, the tabs and the sections of
-// the Create page can be dragged into a new order, the three columns moved left or right, and the prompt and the picture
-// swapped. The resize handles (side panels, prompt / picture split, picture height) work at any time from 1100 px up.
-// Settings, the Forge buttons and the generate dock stay where they are. Kept per browser (store 'arrange'), like Customize.
-// A module loaded after app.js; uses its helpers ($, $$, esc, icon, store, toast, show).
+// Arrange (the ⠿ button in the top bar). While it is on, every part of the Create page is a block that can be moved and resized
+// (from 1100 px; one layout per mode), and the tabs and the sections of the side panels can be dragged into a new order.
+// The pure functions come first (test.mjs checks them); the page code is in setup(). Kept per browser (store 'arrange').
+// A module loaded after app.js; uses its helpers ($, $$, store, toast, show, PINNED, WIDE).
 
 export const NX = 480, NY = 360, STEP = 10, TOL = 5, PULL = 6; // ponytail: the grid is a knob; changing NX / NY after a release needs a v: 2 migration
 export const BLOCKS = { library: '.left', modes: '.modebar', start: '#initCard', prompt: '.promptcard', picture: '.preview', generate: '.dock', settings: '.right' };
@@ -134,51 +133,119 @@ export function migrate(saved, o = {}) {
   return out;
 }
 
-const A = { nav: [], cols: ['left', 'stage', 'right'], swap: false, secs: {}, w: {} }; // the saved layout, over the defaults below
-const LIM = { left: [200, 480], right: [260, 520], split: [28, 65], frame: [180, 900] };
-const base = {}; // the page's own order, to reset to
+let A = migrate(null); // the saved store, cleaned by migrate(): { v, snap, nav, secs, lays?: { mode key: layout } }
+const base = {}; // the page's own order of tabs and sections, to reset to
+let tmp = {};    // while arranging a mode that has no layout yet: the standard page as one, per kind
+const MODE_NAMES = { txt2img: 'Text → Image', img2img: 'Image → Image', inpaint: 'Inpaint', video: 'Video', t2v: 'Video’s Text → video' };
 
 if (globalThis.document) setup();
 
 function setup() {
-  const html = document.documentElement, nav = $('header nav');
-  try { Object.assign(A, JSON.parse(store.get('arrange') || '{}')); } catch {}
+  const html = document.documentElement, nav = $('header nav'), grid = $('#create');
+  const el = id => document.querySelector(BLOCKS[id]), box = id => grid.querySelector(`.fl-box[data-fl="${id}"]`);
+  const save = () => store.set('arrange', JSON.stringify(A));
+  const on = () => html.hasAttribute('data-arrange');
+  // a box over each block while arranging: it takes the pointer and the keys. Library, settings and modes let clicks through (sections, tabs)
+  grid.insertAdjacentHTML('beforeend', IDS.map(id => `<button type="button" class="fl-box${['library', 'settings', 'modes'].includes(id) ? ' panel' : ''}" data-fl="${id}" hidden aria-label="Move ${NAMES[id]}. Arrow keys move it, Shift and the arrow keys resize it."><span class="fl-name">${NAMES[id]}</span></button>`).join('') +
+    '<div class="fl-ghost" hidden></div><div class="fl-ghost" hidden></div><div class="fl-guide x" hidden></div><div class="fl-guide y" hidden></div><div class="fl-probe"></div>');
+  const width = () => $('main').clientWidth - 24;   // #create's width in a free layout (its -8 px margins)
+  const opts = () => ({ W: WIDE.matches ? width() + (PINNED.matches ? 0 : 280) : 1600, H: $('.fl-probe').offsetHeight || 860, modesPx: el('modes').offsetHeight || 38, dockPx: el('generate').offsetHeight || 100 });
+  let saved = null; try { saved = JSON.parse(store.get('arrange') || 'null'); } catch {}
+  A = migrate(saved, opts()); if (saved && JSON.stringify(A) !== store.get('arrange')) save();
   base.nav = [...nav.querySelectorAll('[data-view]')].map(b => b.dataset.view);
   for (const p of ['.right', '.left']) base[p] = $$(`${p} > [data-sec]`).map(s => s.dataset.sec);
-  const save = () => store.set('arrange', JSON.stringify(A));
 
-  // ---------- apply ----------
-  function apply() {
-    // tabs: the saved order, new tabs where they are. A tab stays in its row or its menu (Tools, Find); the menus keep their place
+  // ---------- tabs and sections in the saved order ----------
+  function applyOrder() {
+    // a tab stays in its row or its menu (Tools, Find); the menus keep their place. New tabs stay where they are
     const want = [...A.nav.filter(v => base.nav.includes(v)), ...base.nav.filter(v => !A.nav.includes(v))].filter(v => v !== 'settings');
-    for (const v of want) { const b = $(`button[data-view="${v}"]`, nav); if (!b) continue; const p = b.parentElement; if (p === nav) nav.insertBefore(b, nav.querySelector('.navgroup')); else p.append(b); }
-    // sections of the Create page
+    for (const v of want) { const b = nav.querySelector(`button[data-view="${v}"]`); if (!b) continue; const p = b.parentElement; if (p === nav) nav.insertBefore(b, nav.querySelector('.navgroup')); else p.append(b); }
     for (const p of ['.right', '.left']) {
-      const box = $(p), ids = [...(A.secs[p] || []).filter(x => base[p].includes(x)), ...base[p].filter(x => !(A.secs[p] || []).includes(x))];
-      for (const id of ids) { const s = $(`${p} > [data-sec="${id}"]`); if (s) box.append(s); }
+      const panel = $(p), ids = [...(A.secs[p] || []).filter(x => base[p].includes(x)), ...base[p].filter(x => !(A.secs[p] || []).includes(x))];
+      for (const id of ids) { const s = panel.querySelector(`:scope > [data-sec="${id}"]`); if (s) panel.append(s); }
     }
-    // columns and widths: CSS variables, so the narrow layouts (media queries) still win
-    const w = { left: 264, right: 324, ...A.w }, col = c => c === 'stage' ? 'minmax(0, 1fr)' : `${w[c]}px`;
-    html.style.setProperty('--cols', A.cols.map(col).join(' '));
-    html.style.setProperty('--cols-nolib', A.cols.filter(c => c !== 'left').map(col).join(' '));
-    A.cols.forEach((c, i) => { $(`#create > .${c}`).style.order = i; });
-    html.toggleAttribute('data-swap', !!A.swap);
-    html.style.setProperty('--split', (A.w.split || 42) + '%');
-    html.style.setProperty('--frame-h', (A.w.frame || 300) + 'px');
   }
-  apply();
+
+  // ---------- the blocks: this mode's layout, else the one it follows; none = the standard page (CSS as it was) ----------
+  let cur = {};
+  function place() {
+    const key = keyOf(html.dataset.mode, html.dataset.vmode), kind = kindOf(key), f = follow(A.lays, key);
+    const lay = f ? A.lays[f] : on() ? (tmp[kind] ??= template(kind, opts())) : null;
+    const libOff = !PINNED.matches || html.dataset.lib === 'off', hid = libOff ? ['library'] : [];
+    const free = !!lay && WIDE.matches && fits(lay, width(), hid);   // the same test while arranging and at rest, so ⠿ never flips between the two
+    cur = { key, kind, lay, free };
+    html.toggleAttribute('data-free', free); html.toggleAttribute('data-snap', on() && A.snap);
+    $('#arrangeNarrow').hidden = !(on() && lay && WIDE.matches && !free);
+    $('#arrangeWhich').textContent = ` Each mode has its own layout. This is ${MODE_NAMES[key]}${f === key ? '' : `, ${f ? `the same as ${MODE_NAMES[f]}` : 'standard'} until you change it`}.`;
+    if (!free) return;
+    for (const id of IDS) {
+      const r = lay[id], b = box(id); b.hidden = !r; if (!r) continue;
+      for (const e of [el(id), b]) { const s = e.style; s.setProperty('--fx', r[0] + 1); s.setProperty('--fy', r[1] + 1); s.setProperty('--fw', r[2]); s.setProperty('--fh', r[3]); }
+      el(id).style.setProperty('--fl-min', MIN[id][1] + 'px');
+    }
+    box('library').firstChild.textContent = libOff ? 'Library (hidden)' : 'Library';
+    grid.style.setProperty('--fl-n', bottom(lay));
+    const cols = on() ? '' : colTemplate(closed(lay, hid));   // while arranging the library keeps its place, even when hidden
+    if (cols) grid.style.setProperty('--fl-cols', cols); else grid.style.removeProperty('--fl-cols');
+  }
+  // the blocks that moved slide from where they were (180 ms). Interruptible: a new change starts from where they are on screen
+  const still = matchMedia('(prefers-reduced-motion: reduce)'), anims = new Map();
+  function flip(change) {
+    const els = [...IDS.map(el), ...IDS.map(box)], was = els.map(e => e.getBoundingClientRect());
+    for (const a of anims.values()) a.cancel(); anims.clear();
+    change();
+    if (still.matches) return;
+    els.forEach((e, i) => {
+      const a = was[i], b = e.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
+      if (!a.width || !b.width || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) return;
+      anims.set(e, e.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2, .8, .2, 1)' }));
+    });
+  }
+  // a change of the layout on screen: saved for this mode (it stops following another), then shown. Nothing changed = nothing saved
+  function commit(lay) {
+    if (JSON.stringify(lay) === JSON.stringify(cur.lay)) return false;
+    if (A.lays) delete A.lays[cur.key];
+    (A.lays ||= {})[cur.key] = lay; save(); flip(place); return true;   // re-added last: the newest layout is the last key
+  }
+  // grid units in px now, and the minimum sizes in units (whole grid steps while snap is on)
+  function units() {
+    const x = grid.getBoundingClientRect().width / NX, y = $('.fl-probe').offsetHeight / NY, up = v => A.snap ? Math.ceil(v / STEP) * STEP : v;
+    return { x, y, ratio: x / y, min: Object.fromEntries(IDS.map(id => [id, [up(Math.ceil(MIN[id][0] / x)), up(Math.ceil(MIN[id][1] / y))]])) };
+  }
+  const say = id => { const r = cur.lay[id]; $('#arrangeLive').textContent = `${NAMES[id]}: column ${Math.round(r[0] / STEP) + 1}, row ${Math.round(r[1] / STEP) + 1}, ${Math.round(r[2] / STEP)} wide, ${Math.round(r[3] / STEP)} tall`; };
+  applyOrder(); place();
+  let raf = 0; addEventListener('resize', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(place); });
+  new MutationObserver(() => place()).observe(html, { attributes: true, attributeFilter: ['data-mode', 'data-vmode', 'data-lib'] });
+
+  // ---------- keyboard: a focused box moves by the arrow keys (one grid step, or one unit with snap off); Shift + arrows resize it ----------
+  const step = (v, d) => A.snap ? snapTo(v + d * STEP, STEP) : v + d;   // with snap on, a block off the grid lands back on it
+  grid.addEventListener('keydown', e => {
+    const b = e.target.closest?.('.fl-box'), d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!b || !d || !cur.free || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault(); e.stopPropagation();   // else app.js steps the preview on ← / →
+    const id = b.dataset.fl, r = cur.lay[id], { min } = units();
+    const lay = !e.shiftKey ? nudge(cur.lay, id, d[0] ? step(r[0], d[0]) - r[0] : 0, d[1] ? step(r[1], d[1]) - r[1] : 0, min)
+      : d[0] ? resize(cur.lay, id, 'r', step(r[0] + r[2], d[0]), min) : AUTO.includes(id) ? null : resize(cur.lay, id, 'b', step(r[1] + r[3], d[1]), min);
+    if (lay && commit(lay)) say(id);
+  });
 
   // ---------- the switch ----------
-  const on = () => html.hasAttribute('data-arrange');
   function set(v) {
-    html.toggleAttribute('data-arrange', v); $('#arrangeBtn').setAttribute('aria-pressed', v); $('#arrangeBar').hidden = !v;
+    if (v) show('create');
+    flip(() => {
+      html.toggleAttribute('data-arrange', v); $('#arrangeBtn').setAttribute('aria-pressed', v); $('#arrangeBar').hidden = !v;
+      html.style.setProperty('--head-h', $('header').offsetHeight + 'px');   // the bar changes the header's height: measured now, not a frame later (app.js keeps it up to date)
+      tmp = {}; place();
+    });
     for (const el of movable()) { el.draggable = v; el.classList.toggle('mv', v); }
-    if (v) { show('create'); toast('Drag the tabs and the sections. The arrows move the columns.'); }
+    if (v) toast(WIDE.matches ? 'Drag the blocks, the tabs and the sections. Esc when you are done.' : 'Drag the tabs and the sections.');
   }
   const movable = () => [...nav.querySelectorAll('[data-view]'), ...$$('.right > [data-sec], .left > [data-sec]')];
   $('#arrangeBtn').onclick = () => set(!on());
   $('#arrangeDone').onclick = () => set(false);
-  $('#arrangeReset').onclick = () => { Object.assign(A, { nav: [], cols: ['left', 'stage', 'right'], swap: false, secs: {}, w: {} }); save(); apply(); toast('Layout back to how it came'); };
+  $('#arrangeSnap').checked = A.snap;
+  $('#arrangeSnap').onchange = e => { A.snap = e.target.checked; save(); place(); };
+  $('#arrangeReset').onclick = () => { A = { ...migrate(null), snap: A.snap }; tmp = {}; save(); flip(() => { applyOrder(); place(); }); toast('Layout back to how it came'); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && on() && !$('dialog[open]')) set(false); });
   // a section's title can't be clicked open or shut while being arranged (that click would be a drag's start)
   document.addEventListener('click', e => { if (on() && e.target.closest('.right > [data-sec] > summary')) e.preventDefault(); }, true);
@@ -203,35 +270,6 @@ function setup() {
     drag.classList.remove('dragging'); drag = null;
     A.nav = [...nav.querySelectorAll('[data-view]')].map(b => b.dataset.view);
     for (const p of ['.right', '.left']) A.secs[p] = $$(`${p} > [data-sec]`).map(s => s.dataset.sec);
-    save(); apply();
+    save(); applyOrder();
   });
-
-  // ---------- the arrows: a column left or right; prompt and picture swapped ----------
-  for (const c of ['left', 'stage', 'right']) $(c === 'stage' ? '.stage > .modebar' : `#create > .${c}`).insertAdjacentHTML('afterbegin',
-    `<div class="arrows" data-col="${c}"><button type="button" data-d="-1" title="Move this column left">${icon('left')}</button><span>${{ left: 'Library', stage: 'Prompt and picture', right: 'Picture settings' }[c]}</span><button type="button" data-d="1" title="Move this column right">${icon('right')}</button></div>`);
-  $('#arrangeSwap').onclick = () => { A.swap = !A.swap; save(); apply(); };
-  document.addEventListener('click', e => {
-    const b = e.target.closest('.arrows button'); if (!b) return;
-    const c = b.closest('.arrows').dataset.col, i = A.cols.indexOf(c), j = i + +b.dataset.d;
-    if (j < 0 || j >= A.cols.length) return;
-    [A.cols[i], A.cols[j]] = [A.cols[j], A.cols[i]]; save(); apply();
-  });
-
-  // ---------- resize handles (any time, from 1100 px): drag sets the width, a double-click puts the default back ----------
-  const H = [['.left', 'left', 'afterbegin', 'Drag to make the library wider or narrower'], ['.right', 'right', 'afterbegin', 'Drag to make the settings panel wider or narrower'],
-    ['.promptcard', 'split', 'beforeend', 'Drag to give the prompt or the picture more room'], ['.frame', 'frame', 'beforeend', 'Drag to make the picture box taller or shorter']];
-  for (const [sel, k, where, tip] of H) $(sel).insertAdjacentHTML(where, `<div class="rsz rsz-${k}" data-rsz="${k}" title="${tip} (double-click: back to normal)"></div>`);
-  document.addEventListener('pointerdown', e => {
-    const h = e.target.closest('[data-rsz]'); if (!h || e.button) return;
-    e.preventDefault(); try { h.setPointerCapture(e.pointerId); } catch {}
-    const k = h.dataset.rsz, [lo, hi] = LIM[k], x0 = e.clientX, y0 = e.clientY, stage = $('.stage').getBoundingClientRect();
-    const w = { left: 264, right: 324, split: 42, frame: 300, ...A.w }, v0 = w[k], sign = (k === 'left' && A.cols.indexOf('left') > A.cols.indexOf('stage')) || (k === 'right' && A.cols.indexOf('right') < A.cols.indexOf('stage')) || (k === 'split' && A.swap) ? -1 : 1;
-    const move = ev => {
-      const d = k === 'frame' ? ev.clientY - y0 : (ev.clientX - x0) * sign, v = k === 'split' ? v0 + d / stage.width * 100 : v0 + d;
-      A.w[k] = Math.round(Math.max(lo, Math.min(hi, v)) * 10) / 10; apply();
-    };
-    h.addEventListener('pointermove', move);
-    h.addEventListener('pointerup', () => { h.removeEventListener('pointermove', move); save(); }, { once: true });
-  });
-  document.addEventListener('dblclick', e => { const h = e.target.closest('[data-rsz]'); if (h) { delete A.w[h.dataset.rsz]; save(); apply(); } });
 }

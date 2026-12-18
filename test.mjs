@@ -2259,5 +2259,8 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.deepEqual(migrate({ v: 1, lays: { bogus: P, txt2img: 'x', inpaint: S, t2v: { ...P, start: [0, 0, 10, 10] } } }).lays, { inpaint: S, t2v: P }); assert.equal(migrate({ v: 1, lays: null }).lays, undefined);
   assert.deepEqual(migrate(null), { v: 1, snap: true, nav: [], secs: {} }); assert.deepEqual(migrate('x'), migrate(null));
   assert.deepEqual(migrate(mg), mg); assert.equal(migrate({ v: 1, snap: false }).snap, false);
+  // the 2.0.x columns, swap and resize strips are gone
+  const page = fs.readFileSync('public/index.html', 'utf8'), css = fs.readFileSync('public/style.css', 'utf8');
+  assert.ok(page.includes('id="arrangeSnap"') && !page.includes('arrangeSwap')); assert.ok(!/--cols-nolib|data-swap|\.rsz/.test(css));
   console.log('free layout ok');
 }

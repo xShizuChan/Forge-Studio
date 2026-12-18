@@ -89,7 +89,7 @@
     <button class="ghost sm" id="sRestart" hidden title="Starts Studio again, and the Forge it started. Loads Studio’s newest files after an update."><svg class="i"><use href="#i-last"/></svg>Restart Studio</button>
     <button class="ghost sm" id="forgeSettingsBtn"><svg class="i"><use href="#i-gear"/></svg>Forge settings…</button>
   </div>
-  <button class="icon ghost" id="arrangeBtn" aria-pressed="false" title="Arrange: move the tabs and sections around, swap the prompt and the picture, resize the panels" aria-label="Arrange the layout"><svg class="i"><use href="#i-grip"/></svg></button>
+  <button class="icon ghost" id="arrangeBtn" aria-pressed="false" title="Arrange: move and resize the parts of this page, and put the tabs and sections in your own order" aria-label="Arrange the layout"><svg class="i"><use href="#i-grip"/></svg></button>
   <button class="icon ghost" id="helpBtn" aria-haspopup="menu" aria-expanded="false" title="Help: a guided look at this tab, the keyboard shortcuts, the lessons" aria-label="Help">?</button>
   <!-- Help (app.js): the tour of the tab on show (tour.js), the shortcuts (the ? key opens them straight away), Learn, the set-up guide -->
   <div class="card libmenu" id="helpPop" popover aria-label="Help"><button data-tour title="Points out the parts of this tab one at a time">Show me around this tab</button><button id="hpKeys">Keyboard shortcuts</button><button id="hpLearn" title="Short lessons, in the Learn tab">Lessons</button><button id="hpWelcome" title="Forge’s folder, the save folder and a first picture">Set-up guide</button></div>
@@ -97,7 +97,7 @@
   <button class="icon ghost" id="themeBtn" title="Theme and colors (Settings → Appearance)" aria-label="Theme and colors"><svg class="i"><use href="#i-palette"/></svg></button>
   <button class="icon ghost" id="settingsBtn" data-view="settings" data-tint="settings" title="Settings  ( 9 )" aria-label="Settings"><svg class="i"><use href="#i-gear"/></svg></button>
   <!-- Arrange (arrange.js): shown while the ⠿ switch is on -->
-  <div class="arrangebar" id="arrangeBar" hidden><b>Arranging</b><span>Drag the tabs and the sections into the order you like. The arrows move the columns. The handles between the panels and under the picture resize them (any time, not only now).</span><button class="ghost sm" id="arrangeSwap" title="Prompt on the right and the picture on the left, or back">Swap prompt and picture</button><button class="ghost sm" id="arrangeReset">Reset layout</button><button class="primary sm" id="arrangeDone">Done</button></div>
+  <div class="arrangebar" id="arrangeBar" hidden><b>Arranging</b><span><span class="fl-only">Drag a block to move it, or drop it on another block to swap the two. Drag an edge to make it bigger or smaller. </span>Drag the tabs and the sections into the order you like.<span class="fl-only hint" id="arrangeWhich"></span></span><label class="fl-only" title="On: blocks jump to the grid, so they line up by themselves. Off: put them anywhere; lines show when edges line up."><input type="checkbox" class="switch" id="arrangeSnap" checked> Snap to grid</label><span class="note fl-only" id="arrangeNarrow" hidden>This window is too narrow for your layout, so the standard one is showing. Make the window wider, or press Reset layout to start again at this size.</span><span class="fl-live" id="arrangeLive" aria-live="polite"></span><button class="ghost sm" id="arrangeReset">Reset layout</button><button class="primary sm" id="arrangeDone">Done</button></div>
 </header>
 
 

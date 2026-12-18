@@ -1459,6 +1459,8 @@ label:hover .why { opacity: 1; }
 .checkrow .ghost { border-color: currentColor; }
 .checknote .mini { color: inherit; opacity: .7; }
 .checknote .mini:hover { opacity: 1; background: rgba(0 0 0 / .08); }
+.whylist { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; } /* explain.js: Why it looks this way */
+.whylist .warn { font-weight: 600; color: var(--accent-ink); }
 /* lorapick.js: the pencil on a LoRA card, the "In prompt" mark */
 .netedit { position: absolute; right: 6px; top: 6px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--ink); opacity: 0; transition: opacity .15s; }
 .netitem:hover .netedit, .netedit:focus-visible { opacity: 1; }

@@ -2090,3 +2090,24 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.equal(a[1 * w + 10], 0); assert.equal(a[0], 0); assert.equal(a[3 * w + 3], 255);
   console.log('tidy alpha ok');
 }
+
+// ---- Phase 1 of the 18 Dec batch: Why it looks this way, Why was it slow, time-lapse, slot machine, Ideas ----
+{
+  const { explainPicture, checkSettings } = await import('./public/explain.js');
+  const form = { arch: 'xl', checkpoint: 'wai.safetensors', cfg: 5, steps: 28, width: 832, height: 1216, sampler: 'DPM++ 2M', hr: false, clipSkip: 2 };
+  const r = (f = {}, loras = []) => ({ form: { ...form, ...f }, loras, checkpoint: null, empty: false });
+  assert.match(explainPicture(r({ cfg: 14 }))[0].msg, /CFG/); assert.equal(explainPicture(r({ cfg: 14 }))[0].warn, true);
+  assert.ok(explainPicture(r({}, [{ name: 'bigstyle', weight: 1.5 }])).some(x => x.warn && /bigstyle/.test(x.msg)));
+  assert.ok(explainPicture(r({ hr: true, hrScale: 1.5, hrDenoise: 0.4 })).some(x => /Hires fix made it ×1.5/.test(x.msg)));
+  assert.ok(explainPicture(r({ hr: true, hrMode: 'size', hrResizeX: 1536, hrResizeY: 2048 })).some(x => /1536×2048/.test(x.msg)));
+  assert.ok(explainPicture(r()).some(x => /inside the usual range/.test(x.msg) && !x.warn));
+  assert.deepEqual(explainPicture({ form: { prompt: '' }, loras: [], empty: true }).length, 1);
+  assert.deepEqual(explainPicture(r(), 'video'), []);
+  assert.ok(explainPicture({ ...r({ arch: undefined, checkpoint: undefined, width: 64, height: 48 }) }, 'txt2img', { model: 'anima.safetensors' }).some(x => x.warn && /small for this model type/.test(x.msg)), 'the gallery knows the model');
+  assert.ok(explainPicture(r({ arch: undefined, checkpoint: undefined })).some(x => /can't tell/.test(x.msg)));
+  const all = explainPicture(r({ cfg: 14, steps: 5, width: 512, height: 512, clipSkip: 4, hr: true, hrScale: 2, hrDenoise: 0.9, ad: true, sampler: 'Euler a' }, [{ name: 'a', weight: 1.5 }, { name: 'b' }, { name: 'c' }, { name: 'd' }]), 'txt2img', { draft: true });
+  assert.equal(all.length, 6); assert.ok(all.slice(0, 4).every(x => x.warn), 'warnings first');
+  const three = { ...form, arch: 'xl', cfg: 14, steps: 5, width: 512, height: 512 };
+  assert.equal(checkSettings(three).length, 2); assert.equal(checkSettings(three, 'txt2img', true).length, 3);
+  console.log('batch 7 ok');
+}

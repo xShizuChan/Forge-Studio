@@ -42,6 +42,12 @@ export function leaves(n, rtl, out = []) {
   else for (const c of n.split === 'v' && rtl ? [n.b, n.a] : [n.a, n.b]) leaves(c, rtl, out);
   return out;
 }
+// Pages for n pictures in one template: as many panels per page as the template has, the last page with what is left.
+export function takePlan(n, tpl) {
+  const per = leaves((TEMPLATES[tpl] || TEMPLATES.four).make()).length, out = [];
+  for (let left = n; left > 0; left -= per) out.push(Math.min(per, left));
+  return out;
+}
 export const findNode = (n, id) => !n ? null : n.id === id ? n : n.split ? findNode(n.a, id) || findNode(n.b, id) : null;
 export const parentOf = (n, c) => !n?.split ? null : n.a === c || n.b === c ? n : parentOf(n.a, c) || parentOf(n.b, c);
 // A new layout keeps the panels (pictures, characters, words) in reading order. lost: the ones that did not fit.
@@ -911,5 +917,30 @@ function setup() {
   $('#mkPickGrid').onclick = e => { const btn = e.target.closest('[data-i]'); if (!btn) return; $('#mkPickDlg').close(); place(pickFor, pickList[+btn.dataset.i]); };
   $('#mkFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f && pickFor) fromFile(f, pickFor); };
 
-  window.Manga = { shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); } };
+  // Pictures made elsewhere (a character's whole set, Story mode) as new pages: items [{ en, caption? }], in reading order.
+  // name: a new book of that name; else the pages go at the end of the current book (one undo step). → { book, pages }
+  async function take({ name, tpl = 'four', items }) {
+    if (!TEMPLATES[tpl]) tpl = 'four';
+    ensure();
+    let b;
+    if (name) { b = newBook(name); b.pages = []; books().push(b); } else { b = book(); mark(b); }
+    const made = [], list = [...items];
+    for (const n of takePlan(list.length, tpl)) {
+      const pg = newPage(b, tpl), L = layOf(b, pg); b.pages.push(pg); made.push(pg);
+      for (const lf of leaves(pg.root, rtl(b)).slice(0, n)) {
+        const it = list.shift();
+        await place({ book: b.id, page: pg.id, leaf: lf.id }, it.en, true); // saves an unsaved picture; the incognito sentence once
+        if (!it.caption) continue;
+        const bx = bbox(L.panels.find(p => p.leaf === lf).poly), w = Math.round(Math.min(320, bx.w * .9));
+        pg.bubbles.push({ id: uid(), kind: 'box', x: Math.round(bx.x + bx.w / 2), y: Math.round(bx.y + bx.h * .12), w, text: String(it.caption),
+          font: '', size: 26, bold: false, italic: false, color: '#111111', tail: null, rot: 0 }); // the fields addBubble('box') makes
+      }
+    }
+    if (!b.pages.length) b.pages.push(newPage(b));
+    curBook = b.id; store.set('mkBook', curBook); curPage = (made[0] || b.pages[0]).id; sel = null;
+    save(); if (shownNow()) renderAll();
+    return { book: b.name, pages: made.length };
+  }
+
+  window.Manga = { shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); }, take };
 }

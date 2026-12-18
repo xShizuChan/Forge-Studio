@@ -2231,3 +2231,32 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   }
   console.log('batch 8 ok');
 }
+
+// ---- Phase 3 of the 18 Dec batch: a character's whole set, Style DNA ----
+{
+  { // The whole set: pages for the manga, the seven cells, the prompt of one picture
+    const { takePlan } = await import('./public/manga.js');
+    assert.deepEqual(takePlan(6, 'four'), [4, 2]); assert.deepEqual(takePlan(1, 'splash'), [1]); assert.deepEqual(takePlan(0, 'four'), []);
+    assert.deepEqual(takePlan(5, 'nope'), [4, 1], 'an unknown template counts as Four');
+    const { kitCells, withCard, qualityOf } = await import('./public/kit.js');
+    const mika = { id: 'c1', name: 'Mika', trigger: 'mika', negative: '', types: { anima: { lora: 'Mika Test', weight: 0.8 } }, outfits: [], expressions: [] };
+    const k = kitCells(mika, 'anima', 'tags');
+    assert.equal(k.length, 7); assert.equal(new Set(k.map(x => x.key)).size, 7); assert.equal(k.filter(x => x.cut).length, 4);
+    assert.deepEqual(k.map(x => x.shape), ['square', 'tall', 'square', 'square', 'square', 'square', 'portrait']);
+    assert.deepEqual(k.filter(x => x.cut).map(x => x.cap), ['Sticker · Happy', 'Sticker · Sad', 'Sticker · Angry', 'Sticker · Surprised']);
+    assert.ok(k.every(x => !('outfit' in x.pick)), 'no outfit on the card: none picked');
+    const two = { ...mika, outfits: [{ name: 'School', text: 'school uniform', alt: {} }], expressions: [{ name: 'Wink', text: 'wink', alt: {} }, { name: 'Happy', text: 'grin', alt: {} }] };
+    const st = kitCells(two, 'anima', 'tags').filter(x => x.cut);
+    assert.deepEqual(st.map(x => x.pick.expression), [0, 1, undefined, undefined]); assert.deepEqual(st.map(x => x.cap.slice(10)), ['Wink', 'Happy', 'Sad', 'Angry'], 'Happy is the card’s own');
+    assert.ok(kitCells(two, 'anima', 'tags').every(x => x.pick.outfit === 0), 'the first outfit in every picture');
+    assert.ok(!/smile, happy/.test(st[1].words)); assert.ok(/sad, teary eyes/.test(st[2].words));
+    assert.ok(/black and white manga panel/.test(kitCells(mika, 'flux', 'text').at(-1).words));
+    const p = withCard(mika, 'anima', k[2].words, qualityOf('masterpiece, 1girl, cafe'), k[2].pick);
+    assert.ok(p.startsWith('<lora:Mika Test:0.8>, mika, ')); assert.ok(p.endsWith(', masterpiece'));
+    for (const w of ['mika', 'sticker', 'masterpiece', 'smile']) assert.equal(p.split(', ').filter(x => x === w).length, 1, w);
+    assert.equal(withCard(two, 'anima', 'portrait', [], { outfit: 0, expression: 0 }), '<lora:Mika Test:0.8>, mika, school uniform, wink, portrait');
+    assert.equal(withCard(mika, 'xl', 'portrait'), 'mika, portrait', 'no LoRA for that type: the words only');
+    assert.deepEqual(qualityOf('masterpiece, 1girl, cafe'), ['masterpiece']); assert.deepEqual(qualityOf('<lora:Mika Test:0.8>, <lora:Mika Test 2:1>, 1girl, smile'), []);
+  }
+  console.log('batch 9 ok');
+}

@@ -235,7 +235,7 @@ function setup() {
   function render() {
     const f = presetFolder();
     ul.innerHTML = chars().map(c => `<li data-id="${esc(c.id)}" tabindex="0"><b>${esc(c.name)}</b><span class="hint">${esc(hintOf(c) || 'Nothing set yet: press ⋯ → Edit')}</span>` +
-      `<button class="limenu" data-cmenu="${esc(c.id)}" title="Edit, duplicate, sheet or delete" aria-label="“${esc(c.name)}”: edit, duplicate, make a sheet or delete">${icon('dots')}</button></li>`).join('')
+      `<button class="limenu" data-cmenu="${esc(c.id)}" title="Edit, duplicate, make pictures or delete" aria-label="“${esc(c.name)}”: edit, duplicate, make pictures or delete">${icon('dots')}</button></li>`).join('')
       || (f ? `<li class="cfrom"><span class="hint">No characters yet.</span><button class="ghost sm" data-from="${esc(f)}">${icon('user')}Make a card from your “${esc(f)}” presets</button></li>` : '');
     if (pop.matches(':popover-open')) drawPop();
   }
@@ -248,16 +248,23 @@ function setup() {
   $('#charFrom').onclick = () => fromPresets();
 
   // ---------- a card's popover: Insert, outfits and expressions for the model type in use ----------
-  let popFor = null;
-  function openPop(id, at) { popFor = id; drawPop(); try { pop.showPopover(); } catch {} placePop(pop, at); }
+  let popFor = null, popView = ''; // popView 'make': the list of what the card can make
+  function openPop(id, at) { popFor = id; popView = ''; drawPop(); try { pop.showPopover(); } catch {} placePop(pop, at); }
   function drawPop() {
     const c = byId(popFor); if (!c) { try { pop.hidePopover(); } catch {} return; }
     const a = formArch(), t = c.types[a], nPics = D.history.filter(h => whoOf(h).some(x => x.id === c.id)).length;
+    if (popView === 'make') { // in place of the card's view: Back returns to it
+      const row = (act, name, hint) => `<button type="button" class="ghost mkrow" data-act="${act}"><b>${name}</b><span class="hint">${hint}</span></button>`;
+      pop.innerHTML = `<h3>Make with ${esc(c.name)}</h3>` + row('sheet', 'A sheet…', 'one picture per outfit and expression') +
+        row('kit', 'The whole set…', 'profile picture, phone wallpaper, 4 stickers and a manga cameo') +
+        `<div class="row tight"><button type="button" class="mini" data-act="back">Back</button></div>`;
+      return;
+    }
     const chips = kind => c[kind].map((b, i) => `<button type="button" class="chip" data-kind="${kind}" data-i="${i}" title="${esc(blockText(b, a))}">${esc(blockName(b, a))}</button>`).join('');
     pop.innerHTML = `<h3>${esc(c.name)}</h3><span class="hint">For: ${esc(archLabel(a) || 'no model type picked')}${t?.lora ? ` · ${esc(t.lora)} at ${esc(t.weight)}` : ''}</span>` +
       (t?.lora ? '' : `<p class="note">${a ? `No LoRA set for ${esc(archLabel(a))}: only the words go in.` : 'Pick a model type in Model to use its LoRA.'} <button type="button" class="mini" data-act="edit">Edit the card</button></p>`) +
       `<div class="row tight"><button type="button" class="primary sm" data-act="insert" title="LoRA, trigger words and negative for ${esc(archLabel(a) || 'this model')}">Insert</button>` +
-      `<button type="button" class="ghost sm" data-act="edit">Edit</button><button type="button" class="ghost sm" data-act="sheet">Make a sheet…</button>` +
+      `<button type="button" class="ghost sm" data-act="edit">Edit</button><button type="button" class="ghost sm" data-act="make" title="A sheet, or the whole set of pictures">Make…</button>` +
       `<button type="button" class="ghost sm" data-act="pics"${nPics ? "" : " disabled"} title="The gallery's pictures of ${esc(c.name)}">Pictures (${nPics})</button></div>` +
       (c.outfits.length ? `<span class="lbl">Outfits</span><div class="chips">${chips('outfits')}</div>` : '') +
       (c.expressions.length ? `<span class="lbl">Expressions</span><div class="chips">${chips('expressions')}</div>` : '') +
@@ -267,7 +274,9 @@ function setup() {
   pop.onclick = e => {
     const b = e.target.closest('button'), c = byId(popFor); if (!b || !c) return;
     if (b.dataset.act === 'edit') { pop.hidePopover(); return editCard(c); }
+    if (b.dataset.act === 'make' || b.dataset.act === 'back') { popView = b.dataset.act === 'make' ? 'make' : ''; drawPop(); return pop.querySelector('button')?.focus(); }
     if (b.dataset.act === 'sheet') { pop.hidePopover(); return sheetDialog(c); }
+    if (b.dataset.act === 'kit') { pop.hidePopover(); return window.Kit.make(c); }
     if (b.dataset.act === 'pics') { pop.hidePopover(); if (drawerIs('lib')) setDrawer(''); return showCharacter(c.id); } // app.js
     const kind = b.dataset.kind, i = +b.dataset.i, a = formArch();
     if (!kind && b.dataset.act !== 'insert') return;
@@ -286,7 +295,8 @@ function setup() {
     const c = byId(id), m = $('#libMenu'); if (!c) return;
     menuFor = null; // app.js's handler of this popover then leaves the click to us
     m.innerHTML = `<h3>${esc(c.name)}</h3><button data-cact="edit">Edit…</button><button data-cact="dup">Duplicate</button>` +
-      `<button data-cact="sheet">Make a sheet…${mode === 'video' ? ' (not in Video)' : mode !== 'txt2img' ? ' (made in Text → Image)' : ''}</button><button data-cact="del" class="danger">Delete</button>`;
+      `<button data-cact="sheet">Make a sheet…${mode === 'video' ? ' (not in Video)' : mode !== 'txt2img' ? ' (made in Text → Image)' : ''}</button>` +
+      `<button data-cact="kit">Make the whole set…${mode === 'video' ? ' (not in Video)' : mode !== 'txt2img' ? ' (made in Text → Image)' : ''}</button><button data-cact="del" class="danger">Delete</button>`;
     m.dataset.tint = 'characters'; m.dataset.char = id;
     try { m.showPopover(); } catch {}
     placePop(m, btn); m.querySelector('button')?.focus();
@@ -297,6 +307,7 @@ function setup() {
     const act = b.dataset.cact;
     if (act === 'edit') editCard(c);
     else if (act === 'sheet') sheetDialog(c);
+    else if (act === 'kit') window.Kit.make(c);
     else if (act === 'dup') { chars().push(cleanCard({ ...c, name: `${c.name} (copy)` }, knownArchs())); save(`“${c.name} (copy)” made`); }
     else if (act === 'del' && await ask(`Delete the character “${c.name}”?\n\nYour presets, prompts and pictures stay as they are.`, { danger: true })) {
       D.characters = chars().filter(x => x !== c); save(`“${c.name}” deleted`);

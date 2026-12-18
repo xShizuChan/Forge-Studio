@@ -457,6 +457,7 @@ span.row { margin-top: 0; }
 .charpop .lbl { margin: 6px 0 0; }
 .charpop .note { margin-top: 0; }
 .charpop .chip { max-width: 100%; overflow-wrap: anywhere; }
+.charpop .mkrow { flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; white-space: normal; } /* Make…: name, hint under it */
 .list li.cfrom { cursor: default; padding-right: 10px; }
 .list li.cfrom:hover { background: none; }
 .sheetform { display: flex; flex-direction: column; flex: 1; min-height: 0; }

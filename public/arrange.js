@@ -306,6 +306,7 @@ function setup() {
     for (const el of movable()) { el.draggable = v; el.classList.toggle('mv', v); }
     if (v) toast(WIDE.matches ? 'Drag the blocks, the tabs and the sections. Esc when you are done.' : 'Drag the tabs and the sections.');
   }
+  (window.COMMANDS ||= []).push({ name: 'Arrange the layout', hint: 'Move and resize the parts of Create', keys: 'layout move drag grid snap blocks', run: () => { if (!on()) set(true); } }); // Ctrl+K
   const movable = () => [...nav.querySelectorAll('[data-view]'), ...$$('.right > [data-sec], .left > [data-sec]')];
   $('#arrangeBtn').onclick = () => set(!on());
   $('#arrangeDone').onclick = () => set(false);

@@ -18,7 +18,7 @@ Click a picture to open it big. **Enter** or a double-click goes fullscreen; the
 - The **?** button in the top bar is the Help menu; its **Keyboard shortcuts** lists every key. Pressing the **?** key opens that list too.
 
 ## Making it yours
-- **Arrange** (the grip in the top bar) lets you drag tabs into a new order, move the sections of Create, swap the prompt and the picture, and drag the handles between panels to resize them. Everything is remembered.
+- **Arrange** (the grip in the top bar) lets you drag tabs into a new order and move every part of Create where you like: drag a block to move it, drop it on another to swap the two, drag an edge to resize it. **Snap to grid** keeps everything lined up. Each mode keeps its own layout. Everything is remembered.
 - **Theme and colors** (the palette) sets light or dark, an accent color, and a background.
 - **Customize** in the settings panel hides sections you never use. **Simple / Advanced** is the quick version of that.
 - **Incognito** (the crossed-out eye) makes pictures that are not kept and not remembered, for when you lend the screen.

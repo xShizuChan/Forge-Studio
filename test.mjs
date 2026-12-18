@@ -28,6 +28,7 @@ import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords, firstSettings
 import { notesFrom, creatorOf } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
 import { explainError } from './public/errors.js';
+import * as FL from './public/arrange.js';
 import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
 import { speechWhy, findLoras, setLoraWeight, removeLora, tagWord, tagInsert, tagKey, promptTags, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
 import * as GF from './public/galfilter.js';
@@ -2230,4 +2231,102 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.ok(spotWords('logos everywhere', 'tags').avoid.includes('watermark'));
   }
   console.log('batch 8 ok');
+}
+// Free layout (public/arrange.js): the pure functions of the Arrange editor
+{
+  const { keyOf, kindOf, follow, template, sane, settle, land, move, nudge, resize, snapTo, guide, closed, colTemplate, fits, migrate } = FL;
+  const o = { W: 1880, H: 864 }, P = template('plain', o), S = template('start', o);
+  const clear = l => { const r = Object.values(l); return r.every((a, i) => r.every((b, j) => i >= j || !(a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]))); };
+  // one layout per mode; a mode not arranged yet follows the newest layout with the same blocks
+  assert.equal(keyOf('txt2img'), 'txt2img'); assert.equal(keyOf('video', 't2v'), 't2v'); assert.equal(keyOf('video', 'i2v'), 'video'); assert.equal(keyOf('bogus'), 'txt2img');
+  assert.equal(kindOf('txt2img'), 'plain'); assert.equal(kindOf('t2v'), 'plain'); assert.equal(kindOf('img2img'), 'start'); assert.equal(kindOf('inpaint'), 'start'); assert.equal(kindOf('video'), 'start');
+  assert.equal(follow(undefined, 'inpaint'), null); assert.equal(follow({ txt2img: 1 }, 'inpaint'), null); assert.equal(follow({ txt2img: 1 }, 't2v'), 'txt2img');
+  assert.equal(follow({ inpaint: 1, txt2img: 1, img2img: 1 }, 'video'), 'img2img'); assert.equal(follow({ inpaint: 1, img2img: 1 }, 'inpaint'), 'inpaint');
+  // the standard page as a layout
+  assert.deepEqual(P, { library: [0, 0, 70, 360], settings: [400, 0, 80, 360], modes: [70, 0, 140, 30], prompt: [70, 30, 140, 280], generate: [70, 310, 140, 50], picture: [210, 0, 190, 360] });
+  assert.deepEqual(S.start, [210, 0, 190, 360]); assert.deepEqual(S.picture, [70, 360, 140, 140]); assert.ok(clear(P) && clear(S));
+  const X = template('plain', { ...o, order: ['right', 'stage', 'left'], swap: true });
+  assert.deepEqual(X.settings, [0, 0, 80, 360]); assert.deepEqual(X.library, [410, 0, 70, 360]); assert.deepEqual(X.picture, [80, 0, 190, 360]); assert.equal(X.prompt[0], 270); assert.ok(clear(X));
+  for (const W of [1340, 1880, 2520]) { const t = template('plain', { W }); assert.ok(clear(t), 'clear at ' + W); assert.ok(fits(t, W), 'fits at ' + W); }
+  // saved data is cleaned, never trusted
+  assert.equal(sane(null, 'plain'), null); assert.equal(sane('x', 'plain'), null); assert.equal(sane({}, 'plain'), null);
+  assert.deepEqual(sane({ ...P, bogus: [0, 0, 10, 10], start: [0, 0, 10, 10] }, 'plain'), P);
+  const s2 = sane({ prompt: [470, -5, 100, 3] }, 'plain'); assert.deepEqual(s2.prompt, [380, 0, 100, 10]); assert.equal(Object.keys(s2).length, 6); assert.ok(clear(s2));
+  assert.equal(sane({ ...P, picture: [NaN, 0, 10, 10] }, 'plain').picture[1], 360);
+  assert.ok(clear(sane({ prompt: [0, 0, 100, 100], picture: [50, 50, 100, 100] }, 'plain')));
+  assert.deepEqual(settle({ a: [0, 0, 100, 100], b: [50, 50, 100, 100], c: [50, 120, 100, 50] }, 'b'), { b: [50, 50, 100, 100], a: [0, 150, 100, 100], c: [50, 250, 100, 50] });
+  // a dropped block lands on the nearest free spot and never pushes a neighbor
+  assert.deepEqual(land(P, 'picture', 222, 0), [210, 0, 190, 360]);
+  assert.deepEqual(land(P, 'library', 30, 0), [0, 0, 70, 360]);
+  assert.deepEqual(land(S, 'picture', 210, 350), [210, 360, 140, 140]);
+  assert.deepEqual(land(P, 'generate', 70, 40), [70, 310, 140, 50]);
+  assert.deepEqual(land(P, 'picture', 210, 130), [210, 130, 190, 360]);
+  assert.deepEqual(land(P, 'picture', 9999, 0), [210, 0, 190, 360]);
+  // dropped on the middle of another block: the two swap
+  const m1 = move(P, 'picture', 0, 0, [140, 170]); assert.equal(m1.swap, 'prompt'); assert.deepEqual(m1.layout, { ...P, picture: P.prompt, prompt: P.picture });
+  const m2 = move(P, 'generate', 0, 0, [140, 170]); assert.equal(m2.swap, 'prompt'); assert.deepEqual(m2.layout, { ...P, generate: [70, 30, 140, 50], prompt: [70, 80, 140, 280] });
+  const m3 = move(P, 'modes', 0, 0, [140, 335]); assert.equal(m3.swap, 'generate'); assert.deepEqual(m3.layout, { ...P, generate: [70, 0, 140, 50], prompt: [70, 50, 140, 280], modes: [70, 330, 140, 30] });
+  assert.deepEqual(move(P, 'generate', 0, 0, [140, 15]).layout, m3.layout);
+  const m4 = move(P, 'generate', 70, 40, [140, 45]); assert.equal(m4.swap, null); assert.deepEqual(m4.layout, P);
+  const m5 = move(S, 'picture', 0, 0, [300, 180]); assert.equal(m5.swap, 'start'); assert.deepEqual(m5.layout, { ...S, picture: S.start, start: S.picture });
+  const m6 = move(P, 'generate', 0, 0, [300, 180], { picture: [60, 90] }); assert.equal(m6.swap, 'picture'); assert.deepEqual(m6.layout, { ...P, generate: [210, 0, 190, 50], picture: [70, 310, 140, 90] });
+  const m7 = move(P, 'prompt', 0, 0, [35, 180], { prompt: [80, 10] }); assert.equal(m7.swap, null); assert.deepEqual(m7.layout, P);   // the library's place is too narrow for the prompt: no swap
+  // keyboard steps
+  assert.deepEqual(nudge(P, 'picture', -10, 0), { ...P, picture: P.prompt, prompt: P.picture });
+  assert.deepEqual(nudge(P, 'picture', 0, 10), { ...P, picture: [210, 10, 190, 360] });
+  assert.deepEqual(nudge(P, 'generate', 0, -10), { ...P, generate: [70, 30, 140, 50], prompt: [70, 80, 140, 280] });
+  assert.deepEqual(nudge(P, 'library', -10, 0), P); assert.deepEqual(nudge(P, 'picture', 0, -10), P);
+  assert.deepEqual(nudge(P, 'picture', 10, 0), { ...P, picture: P.settings, settings: P.picture });
+  // edges
+  const r1 = resize(P, 'library', 'r', 100); assert.deepEqual(r1, { ...P, library: [0, 0, 100, 360], modes: [100, 0, 110, 30], prompt: [100, 30, 110, 280], generate: [100, 310, 110, 50] });
+  const r2 = resize(P, 'prompt', 'r', 250); assert.deepEqual(r2, resize(P, 'picture', 'l', 250));
+  assert.deepEqual(r2, { ...P, modes: [70, 0, 180, 30], prompt: [70, 30, 180, 280], generate: [70, 310, 180, 50], picture: [250, 0, 150, 360] });
+  assert.deepEqual(resize(P, 'settings', 'l', 300, { picture: [150, 10] }), { ...P, settings: [360, 0, 120, 360], picture: [210, 0, 150, 360] });
+  assert.deepEqual(resize(P, 'settings', 'r', 600), P);
+  const r8 = resize(P, 'library', 'r', 0, { library: [50, 10] }); assert.equal(r8.library[2], 50); assert.equal(r8.prompt[0], 50); assert.ok(clear(r8));
+  assert.deepEqual(resize(P, 'picture', 'b', 500), { ...P, picture: [210, 0, 190, 500] });
+  assert.deepEqual(resize(P, 'prompt', 'b', 400), { ...P, prompt: [70, 30, 140, 370], generate: [70, 400, 140, 50] });
+  assert.deepEqual(resize(P, 'prompt', 't', 0), P);
+  // a neighbor that is only nearly lined up never ends on top of a third block, and a block under its minimum width never jumps
+  const G = { a: [100, 0, 100, 100], k: [60, 64, 40, 40], m: [100, 100, 60, 50] };
+  assert.deepEqual(resize(G, 'a', 'l', 150), G); assert.deepEqual(resize(G, 'a', 'l', 80), { ...G, a: [80, 0, 120, 100], k: [60, 64, 20, 40] });
+  const U = { a: [0, 0, 40, 100], c: [40, 50, 100, 100] }; assert.deepEqual(resize(U, 'a', 'r', 45, { a: [80, 10] }), U);
+  assert.equal(snapTo(14, 10), 10); assert.equal(snapTo(15, 10), 20);
+  // guide lines when snap is off
+  const ot = [{ l: 100, t: 50, r: 300, b: 250, u: [20, 10, 40, 40] }];
+  assert.deepEqual(guide({ l: 96, t: 400, r: 196, b: 500 }, ot), { x: { d: 4, at: 100, u: 20, edge: 'l' }, y: null });
+  assert.equal(guide({ l: 91, t: 400, r: 180, b: 500 }, ot).x, null);
+  const g2 = guide({ l: 152, t: 400, r: 252, b: 500 }, ot).x; assert.equal(g2.edge, 'c'); assert.equal(g2.u, 40);
+  assert.deepEqual(guide({ l: 96, t: 400, r: 303, b: 500 }, ot, 'r').x, { d: -3, at: 300, u: 60, edge: 'r' });
+  // the hidden library's columns close up
+  assert.deepEqual(closed(P, ['library']), [[0, 70]]); assert.equal(colTemplate(closed(P, ['library'])), 'repeat(70, 0px) repeat(410, minmax(0, 1fr))');
+  assert.deepEqual(closed({ library: [0, 0, 70, 100], prompt: [0, 100, 70, 100] }, ['library']), []); assert.equal(colTemplate([]), '');
+  assert.ok(fits(P, 1880)); assert.ok(!fits(P, 1100)); assert.ok(!fits(P, 1100, ['library'])); assert.ok(fits(P, 1500, ['library']));
+  // the store of 2.0.x
+  assert.deepEqual(migrate({ nav: ['gallery'], cols: ['left', 'stage', 'right'], swap: false, secs: {}, w: {} }), { v: 1, snap: true, nav: ['gallery'], secs: {} });
+  const mg = migrate({ cols: ['right', 'stage', 'left'], swap: true, w: { left: 300, frame: 500 } }, o);
+  assert.deepEqual(Object.keys(mg.lays), ['txt2img', 'img2img']); assert.ok(clear(mg.lays.txt2img) && clear(mg.lays.img2img) && mg.lays.img2img.start); assert.equal(mg.lays.txt2img.settings[0], 0);
+  assert.equal(migrate({ w: { frame: 500 } }).lays, undefined);
+  assert.deepEqual(migrate({ v: 1, lays: { bogus: P, txt2img: 'x', inpaint: S, t2v: { ...P, start: [0, 0, 10, 10] } } }).lays, { inpaint: S, t2v: P }); assert.equal(migrate({ v: 1, lays: null }).lays, undefined);
+  assert.deepEqual(migrate(null), { v: 1, snap: true, nav: [], secs: {} }); assert.deepEqual(migrate('x'), migrate(null));
+  assert.deepEqual(migrate(mg), mg); assert.equal(migrate({ v: 1, snap: false }).snap, false);
+  // review fixes: a refused swap leaves the block where it was; a no-op is not a change; nothing lands below the last block
+  const { same, NX, NY, MIN } = FL, minAt = (W, H = 800) => Object.fromEntries(Object.entries(MIN).map(([k, [w, h]]) => [k, [Math.ceil(Math.ceil(w / (W / NX)) / 10) * 10, Math.ceil(Math.ceil(h / (H / NY)) / 10) * 10]]));
+  const P16 = template('plain', { W: 1600, H: 800 }); assert.deepEqual(nudge(P16, 'generate', -10, 0, minAt(1600)), P16, 'Generate cannot swap with the narrow library: it stays');
+  const orders = [['left', 'stage', 'right'], ['right', 'stage', 'left'], ['stage', 'left', 'right'], ['left', 'right', 'stage'], ['stage', 'right', 'left'], ['right', 'left', 'stage']];
+  for (const W of [1100, 1200, 1300, 1380, 1440, 1600, 1920, 2560]) for (const kind of ['plain', 'start']) for (const order of orders) for (const swap of [false, true]) {
+    const L = template(kind, { W: W < 1380 ? W + 280 : W, H: 800, order, swap }), mn = minAt(W);
+    for (const id in L) for (const [dx, dy] of [[-10, 0], [10, 0], [0, -10], [0, 10]]) {
+      const N = nudge(L, id, dx, dy, mn), why = `${W} ${kind} ${order} ${swap} ${id} ${dx},${dy}`;
+      assert.ok(clear(N), why);
+      if (Object.keys(L).every(k => k === id || L[k].join() === N[k].join())) assert.ok(Math.abs(N[id][0] - L[id][0]) <= 10 && Math.abs(N[id][1] - L[id][1]) <= 10, 'one step at most unless it swapped: ' + why);
+    }
+  }
+  assert.ok(same(resize(P, 'prompt', 'b', 310), P) && JSON.stringify(resize(P, 'prompt', 'b', 310)) !== JSON.stringify(P), 'same blocks in another key order: the same layout');
+  assert.ok(!same(P, { ...P, picture: [210, 0, 190, 350] })); assert.ok(!same(P, { ...P, start: [0, 0, 10, 10] })); assert.ok(!same(P, null));
+  assert.deepEqual(land(P, 'picture', 210, 99999), [210, 360, 190, 360]); assert.equal(sane({ prompt: [0, 1e9, 100, 100] }, 'plain').prompt[1], 20 * NY);
+  // the 2.0.x columns, swap and resize strips are gone
+  const page = fs.readFileSync('public/index.html', 'utf8'), css = fs.readFileSync('public/style.css', 'utf8');
+  assert.ok(page.includes('id="arrangeSnap"') && !page.includes('arrangeSwap')); assert.ok(!/--cols-nolib|data-swap|\.rsz/.test(css));
+  console.log('free layout ok');
 }

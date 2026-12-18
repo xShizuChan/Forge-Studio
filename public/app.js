@@ -114,7 +114,8 @@ const pulse = el => { el.classList.remove('spot'); void el.offsetWidth; el.class
 // browser (store 'seen.<key>'); one at a time, the next one waits for the next redraw. Inside an open dialog: the pulse only.
 const FIRST = { pvFinish: ['finish', 'Finish makes this draft again in full, same seed'], lbFinish: ['finish', ''],
   pvLive: ['live', 'Back to live shows the picture being made'], queueBtn: ['queue', 'Queue: the jobs waiting their turn (Q)'],
-  pvSaveAll: ['saveall', 'Save all keeps every unsaved picture in your folder'], pvGrid: ['grid', 'Save as grid puts the unsaved pictures side by side in one file'] };
+  pvSaveAll: ['saveall', 'Save all keeps every unsaved picture in your folder'], pvGrid: ['grid', 'Save as grid puts the unsaved pictures side by side in one file'],
+  surpriseMore: ['slots', 'New: a slot machine for prompt ideas'] };
 function firstLook(...ids) {
   for (const id of ids) {
     const el = $('#' + id), [key, msg] = FIRST[id];
@@ -1755,7 +1756,7 @@ function drawPreview() {
   $('#pvSaveAll').hidden = n < (uns ? 2 : 1); $('#pvSaveAll').textContent = `Save all unsaved (${n})`;
   const ng = unsaved().filter(h => !isVid(h)).length; $('#pvGrid').hidden = ng < 2; $('#pvGrid').textContent = `Save as grid (${ng})`;
   $('#pvClearUnsaved').hidden = !n; $('#pvClearUnsaved').textContent = `Delete unsaved (${n})…`;
-  liveBtn(); requestAnimationFrame(() => firstLook('pvLive', 'pvFinish', 'pvSaveAll', 'pvGrid'));
+  liveBtn(); requestAnimationFrame(() => firstLook('pvLive', 'pvFinish', 'pvSaveAll', 'pvGrid', 'surpriseMore'));
   const at = stripItems.indexOf(en); $('#pvPrev').hidden = at < 1; $('#pvNext').hidden = at < 0 || at >= stripItems.length - 1;
   $('#previewInfo').textContent = !en ? '' : uns ? (en.incog ? 'Incognito: not saved. Deleted when Studio closes.' : 'Not saved yet. It disappears when Studio closes.')
     : [(en.file === justSaved ? 'Saved ✓ ' : '') + fileName(en.file), en.draft && 'Draft', `seed ${en.seed}`, isVid(en) && `${en.frames} frames, ${+((en.frames - 1) / en.fps).toFixed(2)} s`, en.secs && `made in ${dur(en.secs * 1000)}`].filter(Boolean).join(' · ');

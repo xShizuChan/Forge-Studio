@@ -2133,5 +2133,16 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.equal(lapseFrames([jpg, jpg, jpg, jpg]).length, 4); assert.deepEqual([...lapseFrames([jpg, jpg, jpg, jpg])[0].subarray(0, 3)], [0xFF, 0xD8, 0xFF]);
     bad([jpg, jpg, jpg]); bad([jpg, jpg, jpg, 'data:image/png;base64,iVBORw0KGgo=']); bad('nope'); bad([jpg, jpg, jpg, 'data:image/jpeg;base64,AAAAAAAA']); bad(Array(131).fill(jpg));
   }
+  { // slot machine: where the reels stop, and the words each adds
+    const { spinReels, reelPart, swapSurprise } = await import('./public/surprise.js');
+    assert.deepEqual(spinReels(() => 0, [[1, 2], [1], []]), [0, 0, -1]); assert.deepEqual(spinReels(() => 0.999, [[1, 2, 3], [1, 2], []]), [2, 1, -1]);
+    assert.deepEqual(spinReels(() => 0, [[1, 2], [1, 2], [1, 2]], [true, false, false], [1, 1, 1]), [1, 0, 0]);
+    assert.deepEqual(spinReels(() => 0, [[1, 2]], [true], null), [0], 'nothing to hold yet');
+    assert.deepEqual(spinReels(() => 0, [[1, 2]], [true], [5]), [0], 'a held place the list no longer has');
+    assert.equal(reelPart({ add: '<lora:mika:1>, mika', tags: 'x' }, 'tags'), '<lora:mika:1>, mika'); assert.equal(reelPart({ tags: 'beach, ocean', text: 'on a beach' }, 'tags'), 'beach, ocean');
+    assert.equal(reelPart({ tags: 'beach, ocean', text: 'on a beach' }, 'text'), 'on a beach'); assert.equal(reelPart(undefined, 'tags'), ''); assert.equal(reelPart({ name: 'x' }, 'tags'), '');
+    const one = ['mika', 'rooftop', 'golden hour'], two = ['kira', 'beach', 'dreamy'];
+    assert.equal(swapSurprise(swapSurprise('red scarf', null, one), one, two), 'red scarf, kira, beach, dreamy', 'a second pull replaces the first');
+  }
   console.log('batch 7 ok');
 }

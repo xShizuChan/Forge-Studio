@@ -416,6 +416,14 @@ span.row { margin-top: 0; }
 .libmenu.aipop .row button { width: auto; justify-content: center; }
 .libmenu.aipop .seg button { width: auto; padding: 4px 10px; }
 .aipop textarea { width: 100%; resize: vertical; }
+.pair { display: inline-flex; gap: 6px; } /* two buttons that wrap as one: Surprise me and its ▾ */
+.slotpop { width: 340px; max-width: min(340px, calc(100vw - 16px)); } /* surprise.js: the slot machine */
+.libmenu.slotpop .row button { width: auto; justify-content: center; }
+.reels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.reel { display: grid; gap: 4px; min-width: 0; }
+.reel .chk { padding: 0; }
+.reelwin { display: grid; place-items: center; height: 44px; padding: 0 6px; overflow: hidden; text-align: center; font-size: 13px; line-height: 1.2; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--accent-ink); }
+.reelwin.flip { transform: translateY(-2px); opacity: .7; }
 .recentpop { width: 400px; max-width: min(400px, calc(100vw - 16px)); }
 .recentpop button:not(.danger) { flex-direction: column; align-items: flex-start; gap: 1px; }
 .recentpop .rtext { overflow-wrap: anywhere; }

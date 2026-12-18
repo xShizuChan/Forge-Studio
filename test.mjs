@@ -2161,9 +2161,9 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.equal(seasonOf(new Date(2026, 9, 1)), 'halloween'); assert.equal(seasonOf(new Date(2026, 8, 30)), '');
     assert.equal(seasonOf(new Date(2026, 11, 18)), 'christmas'); assert.equal(seasonOf(new Date(2026, 11, 26)), 'christmas'); assert.equal(seasonOf(new Date(2026, 11, 27)), '');
     assert.equal(seasonOf(new Date(2027, 6, 4)), 'summer'); assert.equal(seasonOf(new Date(2027, 5, 1)), 'summer'); assert.equal(seasonOf(new Date(2027, 7, 31)), 'summer'); assert.equal(seasonOf(new Date(2027, 0, 15)), '');
-    const xmas = ideasFor(new Date(2026, 11, 18)); assert.equal(xmas.length, 4); assert.ok(xmas.every(x => x.season === 'christmas')); assert.equal(ideasFor(new Date(2027, 2, 1)).length, 0);
+    const xmas = ideasFor(new Date(2026, 11, 18)); assert.equal(xmas.length, 10); assert.ok(xmas.slice(0, 4).every(x => x.season === 'christmas')); assert.ok(xmas.slice(4).every(x => !x.season)); // the Everyday ones (Phase 2) after the season's
     const shapes = ['square', 'portrait', 'landscape', 'tall', 'wide'];
-    assert.equal(new Set(IDEAS.map(x => x.id)).size, IDEAS.length); assert.equal(IDEAS.length, 12);
+    assert.equal(new Set(IDEAS.map(x => x.id)).size, IDEAS.length); assert.equal(IDEAS.length, 18);
     for (const x of IDEAS) { assert.ok(x.tags && x.text && x.name && x.hint, x.id); assert.ok(shapes.includes(x.shape), x.id); assert.ok(!/\b(tick|ticked)\b/i.test(x.name + x.hint + x.text), x.id); }
     for (const s of shapes) { for (const v of ideaSize(s, 'xl')) assert.equal(v % 16, 0); for (const v of ideaSize(s, 'sd')) assert.equal(v % 16, 0); assert.ok(ideaSize(s, 'sd')[0] * ideaSize(s, 'sd')[1] < ideaSize(s, 'xl')[0] * ideaSize(s, 'xl')[1] + 1); }
     const cabin = IDEAS.find(x => x.id === 'c-cabin'), santa = IDEAS.find(x => x.id === 'c-santa');
@@ -2179,4 +2179,55 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     const w = applyIdea('mika', null, up, 'tags', 'xl', { recUp: true }); assert.deepEqual(w.last.on, [], 'the user had it on: it stays'); assert.equal(applyIdea(w.prompt, w.last, santa, 'tags', 'xl', { recUp: true }).form.recUp, undefined);
   }
   console.log('batch 7 ok');
+}
+
+// ---- Phase 2 of the 18 Dec batch: Make it…, Everyday ideas, Fix a spot ----
+{
+  { // Make it…: two strengths per kind, then nothing more; Zoomed out takes the close-up words out
+    const { MORE, morePrompt } = await import('./public/prompttools.js');
+    for (const [k, v] of Object.entries(MORE)) { assert.equal(v.tags.length, 2, k); assert.equal(v.text.length, 2, k); }
+    const a = morePrompt('1girl, smile', 'cute', 'tags'); assert.ok(a.prompt.endsWith('cute, adorable, big eyes, blush')); assert.equal(a.level, 1); assert.equal(a.added, 'cute, adorable, big eyes, blush');
+    const b = morePrompt(a.prompt, 'cute', 'tags'); assert.ok(b.prompt.endsWith('chibi, very cute, sparkling eyes')); assert.equal(b.level, 2); assert.ok(b.prompt.startsWith('1girl, smile, cute'));
+    const c = morePrompt(b.prompt, 'cute', 'tags'); assert.equal(c.added, ''); assert.equal(c.prompt, b.prompt); assert.equal(c.level, 2);
+    const z = morePrompt('1girl, close-up, upper body, smile', 'zoomout', 'tags').prompt; assert.ok(z.includes('full body')); assert.ok(!/close-up|upper body/.test(z)); assert.ok(z.startsWith('1girl, smile'));
+    assert.ok(morePrompt('a girl smiling.', 'dark', 'text').prompt.endsWith('in dim and moody light with deep shadows'));
+    assert.equal(morePrompt('1girl, ', 'detail', 'tags').prompt, '1girl, highly detailed, intricate details, detailed background', 'trailing comma');
+    assert.equal(morePrompt('', 'cute', 'tags').prompt, 'cute, adorable, big eyes, blush');
+    assert.equal(morePrompt('1girl', 'nope', 'tags'), null);
+  }
+  { // Everyday ideas: always on offer; the sticker pack's count and cut-out are taken back by the next pick, the user's own Then steps never
+    const { ideasFor, ideaSize, applyIdea, IDEAS } = await import('./public/ideas.js');
+    assert.equal(ideasFor(new Date(2027, 2, 1)).length, 6);
+    const by = id => IDEAS.find(x => x.id === id), st = by('e-stickers'), pro = by('e-profile'), ph = by('e-phone');
+    const a = applyIdea('mika', null, st, 'tags', 'xl', { recCut: false }); assert.equal(a.count, 4); assert.equal(a.form.recCut, true); assert.deepEqual(a.last.on, ['recCut']);
+    assert.deepEqual(a.form, { width: 1024, height: 1024, recCut: true }); assert.ok(a.prompt.startsWith('mika, chibi, sticker'));
+    assert.deepEqual(applyIdea('mika', null, st, 'tags', 'xl', { recCut: true }).last.on, [], 'the user had it on');
+    const b = applyIdea(a.prompt, a.last, pro, 'tags', 'xl', { recCut: true }); assert.equal(b.form.recCut, false); assert.equal(b.count, 1); assert.ok(!/sticker/.test(b.prompt)); assert.ok(b.prompt.startsWith('mika, portrait'));
+    const c = applyIdea('mika', null, ph, 'tags', 'xl', { recUp: true }), d = applyIdea(c.prompt, c.last, pro, 'tags', 'xl', { recUp: true }); assert.equal(c.form.recUp, true); assert.notEqual(d.form.recUp, false, 'the user had Upscale on');
+    assert.deepEqual(ideaSize(ph.shape, 'xl'), [768, 1344]); assert.deepEqual(ideaSize(ph.shape, 'sd'), [448, 768]);
+    assert.ok(applyIdea('', null, by('e-scenery'), 'text', 'xl').prompt.startsWith('a mountain lake at sunrise, a wide landscape'));
+    assert.equal(applyIdea('', null, { ...st, cut: false }, 'tags', 'xl').form.recCut, undefined, 'no background remover: no cut-out');
+  }
+  { // Fix a spot: the loop, the strength and room by model type, and what the typed words mean
+    const { loopBox, spotLoop, spotSettings, spotWords } = await import('./public/spot.js');
+    assert.deepEqual(loopBox([{ x: 10, y: 20 }, { x: 30, y: 5 }, { x: 15, y: 40 }]), { x: 10, y: 5, w: 20, h: 35 });
+    const tap = spotLoop([{ x: 500, y: 250 }], 1000, 500); assert.equal(tap.length, 24); assert.ok(tap.every(p => Math.hypot(p.x - 500, p.y - 250) <= 40.001));
+    const edge = spotLoop([{ x: -50, y: 10 }, { x: 300, y: 900 }, { x: 200, y: 100 }], 1000, 500); assert.ok(edge.every(p => p.x >= 0 && p.x <= 1000 && p.y >= 0 && p.y <= 500)); assert.equal(edge.length, 3);
+    assert.ok(spotLoop([{ x: 2, y: 2 }], 1000, 500).every(p => p.x >= 0 && p.y >= 0), 'a tap at the corner stays inside');
+    assert.equal(spotSettings({ w: 100, h: 50 }, 'xl').ipDenoise, 0.5); assert.equal(spotSettings({ w: 100, h: 50 }, 'flux').ipDenoise, 0.65); assert.equal(spotSettings({ w: 100, h: 50 }, '').ipDenoise, 0.5);
+    assert.equal(spotSettings({ w: 4, h: 4 }, 'xl').ipPad, 32); assert.equal(spotSettings({ w: 2000, h: 10 }, 'xl').ipPad, 128); assert.equal(spotSettings({ w: 100, h: 50 }, 'sd').ipPad, 50); assert.equal(spotSettings({ w: 1, h: 1 }, 'sd').ipBlur, 8);
+    const six = spotWords('six fingers', 'tags'); assert.ok(six.add.includes('five fingers')); assert.equal(six.avoid[0], 'six fingers'); assert.ok(six.avoid.includes('extra fingers'));
+    assert.deepEqual(spotWords('', 'tags'), { add: [], avoid: [] }); assert.deepEqual(spotWords('   ', 'text'), { add: [], avoid: [] });
+    assert.deepEqual(spotWords('weird watermark', 'text').add, []); assert.ok(spotWords('weird watermark', 'text').avoid.includes('signature'));
+    assert.deepEqual(spotWords('the eyes look in two directions', 'text').add, ['clear', 'symmetrical eyes']);
+    assert.equal(spotWords('blurry, odd hand', 'tags').avoid[0], 'blurry, odd hand', 'the typed text stays one piece');
+    assert.equal(spotWords('x'.repeat(300), 'tags').avoid[0].length, 200);
+    assert.equal(spotWords('hand and finger', 'tags').add.length, 2, 'a row adds its words once');
+    for (const t of ['handbag', 'a broken handle', 'palm tree', 'two palm trees', 'iris flowers', 'eyebrow', 'armor', 'legend', 'toenail polish', 'texture', 'lipstick'])
+      assert.deepEqual(spotWords(t, 'tags').add, [], t); // whole words only
+    for (const [t, w] of [['two hands', 'five fingers'], ['extra fingers', 'five fingers'], ['twisted palm', 'five fingers'], ['red eyes', 'symmetrical eyes'], ['the irises', 'symmetrical eyes'], ['three legs', 'correct anatomy'], ['toes', 'five toes'], ['Hand', 'five fingers']])
+      assert.ok(spotWords(t, 'tags').add.includes(w), t);
+    assert.ok(spotWords('logos everywhere', 'tags').avoid.includes('watermark'));
+  }
+  console.log('batch 8 ok');
 }

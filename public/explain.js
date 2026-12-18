@@ -6,7 +6,7 @@
 import { guessArch } from './pnginfo.js';
 
 // Model types whose CFG is really off: the prompt's strength is Shift (distilled CFG). Fast checkpoints: few steps, CFG 1–2.
-const DISTILLED = ['flux', 'krea', 'klein', 'zit'];
+export const DISTILLED = ['flux', 'krea', 'klein', 'zit'];
 const FAST = /lightning|turbo|hyper|lcm|dmd|schnell|-?4step|-?8step/i;
 const XL_LIKE = ['xl', 'anima', 'flux', 'krea', 'klein', 'qwen', 'qwen21', 'lumina', 'zit', 'moss', 'pid'];
 

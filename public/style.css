@@ -839,6 +839,12 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .sheet { width: min(780px, 96vw); height: min(700px, 92vh); }
 .sheet.small { width: min(440px, 96vw); height: fit-content; }
 #ideasDlg { height: fit-content; max-height: 92vh; } /* ideas.js: as wide as the size picker, as tall as its ideas */
+/* spot.js: the picture with its circles on top */
+#spotDlg { height: fit-content; max-height: 92vh; }
+#spotDlg input { width: 100%; }
+.spotview { position: relative; width: fit-content; margin: 8px auto 0; }
+#spotImg { display: block; } /* its size is set by spot.js fit() */
+#spotCv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 .ask .sheetbody { display: flex; flex-direction: column; gap: 12px; }
 .ask h2 { margin: 0; }
 .ask p { margin: 0; white-space: pre-line; line-height: 1.5; }
@@ -984,6 +990,9 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 .menuwrap[hidden] { display: none; }
 .menuwrap .libmenu > span { display: contents; } /* the Fix part of the Vary menu */
 .menuwrap .libmenu > span[hidden] { display: none; }
+#pvMoreRow:not([hidden]), #lbMoreRow:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; } /* Make it: two to a row, so the Vary menu fits */
+:is(#pvMoreRow, #lbMoreRow) h3 { grid-column: 1 / -1; }
+:is(#pvVaryRow, #lbVaryRow) .libmenu button { padding-block: 6px; } /* 10 choices: a little tighter, so it fits a 800 px tall window with room to spare */
 .menubtn { gap: 4px; }
 .menubtn svg.i { width: 12px; height: 12px; opacity: .7; transition: transform .15s; }
 .menubtn[aria-expanded="true"] svg.i { transform: rotate(180deg); }

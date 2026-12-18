@@ -315,7 +315,7 @@ function setup() {
     const [width, height] = workSize(f, src);
     const out = { init_images: [src.url], denoising_strength: m === 'inpaint' ? f.ipDenoise : f.i2iDenoise, resize_mode: +f.i2iResize || 0, width, height };
     if (m !== 'inpaint') return out;
-    const e = encode();
+    const e = src.mask ? { init: src.url, mask: src.mask } : encode(); // a one-off job brings its own mask (spot.js)
     if (!e.mask) throw new Error('Paint over the part to redo first (mask brush or color brush)');
     return { ...out, init_images: [e.init], mask: e.mask, mask_blur: Math.round(+f.ipBlur || 0), inpainting_fill: +f.ipFill, inpaint_full_res: f.ipArea === 'masked',
       inpaint_full_res_padding: Math.round(+f.ipPad || 0), inpainting_mask_invert: +f.ipInvert || 0 };

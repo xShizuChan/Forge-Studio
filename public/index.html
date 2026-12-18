@@ -372,10 +372,11 @@
           <div class="two">
             <label><span class="lbl">Steps</span><input type="number" data-k="steps" min="1" max="150"></label>
             <label><span class="lbl">CFG</span><input type="number" data-k="cfg" step="0.1"></label>
-            <label><span class="lbl">Shift</span><input type="number" data-k="shift" step="0.05"></label>
+            <label><span class="lbl">Shift</span><input type="number" data-k="shift" step="0.05" min="0"></label>
             <label title="How many of the text encoder's last layers to skip. Mostly matters for SDXL / Illustrious / NoobAI models (usually 2)."><span class="lbl">Clip skip</span><input type="number" data-k="clipSkip" min="1" max="12" step="1" value="2"></label>
           </div>
           <p class="hint">Clip skip mostly matters for SDXL / Illustrious / NoobAI models, where 2 is usual.</p>
+          <div class="row tight"><button class="mini" id="recBtn" type="button" title="Sampler, scheduler, steps, CFG and shift as Forge recommends them for this model type">Recommended settings</button></div>
         </div>
       </details>
 

@@ -3,15 +3,17 @@
 // creator's sample pictures used most, with Apply. A module loaded after app.js; uses its helpers ($, esc, api, store, toast,
 // readForm, writeForm, lists).
 
-// CivitAI's "DPM++ 2M Karras" → Forge's sampler and scheduler
+// CivitAI's "DPM++ 2M Karras" (A1111 style) or "er_sde_simple" (ComfyUI style) → sampler and scheduler
 export function splitSampler(s) {
-  const m = /^(.*?)\s+(Karras|Exponential|SGM Uniform|Simple|Normal|Beta|Uniform)$/i.exec(String(s || '').trim());
+  const m = /^(.*?)[\s_]+(Karras|Exponential|SGM[\s_]Uniform|KL[\s_]Optimal|DDIM[\s_]Uniform|Linear[\s_]Quadratic|Align[\s_]Your[\s_]Steps|Simple|Normal|Beta|Uniform)$/i.exec(String(s || '').trim());
   return m ? { sampler: m[1], scheduler: m[2] } : { sampler: String(s || '').trim() };
 }
+// ComfyUI's names → comparable with Forge's: "euler_ancestral" ~ "Euler a", "dpmpp_2m_sde_gpu" ~ "DPM++ 2M SDE", "uni_pc" ~ "UniPC"
+const norm = s => s.toLowerCase().replace(/dpmpp/g, 'dpm++').replace(/_?ancestral/g, 'a').replace(/_gpu$/, '').replace(/[^a-z0-9+]/g, '');
 // The form patch Apply makes: only values the notes have, only samplers and schedulers this Forge lists
 export function applyPatch(n, samplers = [], scheds = []) {
   const p = {}, s = splitSampler(n.sampler);
-  const pick = (list, want) => list.find(x => x.toLowerCase() === want.toLowerCase()) || list.find(x => x.toLowerCase().startsWith(want.toLowerCase()));
+  const pick = (list, want) => list.find(x => norm(x) === norm(want)) || list.find(x => norm(x).startsWith(norm(want)));
   if (s.sampler && pick(samplers, s.sampler)) p.sampler = pick(samplers, s.sampler);
   if (s.scheduler && pick(scheds, s.scheduler)) p.scheduler = pick(scheds, s.scheduler);
   if (n.steps > 0) p.steps = n.steps;

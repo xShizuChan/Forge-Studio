@@ -1251,9 +1251,9 @@ export function insideModelDirs(f, dirs = modelDirs(), real = fs.realpathSync) {
 // presets\overrides.json the changed ones, and the setting forge_preset_models the checkpoint and VAE / text encoders by preset name.
 // Studio keeps working with the old names: these two translate. null: an older Forge, which has them in its settings itself.
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
-export function typePresets(dir) {
+export function typePresets(dir, builtin = false) { // builtin: Forge's own recommended values, without what you saved over them
   const all = readJson(path.join(dir, 'presets', 'builtin.json')); if (!Array.isArray(all)) return null;
-  let over = null; try { over = readJson(path.join(dir, 'presets', 'overrides.json')); } catch {} // unreadable: Forge uses its built-in ones then, too
+  let over = null; try { if (!builtin) over = readJson(path.join(dir, 'presets', 'overrides.json')); } catch {} // unreadable: Forge uses its built-in ones then, too
   return Object.fromEntries(all.filter(p => p && /^\w+$/.test(p.arch) && p.t2i).map(p => [p.arch, over?.[p.arch]?.t2i ? over[p.arch] : p]));
 }
 export function presetOpts(types, models) {
@@ -2250,7 +2250,7 @@ export const server = http.createServer(async (req, res) => {
       return out === true ? undefined : out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
     }
     if (url.pathname === '/studio/type-presets' && req.method === 'GET') { // the newer Forge's defaults per model type, under their old names; {} for an older one
-      const t = typePresets(forgeDir()); return send(res, 200, t ? presetOpts(t, (await forge('GET', '/sdapi/v1/options')).forge_preset_models) : {});
+      const t = typePresets(forgeDir(), url.searchParams.has('builtin')); return send(res, 200, t ? presetOpts(t, (await forge('GET', '/sdapi/v1/options')).forge_preset_models) : {});
     }
     if (url.pathname === '/studio/type-presets' && req.method === 'POST') return send(res, 200, await saveTypePreset(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());

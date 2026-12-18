@@ -398,14 +398,18 @@ function drawModelLists(f = readForm()) {
   fillGrouped($('#checkpoint'), narrow ? ckpts.filter(it => it.cat.arch === f.arch || it.value === f.checkpoint) : ckpts, f.checkpoint);
   fillGrouped($('#hrCheckpoint'), ckpts, f.hrCheckpoint, [['Use same checkpoint', 'Same as main']]);
   fillGrouped($('#refinerCheckpoint'), ckpts, f.refinerCheckpoint, [['', 'Choose…']]);
-  const mods = lists.modules.map(m => ({ value: m.model_name, label: m.model_name.replace(/\.[^.]+$/, ''), tag: /[\\/]VAE[\\/]/i.test(m.filename) ? 'VAE' : 'TE', cat: modelCat(m.filename) }));
+  const mods = lists.modules.map(m => { const cat = modelCat(m.filename), fits = !cat.tag && cat.cands?.length > 1 && cat.cands.join() !== 'xl,sd' ? cat.cands : [cat.arch]; // one file can fit several types (Flux's VAE: Flux, Z-Image, Lumina); SDXL and SD 1.5 VAEs only look alike
+    return { value: m.model_name, label: m.model_name.replace(/\.[^.]+$/, ''), fits, tag: (/[\\/]VAE[\\/]/i.test(m.filename) ? 'VAE' : 'TE') + (fits.length > 1 ? ' · ' + fits.map(archLabel).join(' & ') : ''), cat }; });
   const tickList = (el, items, want = []) => {
     el.innerHTML = catGroups(items, c => catHead({ arch: c.arch })).map(([h, list]) => `<span class="checkhead">${esc(h)}</span>` +
-      list.map(it => `<label><input type="checkbox" value="${esc(it.value)}"${want.includes(it.value) ? ' checked' : ''}> ${esc(it.label)} <span class="hint">${it.tag}</span></label>`).join('')).join('');
+      list.map(it => `<label><input type="checkbox" value="${esc(it.value)}"${want.includes(it.value) ? ' checked' : ''}> ${esc(it.label)} <span class="hint">${esc(it.tag)}</span></label>`).join('')).join('');
     if (!items.length) el.want = want;
   };
   const want = f.modules || [];
-  tickList($('#modules'), narrow ? mods.filter(it => it.cat.arch === f.arch || want.includes(it.value)) : mods, want);
+  const where = 'Put VAE files in Forge’s models\\VAE folder and text encoders in models\\text_encoder, then press Refresh at the top.';
+  $('#hrModules').dataset.empty = 'No VAE or text encoder files found. ' + where; // Forge's lists are here: say so instead of "Waiting for Forge…"
+  $('#modules').dataset.empty = narrow && mods.length ? `None for ${archLabel(f.arch)}. ${where} Or press “Show all types”.` : $('#hrModules').dataset.empty;
+  tickList($('#modules'), narrow ? mods.filter(it => it.fits.includes(f.arch) || want.includes(it.value)).map(it => it.fits.includes(f.arch) ? { ...it, cat: { ...it.cat, arch: f.arch, sub: '' } } : it) : mods, want);
   tickList($('#hrModules'), mods, f.hrModules || []);
   const n = ckpts.filter(it => it.cat.arch === f.arch).length;
   $('#modelAll').hidden = !f.arch || !catsKnown();
@@ -566,6 +570,18 @@ async function saveTypeDefaults() {
   } catch (e) { fail(e, 'Could not save'); }
 }
 $('#archSave').onclick = saveTypeDefaults;
+// Recommended settings: Forge's built-in values for the model type (not the defaults you saved over them)
+async function recommended() {
+  const f = readForm(), a = f.arch || modelCat(lists.models.find(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === f.checkpoint)?.filename).arch;
+  if (!a) return toast('Pick a model type first');
+  const o = await api('/studio/type-presets?builtin=1').catch(() => ({})), g = k => o[`${a}_t2i_${k}`];
+  if (g('step') === undefined) return toast(`This Forge has no recommended settings for ${archLabel(a)}`);
+  const p = { sampler: g('sampler'), scheduler: g('scheduler'), steps: g('step'), cfg: g('cfg') };
+  if (g('dcfg') !== undefined) p.shift = g('dcfg');
+  window.Undo?.mark(`Recommended settings for ${archLabel(a)}`); writeForm(p);
+  toast(`Recommended for ${archLabel(a)}: ${p.sampler}, ${p.scheduler}, ${p.steps} steps, CFG ${p.cfg}${p.shift !== undefined ? `, shift ${p.shift}` : ''}`);
+}
+$('#recBtn').onclick = recommended;
 
 // ---------- Forge on / off: Studio's server says whether Forge's port is open (/studio/forge) ----------
 // state: on, off, starting (the port is open, the API does not answer yet) or studio (Studio's own program is gone).

@@ -1094,6 +1094,10 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(splitSampler('DPM++ 2M Karras'), { sampler: 'DPM++ 2M', scheduler: 'Karras' }); assert.deepEqual(splitSampler('Euler a'), { sampler: 'Euler a' }); assert.deepEqual(splitSampler(null), { sampler: '' });
   assert.deepEqual(applyPatch({ sampler: 'DPM++ 2M Karras', steps: 28, cfg: 5, clip: 2 }, ['Euler a', 'DPM++ 2M'], ['Automatic', 'Karras']), { sampler: 'DPM++ 2M', scheduler: 'Karras', steps: 28, cfg: 5, clipSkip: 2 });
   assert.deepEqual(applyPatch({ sampler: 'Weird', steps: 0, cfg: null }, ['Euler a'], []), {}, 'nothing this Forge has');
+  // ComfyUI-style names from CivitAI
+  assert.deepEqual(applyPatch({ sampler: 'er_sde_simple', steps: 12, cfg: 1 }, ['Euler', 'ER SDE'], ['Automatic', 'Simple']), { sampler: 'ER SDE', scheduler: 'Simple', steps: 12, cfg: 1 });
+  assert.deepEqual(applyPatch({ sampler: 'euler_ancestral' }, ['Euler', 'Euler a'], []), { sampler: 'Euler a' });
+  assert.deepEqual(applyPatch({ sampler: 'dpmpp_2m_sde_gpu_sgm_uniform' }, ['DPM++ 2M', 'DPM++ 2M SDE'], ['SGM Uniform']), { sampler: 'DPM++ 2M SDE', scheduler: 'SGM Uniform' });
   const v = { id: 9, modelId: 4, name: 'v2', baseModel: 'Illustrious', trainedWords: ['x'], model: { name: 'Thing' }, images: [{ meta: { sampler: 'Euler a', steps: 28, cfgScale: 5 } }, { meta: { sampler: 'Euler a', steps: 30, cfgScale: 5, 'Clip skip': 2 } }, { meta: { sampler: 'DDIM', steps: 28 } }, {}] };
   assert.deepEqual(notesFrom(v), { name: 'Thing', version: 'v2', base: 'Illustrious', words: ['x'], url: 'https://civitai.com/models/4?modelVersionId=9', sampler: 'Euler a', steps: 28, cfg: 5, clip: 2, n: 3 });
   assert.equal(notesFrom(null), null); assert.equal(notesFrom({}), null);
@@ -1209,7 +1213,7 @@ console.log('ok');
     assert.deepEqual([o.forge_checkpoint_anima, o.forge_additional_modules_anima, o.anima_t2i_step, o.anima_t2i_dcfg, o.forge_checkpoint_sd, 'sd_t2i_dcfg' in o], ['a.safetensors', ['C:\\m\\v.safetensors'], 32, 3, '', false]);
     const n = presetWith(anima, 'anima', { anima_t2i_step: 20, anima_t2i_dcfg: 5, anima_t2i_hr_step: 9, anima_t2i_width: 832, anima_t2i_cfg: NaN });
     assert.deepEqual([n.t2i.step, n.t2i.shift, n.t2i.width, n.t2i.cfg, n.hr.step, n.hr.sampler, n.i2i.step, n.name, anima.t2i.step], [20, 5, 832, 4, 9, 'Use same sampler', 32, 'Anima', 32]);
-    fs.writeFileSync(path.join(d, 'presets', 'overrides.json'), JSON.stringify({ anima: n })); assert.equal(typePresets(d).anima.t2i.step, 20);
+    fs.writeFileSync(path.join(d, 'presets', 'overrides.json'), JSON.stringify({ anima: n })); assert.equal(typePresets(d).anima.t2i.step, 20); assert.equal(typePresets(d, true).anima.t2i.step, 32, 'recommended: Forge’s own values');
     fs.writeFileSync(path.join(d, 'presets', 'overrides.json'), '{broken'); assert.equal(typePresets(d).anima.t2i.step, 32); fs.rmSync(d, { recursive: true });
     assert.deepEqual(forgeFix({ forge_preset_models: { Anima: { checkpoint: 'x.safetensors', dtype: 'A' }, SDXL: { checkpoint: 'y.safetensors' } } }, { kind: 'ckpt', was: 'x.safetensors', now: 'z.safetensors' }),
       { forge_preset_models: { Anima: { checkpoint: 'z.safetensors', dtype: 'A' }, SDXL: { checkpoint: 'y.safetensors' } } });

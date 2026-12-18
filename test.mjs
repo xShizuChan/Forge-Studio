@@ -2109,5 +2109,18 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.equal(all.length, 6); assert.ok(all.slice(0, 4).every(x => x.warn), 'warnings first');
   const three = { ...form, arch: 'xl', cfg: 14, steps: 5, width: 512, height: 512 };
   assert.equal(checkSettings(three).length, 2); assert.equal(checkSettings(three, 'txt2img', true).length, 3);
+  { // whySlow: at least twice the usual time and 10 s more, then the reasons in order
+    const { median, whySlow } = await import('./public/explain.js');
+    assert.equal(median([3, 1, 2]), 2); assert.equal(median([4, 1, 2, 3]), 2.5); assert.equal(median([]), 0);
+    const s = (o = {}) => ({ secs: 20, w: 832, h: 1216, steps: 28, hr: false, ad: false, batch: 1, ckpt: 'a', ...o }), past = [s(), s({ secs: 19 }), s({ secs: 21 })];
+    assert.equal(whySlow(s({ secs: 50 }), [s()]), null, 'fewer than two to compare');
+    assert.equal(whySlow(s({ secs: 30 }), past), null, 'not twice the usual');
+    assert.equal(whySlow(s({ secs: 14 }), [s({ secs: 4 }), s({ secs: 5 })]), null, 'twice, but under 10 s more');
+    const hr = whySlow(s({ secs: 45, hr: true }), past); assert.equal(hr.times, 2); assert.equal(hr.usual, 20); assert.deepEqual(hr.reasons, ['Hires fix was on: the picture is drawn a second time, bigger.']);
+    assert.match(whySlow(s({ secs: 45 }), past, { prevCkpt: 'b' }).reasons[0], /load this checkpoint/);
+    assert.match(whySlow(s({ secs: 45 }), past, { prevCkpt: 'a', gpu: 0.95 }).reasons[0], /memory was almost full/);
+    assert.deepEqual(whySlow(s({ secs: 45 }), past).reasons.length, 1); assert.match(whySlow(s({ secs: 45 }), past).reasons[0], /^Nothing in your settings explains it/);
+    assert.deepEqual(whySlow(s({ secs: 60, hr: true, ad: true, w: 1216, h: 1824, steps: 40, batch: 2 }), past).reasons.length, 5);
+  }
   console.log('batch 7 ok');
 }

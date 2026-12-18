@@ -651,8 +651,10 @@ async function watchForge() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { watchForge(); watchGpu(); } });
 // The graphics card meter beside the Forge pill (server.mjs /studio/gpu): its own 3 s timer, only while this tab is on screen, during a job too.
 // No NVIDIA program: the server says { none: true } once and the meter stays away for good. Nothing is stored.
-let gpuOff = false, gpuGBNow = null;
-window.gpuGB = () => gpuGBNow; // the LoRA trainer and the prompt helper grey out what the card can't run
+let gpuOff = false, gpuGBNow = null, gpuHigh = 0;
+window.gpuGB = () => gpuGBNow;
+// ponytail: the highest reading since the last picture, idle time included; sample only while a job runs if that misleads
+window.gpuPeak = () => { const v = gpuHigh; gpuHigh = 0; return v; }; // explain.js: Why was it slow? // the LoRA trainer and the prompt helper grey out what the card can't run
 const gpuKnown = gb => { if (gb !== gpuGBNow) { gpuGBNow = gb; document.dispatchEvent(new Event('gpu')); } };
 async function watchGpu() {
   clearTimeout(watchGpu.t);
@@ -666,6 +668,7 @@ async function watchGpu() {
       if (g) gpuKnown(Math.round(g.total / 1024));
       el.hidden = line.hidden = !g;
       if (g) {
+        gpuHigh = Math.max(gpuHigh, g.used / g.total);
         const used = (g.used / 1024).toFixed(1), total = Math.round(g.total / 1024);
         el.textContent = `${used} / ${total} GB · ${g.temp} °C`; el.classList.toggle('hot', g.used / g.total > .92);
         line.textContent = el.title = `Graphics card: ${used} of ${total} GB memory in use, ${g.temp} °C, ${g.load}% busy`;
@@ -1369,7 +1372,7 @@ async function run(job, queued) {
         if (isVid(en) && !stopReq) window.Video.done(en.secs);
       }
       if (fix) break; // job.done stays: this picture is made again once Forge is back
-      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
+      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); window.Explain?.timed(job, entries); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
     }
     if (fix) { // the job waits at the front; the queue goes on when Forge is back (setForge → pump)
       msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);

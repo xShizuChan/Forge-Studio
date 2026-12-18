@@ -118,6 +118,29 @@ export function explainPicture(r, m = 'txt2img', { draft = false, model = '' } =
   return [...warn.map(msg => ({ warn: true, msg })), ...facts.map(msg => ({ warn: false, msg }))].slice(0, 6);
 }
 
+// "Why was it slow?": now and each of past are { secs, w, h, steps, hr, ad, batch, ckpt }; past: earlier pictures of the same checkpoint,
+// oldest first. ctx: { prevCkpt (the picture before used this checkpoint?), gpu (the card's memory in use, 0 to 1, 0 = unknown) }.
+// null unless it took at least twice the usual time and at least 10 s more; else { secs, usual, times, reasons }.
+export function median(list) {
+  const s = list.map(Number).sort((a, b) => a - b), n = s.length;
+  return !n ? 0 : n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+}
+export function whySlow(now, past, ctx = {}) {
+  if (past.length < 2) return null;
+  const usual = median(past.map(p => p.secs));
+  if (now.secs < 2 * usual || now.secs - usual < 10) return null;
+  const fewer = k => past.filter(p => p[k]).length < past.length / 2, reasons = [];
+  if (ctx.prevCkpt && ctx.prevCkpt !== now.ckpt) reasons.push('Forge had to load this checkpoint first: the picture before used another one.');
+  if (now.hr && fewer('hr')) reasons.push('Hires fix was on: the picture is drawn a second time, bigger.');
+  if (now.ad && fewer('ad')) reasons.push('ADetailer was on: it redraws faces or hands after the picture is done.');
+  if (now.w * now.h >= 1.3 * median(past.map(p => p.w * p.h))) reasons.push('It is bigger than your usual pictures.');
+  if (now.steps >= 1.3 * median(past.map(p => p.steps))) reasons.push('It used more steps than usual.');
+  if (now.batch > median(past.map(p => p.batch))) reasons.push(`It was a batch of ${now.batch} pictures made together.`);
+  if (ctx.gpu >= 0.92) reasons.push("The graphics card's memory was almost full, so Forge had to work in small pieces. Closing other programs that use the card helps.");
+  if (!reasons.length) reasons.push('Nothing in your settings explains it: another program may have been using the graphics card, or Forge was still loading the model.');
+  return { secs: now.secs, usual, times: Math.round(now.secs / usual), reasons };
+}
+
 // The same shape at a new shorter side, in multiples of 64.
 function size(w, h, short) { const k = short / Math.min(w, h), r = v => Math.round(v * k / 64) * 64; return { width: r(w), height: r(h) }; }
 const sizeText = (w, h, s) => { const z = size(w, h, s); return `${z.width}×${z.height}`; };
@@ -204,5 +227,24 @@ function setup() {
     if (b.dataset.fix) { const x = note.found.find(x => x.id === b.dataset.fix); window.Undo?.mark('Settings check'); writeForm(x.fix); toast(`${x.label} ✓ for the next picture`); }
     if (b.dataset.mute) { const m = muted(); m.add(b.dataset.mute); store.set('checkMute', JSON.stringify([...m])); }
     b.closest('.checkrow').remove(); if (!note.querySelector('.checkrow')) note.hidden = true;
+  };
+
+  // ---------- Why was it slow?: a row in the same note, after a picture that took much longer than usual ----------
+  // store 'usual': { [checkpoint]: the last 8 timed pictures }, 20 checkpoints at most. Memory only while incognito (store).
+  let prevCkpt = '';
+  window.Explain.timed = (job, entries) => {
+    const f = job.form, en = entries[0];
+    if (job.kind !== 'gen' || job.body.mode !== 'txt2img' || job.set || job.body.from || job.body.draft || !f || !en || isVid(en) || !(en.secs > 0)) return; // sets, fixes and drafts are not "usual"
+    const ck = f.checkpoint || '', sample = { secs: en.secs, w: f.width, h: f.height, steps: f.steps, hr: !!f.hr, ad: !!f.ad, batch: +f.batch || 1, ckpt: ck };
+    let all = {}; try { all = JSON.parse(store.get('usual') || '{}'); } catch {}
+    const past = all[ck] || [], slow = whySlow(sample, past, { prevCkpt, gpu: window.gpuPeak?.() || 0 });
+    prevCkpt = ck; delete all[ck]; all[ck] = [...past, sample].slice(-8);
+    for (const k of Object.keys(all).slice(0, -20)) delete all[k]; // the one written longest ago goes
+    store.set('usual', JSON.stringify(all));
+    if (!slow || !on() || muted().has('slow')) return;
+    if (note.hidden) note.innerHTML = ''; // the rows left in it are stale
+    note.querySelector('[data-slow]')?.remove();
+    note.insertAdjacentHTML('beforeend', `<div class="checkrow" data-slow><span>This picture took ${dur(slow.secs * 1000)}, about ${slow.times} times longer than usual (${dur(slow.usual * 1000)}). ${slow.reasons.map(esc).join(' ')}</span><span class="row tight"><button class="mini" data-ok>OK</button><button class="mini" data-mute="slow" title="Don't mention slow pictures again">Don't tell me</button></span></div>`);
+    note.hidden = false;
   };
 }

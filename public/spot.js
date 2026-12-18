@@ -24,14 +24,14 @@ export function spotLoop(pts, w, h) {
 // ponytail: fixed strengths; a slider in the dialog if they turn out wrong for a model
 export const spotSettings = (box, fam) => ({ ipDenoise: !fam || ['sd', 'xl'].includes(fam) ? 0.5 : 0.65,
   ipPad: Math.min(128, Math.max(32, Math.round(Math.max(box.w, box.h) / 2))), ipBlur: 8 });
-// [pattern, words to add as tags, as text, words to avoid]
+// [pattern, words to add as tags, as text, words to avoid]. Whole words, one or more ("hand", "hands"; not "handbag", "palm tree").
 const FIXES = [
-  [/\b(hand|finger|thumb|palm)/i, 'detailed hands, five fingers', 'a well-drawn hand with five fingers', 'bad hands, extra fingers, missing fingers, fused fingers'],
-  [/\b(eye|pupil|iris)/i, 'detailed eyes, symmetrical eyes', 'clear, symmetrical eyes', 'bad eyes, cross-eyed, uneven eyes'],
-  [/\b(face|mouth|nose|teeth|lip)/i, 'detailed face', 'a clear, well-drawn face', 'bad face, distorted face'],
-  [/\b(foot|feet|toe)/i, 'detailed feet, five toes', 'a well-drawn foot with five toes', 'bad feet, extra toes'],
-  [/\b(arm|leg|limb|elbow|knee)/i, 'correct anatomy', 'natural, correct anatomy', 'extra limbs, bad anatomy'],
-  [/\b(text|watermark|logo|signature|letter)/i, '', '', 'text, watermark, signature, logo'],
+  [/\b(hands?|fingers?|thumbs?|palms?(?!\s+trees?))\b/i, 'detailed hands, five fingers', 'a well-drawn hand with five fingers', 'bad hands, extra fingers, missing fingers, fused fingers'],
+  [/\b(eyes?|pupils?|iris(es)?(?!\s+flowers?))\b/i, 'detailed eyes, symmetrical eyes', 'clear, symmetrical eyes', 'bad eyes, cross-eyed, uneven eyes'],
+  [/\b(faces?|mouths?|noses?|tooth|teeth|lips?)\b/i, 'detailed face', 'a clear, well-drawn face', 'bad face, distorted face'],
+  [/\b(foot|feet|toes?)\b/i, 'detailed feet, five toes', 'a well-drawn foot with five toes', 'bad feet, extra toes'],
+  [/\b(arms?|legs?|limbs?|elbows?|knees?)\b/i, 'correct anatomy', 'natural, correct anatomy', 'extra limbs, bad anatomy'],
+  [/\b(texts?|watermarks?|logos?|signatures?|letters?)\b/i, '', '', 'text, watermark, signature, logo'],
 ];
 // What the typed words (what is wrong) mean for the prompts: { add: words for the prompt, avoid: for the negative prompt }.
 // avoid starts with the typed text as it is (commas kept).
@@ -46,7 +46,7 @@ if (globalThis.document) setup();
 
 function setup() {
   const dlg = $('#spotDlg'), img = $('#spotImg'), cv = $('#spotCv'), ctx = cv.getContext('2d'), text = $('#spotText'), plan = $('#spotPlan'), go = $('#spotGo');
-  let h = null, src = null, own = null, fam = '', loops = [], drawing = null, color = '';
+  let h = null, src = null, own = null, fam = '', loops = [], drawing = null, color = '', pid = null; // pid: the pointer drawing now (a second finger is ignored)
 
   const at = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
   function draw() {
@@ -70,11 +70,11 @@ function setup() {
   const biggest = () => loops.map(loopBox).reduce((a, b) => b.w * b.h > a.w * a.h ? b : a);
 
   cv.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || !src) return;
-    try { cv.setPointerCapture(e.pointerId); } catch {} drawing = [at(e)]; draw();
+    if (e.button !== 0 || !src || drawing) return;
+    try { cv.setPointerCapture(e.pointerId); } catch {} pid = e.pointerId; drawing = [at(e)]; draw();
   });
-  cv.addEventListener('pointermove', e => { if (drawing) { drawing.push(at(e)); draw(); } });
-  const end = () => { if (!drawing) return; loops.push(spotLoop(drawing, cv.width, cv.height)); drawing = null; draw(); };
+  cv.addEventListener('pointermove', e => { if (drawing && e.pointerId === pid) { drawing.push(at(e)); draw(); } });
+  const end = e => { if (!drawing || e.pointerId !== pid) return; loops.push(spotLoop(drawing, cv.width, cv.height)); drawing = null; draw(); };
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   text.addEventListener('input', showPlan);
   $('#spotClear').onclick = () => { loops = []; draw(); };
@@ -87,8 +87,16 @@ function setup() {
     own = { ...r.form, ...(!r.form.checkpoint && h.model && { checkpoint: h.model }) }; fam = family({ ...readForm(), ...own });
     img.src = src.url; cv.width = src.w; cv.height = src.h; loops = []; drawing = null; text.value = '';
     const probe = document.createElement('i'); probe.style.color = 'var(--accent)'; dlg.append(probe); color = getComputedStyle(probe).color; probe.remove(); // the theme's accent, as the canvas can read it
-    dlg.showModal(); draw();
+    dlg.showModal(); fit(); draw();
   }
+  // The picture as big as fits (half the window's height at most, so the dialog needs no scrolling), its own shape kept; a small one is shown bigger so it can be circled
+  function fit() {
+    if (!src) return;
+    const body = dlg.querySelector('.sheetbody'), cs = getComputedStyle(body), room = body.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const s = Math.min(room / src.w, innerHeight * 0.5 / src.h);
+    img.style.width = Math.floor(src.w * s) + 'px'; img.style.height = Math.floor(src.h * s) + 'px';
+  }
+  addEventListener('resize', () => { if (dlg.open) fit(); });
   go.onclick = () => {
     if (!loops.length) return;
     const f = readForm(), r = window.PngInfo.formOf(h.infotext || ''), w = spotWords(text.value, poseForm(fam, own.checkpoint));
@@ -105,7 +113,8 @@ function setup() {
     const job = withMode('inpaint', () => snapshot(over, 1, { ...src, mask })); if (!job) return; // snapshot said why
     job.body.priv = incog || !!h.incog; // as Vary: an incognito picture's fix stays incognito
     Object.assign(job, { thumb: stillUrl(h), label: 'Fix a spot · ' + prompt.slice(0, 60) });
-    dlg.close(); start(job);
+    start(job); if (running !== job && !queue.includes(job)) return; // the queue is full (its toast says so): the circles stay
+    dlg.close();
     if (r.notes.length) toast(r.notes.join('. '), 'bad');
   };
   dlg.addEventListener('close', () => { img.removeAttribute('src'); src = null; }); // the picture's data URL can be large

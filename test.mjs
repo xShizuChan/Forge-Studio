@@ -2223,6 +2223,11 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.equal(spotWords('blurry, odd hand', 'tags').avoid[0], 'blurry, odd hand', 'the typed text stays one piece');
     assert.equal(spotWords('x'.repeat(300), 'tags').avoid[0].length, 200);
     assert.equal(spotWords('hand and finger', 'tags').add.length, 2, 'a row adds its words once');
+    for (const t of ['handbag', 'a broken handle', 'palm tree', 'two palm trees', 'iris flowers', 'eyebrow', 'armor', 'legend', 'toenail polish', 'texture', 'lipstick'])
+      assert.deepEqual(spotWords(t, 'tags').add, [], t); // whole words only
+    for (const [t, w] of [['two hands', 'five fingers'], ['extra fingers', 'five fingers'], ['twisted palm', 'five fingers'], ['red eyes', 'symmetrical eyes'], ['the irises', 'symmetrical eyes'], ['three legs', 'correct anatomy'], ['toes', 'five toes'], ['Hand', 'five fingers']])
+      assert.ok(spotWords(t, 'tags').add.includes(w), t);
+    assert.ok(spotWords('logos everywhere', 'tags').avoid.includes('watermark'));
   }
   console.log('batch 8 ok');
 }

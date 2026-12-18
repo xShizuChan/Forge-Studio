@@ -1,6 +1,6 @@
 // Forge Studio: "CivitAI notes" in the Model section. Looks the picked checkpoint up on CivitAI by its hash, only when the button is
 // pressed (what it found is kept per model in this browser), and shows the base model, the trigger words and the settings the
-// creator's sample pictures used most, with Apply. A module loaded after app.js; uses its helpers ($, esc, api, store, toast,
+// creator's sample pictures used most (used as the checkpoint's first settings). A module loaded after app.js; uses its helpers ($, esc, api, store, toast,
 // readForm, writeForm, lists).
 
 // CivitAI's "DPM++ 2M Karras" (A1111 style) or "er_sde_simple" (ComfyUI style) → sampler and scheduler
@@ -10,7 +10,7 @@ export function splitSampler(s) {
 }
 // ComfyUI's names → comparable with Forge's: "euler_ancestral" ~ "Euler a", "dpmpp_2m_sde_gpu" ~ "DPM++ 2M SDE", "uni_pc" ~ "UniPC"
 const norm = s => s.toLowerCase().replace(/dpmpp/g, 'dpm++').replace(/_?ancestral/g, 'a').replace(/_gpu$/, '').replace(/[^a-z0-9+]/g, '');
-// The form patch Apply makes: only values the notes have, only samplers and schedulers this Forge lists
+// The form patch for the creator's settings: only values the notes have, only samplers and schedulers this Forge lists
 export function applyPatch(n, samplers = [], scheds = []) {
   const p = {}, s = splitSampler(n.sampler);
   const pick = (list, want) => list.find(x => norm(x) === norm(want)) || list.find(x => norm(x).startsWith(norm(want)));

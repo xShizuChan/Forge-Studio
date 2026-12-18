@@ -248,8 +248,8 @@ function setup() {
   $('#charFrom').onclick = () => fromPresets();
 
   // ---------- a card's popover: Insert, outfits and expressions for the model type in use ----------
-  let popFor = null, popView = ''; // popView 'make': the list of what the card can make
-  function openPop(id, at) { popFor = id; popView = ''; drawPop(); try { pop.showPopover(); } catch {} placePop(pop, at); }
+  let popFor = null, popView = '', popAt = null; // popView 'make': the list of what the card can make; popAt: the card it opened at
+  function openPop(id, at) { popFor = id; popView = ''; popAt = at; drawPop(); try { pop.showPopover(); } catch {} placePop(pop, at); }
   function drawPop() {
     const c = byId(popFor); if (!c) { try { pop.hidePopover(); } catch {} return; }
     const a = formArch(), t = c.types[a], nPics = D.history.filter(h => whoOf(h).some(x => x.id === c.id)).length;
@@ -257,6 +257,7 @@ function setup() {
       const row = (act, name, hint) => `<button type="button" class="ghost mkrow" data-act="${act}"><b>${name}</b><span class="hint">${hint}</span></button>`;
       pop.innerHTML = `<h3>Make with ${esc(c.name)}</h3>` + row('sheet', 'A sheet…', 'one picture per outfit and expression') +
         row('kit', 'The whole set…', 'profile picture, phone wallpaper, 4 stickers and a manga cameo') +
+        row('story', 'A story…', 'write a short story, get a picture per scene') +
         `<div class="row tight"><button type="button" class="mini" data-act="back">Back</button></div>`;
       return;
     }
@@ -264,7 +265,7 @@ function setup() {
     pop.innerHTML = `<h3>${esc(c.name)}</h3><span class="hint">For: ${esc(archLabel(a) || 'no model type picked')}${t?.lora ? ` · ${esc(t.lora)} at ${esc(t.weight)}` : ''}</span>` +
       (t?.lora ? '' : `<p class="note">${a ? `No LoRA set for ${esc(archLabel(a))}: only the words go in.` : 'Pick a model type in Model to use its LoRA.'} <button type="button" class="mini" data-act="edit">Edit the card</button></p>`) +
       `<div class="row tight"><button type="button" class="primary sm" data-act="insert" title="LoRA, trigger words and negative for ${esc(archLabel(a) || 'this model')}">Insert</button>` +
-      `<button type="button" class="ghost sm" data-act="edit">Edit</button><button type="button" class="ghost sm" data-act="make" title="A sheet, or the whole set of pictures">Make…</button>` +
+      `<button type="button" class="ghost sm" data-act="edit">Edit</button><button type="button" class="ghost sm" data-act="make" title="A sheet, the whole set of pictures, or a story">Make…</button>` +
       `<button type="button" class="ghost sm" data-act="pics"${nPics ? "" : " disabled"} title="The gallery's pictures of ${esc(c.name)}">Pictures (${nPics})</button></div>` +
       (c.outfits.length ? `<span class="lbl">Outfits</span><div class="chips">${chips('outfits')}</div>` : '') +
       (c.expressions.length ? `<span class="lbl">Expressions</span><div class="chips">${chips('expressions')}</div>` : '') +
@@ -274,9 +275,10 @@ function setup() {
   pop.onclick = e => {
     const b = e.target.closest('button'), c = byId(popFor); if (!b || !c) return;
     if (b.dataset.act === 'edit') { pop.hidePopover(); return editCard(c); }
-    if (b.dataset.act === 'make' || b.dataset.act === 'back') { popView = b.dataset.act === 'make' ? 'make' : ''; drawPop(); return pop.querySelector('button')?.focus(); }
+    if (b.dataset.act === 'make' || b.dataset.act === 'back') { popView = b.dataset.act === 'make' ? 'make' : ''; drawPop(); if (popAt?.isConnected) placePop(pop, popAt); return pop.querySelector('button')?.focus(); } // placed again: the other view is taller or shorter
     if (b.dataset.act === 'sheet') { pop.hidePopover(); return sheetDialog(c); }
     if (b.dataset.act === 'kit') { pop.hidePopover(); return window.Kit.make(c); }
+    if (b.dataset.act === 'story') { pop.hidePopover(); return window.Story.open(c.id); }
     if (b.dataset.act === 'pics') { pop.hidePopover(); if (drawerIs('lib')) setDrawer(''); return showCharacter(c.id); } // app.js
     const kind = b.dataset.kind, i = +b.dataset.i, a = formArch();
     if (!kind && b.dataset.act !== 'insert') return;

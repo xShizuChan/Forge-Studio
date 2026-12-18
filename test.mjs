@@ -2380,3 +2380,39 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   }
   console.log('batch 9 ok');
 }
+// Story mode (public/story.js, ollama.mjs task 'story'): scenes by sentences or from the helper, the page template, the name
+{
+  const { splitStory, parseScenes, storyTpl, storyName } = await import('./public/story.js');
+  const three = splitStory('She woke up. She ran to school! It rained…');
+  assert.deepEqual(three.map(s => s.prompt), ['She woke up', 'She ran to school', 'It rained']); assert.equal(three[1].caption, 'She ran to school!');
+  const long = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} happens.`).join(' '), twelve = splitStory(long);
+  assert.equal(twelve.length, 12); assert.equal(twelve.map(s => s.caption).join(' '), long, 'every sentence, in order');
+  assert.ok(twelve.every(s => /^(Line \d+ happens\. ?){2,3}$/.test(s.caption + ' ')), 'joined evenly');
+  assert.deepEqual(splitStory(''), []); assert.deepEqual(splitStory('  \n ... !'), []);
+  assert.deepEqual(splitStory('First line\nSecond line.').map(s => s.prompt), ['First line', 'Second line'], 'a line break ends a scene');
+  assert.equal(splitStory('x'.repeat(300) + '.')[0].caption.length, 200);
+  const sc = parseScenes('1. She wakes up | waking up, bed\n- "She runs" | running, street\nnot a scene\nempty | \n | no caption');
+  assert.deepEqual(sc, [{ caption: 'She wakes up', prompt: 'waking up, bed' }, { caption: 'She runs', prompt: 'running, street' }]);
+  assert.equal(parseScenes(Array(20).fill('a | b').join('\n')).length, 12); assert.deepEqual(parseScenes(''), []);
+  assert.equal(storyTpl(832, 1216), 'four'); assert.equal(storyTpl(1216, 832), 'three'); assert.equal(storyTpl(1024, 1024), 'six'); assert.equal(storyTpl(1024, 1000), 'six');
+  assert.equal(storyName('Mika woke up late. She ran.'), 'Mika woke up late'); assert.equal(storyName('She woke. She ran to school.'), 'She woke');
+  assert.ok(storyName('Supercalifragilisticexpialidocious '.repeat(5)).length <= 40); assert.equal(storyName(''), 'My story'); assert.equal(storyName('...'), 'My story');
+  // the server side, with fetch stubbed: no stand-in on Ollama's port
+  const { cleanStory } = await import('./ollama.mjs');
+  assert.equal(cleanStory('<think>x</think>a | b\nc | d'), 'a | b\nc | d'); assert.equal(cleanStory('```\n a | <lora:x:1>b \n\n c | d\n```'), 'a | b\nc | d');
+  assert.ok(cleanStory('x | y\n'.repeat(1000)).length <= 4000);
+  assert.match(ollamaPrompt('story', 'tags', 'x').system, /\| sign/); assert.match(ollamaPrompt('story', 'sentences', 'x').system, /plain English sentence/); assert.equal(ollamaPrompt('story', 'tags', 'x').prompt, 'x');
+  const realFetch = globalThis.fetch, asked = [], tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-b10-'));
+  globalThis.fetch = async (u, o = {}) => { const p = String(u).replace('http://127.0.0.1:11434', ''); asked.push([p, o.body ? JSON.parse(o.body) : null]);
+    const json = j => ({ ok: true, status: 200, json: async () => j });
+    return p === '/api/tags' ? json({ models: [{ name: 'other:1b' }] }) : json({ response: '1. She wakes up | waking up, bed\n\n2. She runs | running, street\n' }); };
+  try {
+    const r = ollamaSetup({ settings: () => ({}), localAppData: tmp });
+    const a = await r(new URL('http://x/studio/ollama/ask'), { method: 'POST' }, JSON.stringify({ task: 'story', style: 'tags', text: 'She woke up. She ran.' }));
+    assert.equal(a.text, '1. She wakes up | waking up, bed\n2. She runs | running, street'); assert.equal(parseScenes(a.text).length, 2);
+    const gen = asked.find(x => x[0] === '/api/generate')[1]; assert.equal(gen.options.num_predict, 900); assert.match(gen.system, /\| sign/);
+    await r(new URL('http://x/studio/ollama/ask'), { method: 'POST' }, JSON.stringify({ task: 'idea', style: 'tags', text: 'x' }));
+    assert.equal(asked.at(-1)[1].options.num_predict, 400, 'the other tasks keep 400');
+  } finally { globalThis.fetch = realFetch; fs.rmSync(tmp, { recursive: true, force: true }); }
+  console.log('batch 10 ok');
+}

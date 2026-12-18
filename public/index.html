@@ -743,7 +743,7 @@
     <div class="mkwrap">
       <aside class="card mkside">
         <div class="row tight"><select id="mkBook" aria-label="Which manga"></select><button class="ghost sm" id="mkNew" title="Start a new manga">+ New</button></div>
-        <div class="row tight"><button class="mini" id="mkRename">Rename</button><button class="mini danger" id="mkDelBook" title="Delete this manga (its pictures stay in the gallery)">Delete</button></div>
+        <div class="row tight"><button class="mini" id="mkRename">Rename</button><button class="mini danger" id="mkDelBook" title="Delete this manga (its pictures stay in the gallery)">Delete</button><button class="mini" id="mkStory" title="Write a short story: Studio splits it into scenes and draws a picture for each">From a story…</button></div>
         <span class="lbl">Pages</span>
         <ol id="mkPages" class="mkpages" aria-label="Pages"></ol>
         <div class="row mkpagebtns"><button class="ghost sm" id="mkPageAdd" title="Add a page after this one">+ Page</button><button class="ghost sm" id="mkPageDup" title="A copy of this page, after it">Copy</button>
@@ -1485,6 +1485,19 @@
   <div class="sheetbody"><p class="hint" id="setHint"></p><div class="setgrid" id="setGrid"></div></div>
   <div class="sheetfoot row" id="setFoot"></div>
 </dialog>
+<!-- Story mode (story.js): a short story → scenes → one picture each, then a manga -->
+<dialog id="storyDlg" class="sheet" aria-labelledby="storyTitle" data-tint="manga">
+  <div class="sheethead"><h2 id="storyTitle">From a story</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody">
+    <label><span class="lbl">The story</span><textarea id="storyText" maxlength="4000" rows="4" placeholder="Write a short story. A few sentences are enough: each scene becomes one picture."></textarea></label>
+    <label><span class="lbl">Who is it about</span><select id="storyWho"></select></label>
+    <p class="hint" id="storyWhoNote" hidden></p>
+    <label id="storyLooksRow" hidden><span class="lbl">What the main character looks like</span><input id="storyLooks" maxlength="300" placeholder="such as: 1girl, short red hair, green eyes, school uniform"></label>
+    <div class="row storysplit"><button class="ghost" id="storySplit">Split into scenes</button><p class="hint" id="storyNote" aria-live="polite"></p></div>
+    <ol id="storyScenes" class="storyscenes" hidden></ol>
+  </div>
+  <div class="sheetfoot row"><button class="ghost" data-close>Cancel</button><button class="primary" id="storyGo" disabled>Draw the pictures</button></div>
+</dialog>
 <!-- Fix a spot (spot.js): circle the part that went wrong; only that part is redrawn -->
 <dialog id="spotDlg" class="sheet" aria-labelledby="spotTitle" data-tint="gallery">
   <div class="sheethead"><h2 id="spotTitle">Fix a spot</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
@@ -1830,6 +1843,7 @@
 <script type="module" src="surprise.js"></script>
 <script type="module" src="ideas.js"></script>
 <script type="module" src="kit.js"></script>
+<script type="module" src="story.js"></script>
 <script type="module" src="spot.js"></script>
 <script type="module" src="train.js"></script>
 <script type="module" src="cmdk.js"></script>

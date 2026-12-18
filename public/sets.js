@@ -73,7 +73,7 @@ function setup() {
   // ---------- the helper ----------
   // cells: [{ over, cap, data, draft? }]. over: form fields for that picture; draft: the whole form of a draft (Finish makes it in full).
   // opts: { mode, shot (the Draft switch counts), keep (pictures are saved, not left unsaved), quiet (finish even with a dialog open),
-  //   hint, cols (grid columns on a wide window), cell(cell, set), finish(set, madeCells) }. → the set, or null (a toast says why).
+  //   hint, cols (grid columns on a wide window), foot ({ name: fn(set, madeCells) } for data-foot buttons), cell(cell, set), finish(set, madeCells) }. → the set, or null (a toast says why).
   function make(kind, title, cells, opts = {}) {
     if (!cells.length) return null;
     if (queue.length + cells.length > Q_MAX) { toast(`The queue holds ${Q_MAX} waiting jobs at most: ${title} needs ${plural(cells.length, 'place')}`, 'bad'); return null; }
@@ -138,7 +138,9 @@ function setup() {
   };
   $('#setFoot').onclick = e => {
     const b = e.target.closest('[data-foot]'); if (!b) return;
-    if (b.dataset.foot === 'cmp') openCompare(cur.made.map(c => c.entry)); else dlg.close();
+    if (b.dataset.foot === 'cmp') openCompare(cur.made.map(c => c.entry));
+    else if (cur.s.foot?.[b.dataset.foot]) cur.s.foot[b.dataset.foot](cur.s, cur.made); // a set's own foot buttons (Story mode's Send to Manga)
+    else dlg.close();
   };
   const btn = (i, act, label, kind = 'ghost') => `<button class="${kind} sm" data-act="${act}" data-i="${i}">${label}</button>`;
 

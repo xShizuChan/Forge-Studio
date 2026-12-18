@@ -24,8 +24,16 @@ const SURPRISE = {
   tags: 'You add to prompts for image models that read Danbooru tags. You get the start of a prompt and a pose, an outfit, a place and a mood. Answer with one line of 6 to 15 comma-separated lowercase tags that put those into the picture so they fit the subject, and nothing else. Do not repeat the start. No sentences, no explanations, no quotes.',
   sentences: 'You add to prompts for image models that read plain English. You get the start of a prompt and a pose, an outfit, a place and a mood. Answer with one or two sentences that put those into the picture so they fit the subject, and nothing else. Do not repeat the start. No lists, no explanations, no quotes.',
 };
+// Story mode (public/story.js) sends a short story; one line per scene comes back: a caption from the story | what the picture shows.
+const STORY_START = 'You turn a short story into scenes for a series of pictures. Answer with 3 to 8 lines and nothing else. Each line is: a caption of at most 12 words taken from the story, then a | sign, then ';
+const STORY_END = '. Do not describe the main character\'s looks and do not name them: that is added later. No numbering, no explanations, no quotes.';
+const STORY = {
+  tags: STORY_START + 'comma-separated lowercase Danbooru tags for what that picture shows: action, pose, expression, place, light' + STORY_END,
+  sentences: STORY_START + 'one plain English sentence for what that picture shows' + STORY_END,
+};
 export function ollamaPrompt(task, style, text) {
   if (task === 'surprise') return { system: SURPRISE[style], prompt: text };
+  if (task === 'story') return { system: STORY[style], prompt: text };
   if (task === 'convert') return { system: SYSTEM[style] + ' Rewrite the text below in that form. Keep every detail and add nothing new. Keep anything inside { } or between double underscores exactly as written.', prompt: text };
   return { system: SYSTEM[style], prompt: `Write a prompt for this idea:\n${text}` };
 }
@@ -71,6 +79,11 @@ export function cleanAnswer(text, style) {
 }
 // Every {…} slot and __wildcard__ of the input is still in the answer.
 const SLOTS = /\{[^{}]*\}|__[^\s_][^\s]*?__/g;
+// A story answer: as cleanAnswer, but the lines stay lines (one scene each). 4,000 characters at most.
+export function cleanStory(text) {
+  const t = String(text || '').replace(/<think>[\s\S]*?(<\/think>|$)/gi, '').replace(/```[\w-]*/g, '').replace(/<\s*(?:lora|lyco|hypernet)\s*:[^>\n]*>?/gi, '');
+  return t.split(/\r?\n/).map(l => l.trim()).filter(Boolean).join('\n').slice(0, 4000);
+}
 export const slotsKept = (before, after) => (String(before).match(SLOTS) || []).every(s => String(after).includes(s));
 
 // ---------- the program ----------
@@ -155,7 +168,7 @@ export function setup({ settings, localAppData = process.env.LOCALAPPDATA || '' 
     });
   }
   async function ask(b, res) {
-    const task = ['idea', 'convert', 'surprise'].includes(b.task) ? b.task : null, style = SYSTEM[b.style] ? b.style : null, text = typeof b.text === 'string' ? b.text.trim() : '';
+    const task = ['idea', 'convert', 'surprise', 'story'].includes(b.task) ? b.task : null, style = SYSTEM[b.style] ? b.style : null, text = typeof b.text === 'string' ? b.text.trim() : '';
     if (!task || !style || !text) throw no('Nothing to send to the helper', 400);
     if (text.length > 4000) throw no('That is too long for the helper (4,000 characters at most)', 413);
     let list; try { list = await models(); } catch { state = null; throw no('Ollama is not running'); }
@@ -165,14 +178,14 @@ export function setup({ settings, localAppData = process.env.LOCALAPPDATA || '' 
     let r;
     try {
       // ponytail: keep_alive 0 unloads the model right away so Forge gets the memory back; each ask loads it again, raise it if that feels slow
-      r = await call('POST', '/api/generate', { model, ...ollamaPrompt(task, style, text), stream: false, keep_alive: 0, options: { temperature: 0.8, num_predict: 400 } }, 90e3, gone.signal);
+      r = await call('POST', '/api/generate', { model, ...ollamaPrompt(task, style, text), stream: false, keep_alive: 0, options: { temperature: 0.8, num_predict: task === 'story' ? 900 : 400 } }, 90e3, gone.signal);
     } catch (e) {
       state = null;
       if (e.name === 'TimeoutError') throw no('The helper took too long');
       if (e.status === 404) throw no(`The helper's model ${model} is gone: pick another in Settings`);
       throw no(e.status ? `Ollama: ${e.message}` : 'Ollama is not running');
     }
-    const out = cleanAnswer(r.response, style);
+    const out = task === 'story' ? cleanStory(r.response) : cleanAnswer(r.response, style);
     return { text: out, slots: slotsKept(text, out), model };
   }
 

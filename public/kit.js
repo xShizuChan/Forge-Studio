@@ -12,6 +12,12 @@ export const withCard = (card, arch, words, quality = [], pick = {}) =>
   tidy([applyCard('', 0, card, arch, pick).text, words, quality.join(', ')].filter(Boolean).join(', '));
 // The quality words of a prompt ("masterpiece, best quality"…): they carry over to the set, the rest of the prompt does not.
 export const qualityOf = prompt => splitParts(prompt).filter(isQuality);
+// The form's model and settings, not its extras (as a character sheet: cards.js makeSheet). Story mode uses it too.
+export function plainOver(f) {
+  const own = { hrPrompt: '', hrNegative: '', cn: false, fc: false, ld: false, subseed: -1, subseedStrength: 0 };
+  for (const k of Object.keys(f)) if (/^ad\d+(Prompt|Neg)$/.test(k)) own[k] = '';
+  return own;
+}
 
 // Expressions for the stickers when the card has fewer than four of its own: [name, tags, text]
 const FACES = [['Happy', 'smile, happy', 'smiling happily'], ['Sad', 'sad, teary eyes', 'sad, with teary eyes'],
@@ -47,9 +53,7 @@ function setup() {
     if (!await ask(q, { title: 'The whole set', ok: 'Make them' })) return;
     const cut = await api('/studio/extensions').then(s => !!s.list?.rembg?.present).catch(() => false);
     const c0 = structuredClone(card), quality = qualityOf(f.prompt), negative = applyNegative(f.negative, c0, a);
-    // the form's model and settings, not its extras (as a character sheet: cards.js makeSheet)
-    const own = { hrPrompt: '', hrNegative: '', cn: false, fc: false, ld: false, subseed: -1, subseedStrength: 0 };
-    for (const k of Object.keys(f)) if (/^ad\d+(Prompt|Neg)$/.test(k)) own[k] = '';
+    const own = plainOver(f);
     const cells = list.map(x => { const [width, height] = ideaSize(x.shape, size);
       return { over: { ...own, prompt: withCard(c0, a, x.words, quality, x.pick), negative, seed: -1, batch: 1, script: '', width, height }, cap: x.cap, data: { key: x.key, cut: x.cut } }; });
     window.Sets.make('kit', `${name}: the whole set`, cells, {

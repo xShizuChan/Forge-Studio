@@ -39,6 +39,19 @@ export const IDEAS = [
     tags: 'summer, eating ice cream, hot day, shade, t-shirt, cheerful', text: 'eating ice cream in the shade on a hot day, cheerful' },
   { id: 's-sunflower', season: 'summer', name: 'Sunflower field', hint: 'Straw hat, bright sky', shape: 'tall',
     tags: 'summer, sunflower field, straw hat, blue sky, clouds, bright', text: 'in a field of sunflowers under a bright blue sky, wearing a straw hat' },
+  // Everyday: always on offer, for a first picture
+  { id: 'e-profile', name: 'Profile picture', hint: 'Square, centered', shape: 'square',
+    tags: 'portrait, upper body, looking at viewer, simple background, centered', text: 'a portrait from the chest up, looking at the viewer, centered on a simple background' },
+  { id: 'e-phone', name: 'Phone wallpaper', hint: 'Tall. Then: Upscale', shape: 'tall', up: true,
+    tags: 'full body, scenic background, vertical composition, detailed background', text: 'shown full body in a tall vertical picture with a detailed scenic background' },
+  { id: 'e-desktop', name: 'Desktop wallpaper', hint: 'Wide. Then: Upscale', shape: 'wide', up: true,
+    tags: 'wide shot, scenery, detailed background, cinematic lighting', text: 'in a wide cinematic picture with a detailed scenic background' },
+  { id: 'e-stickers', name: 'Sticker pack', hint: '4 pictures. Then: Remove background', shape: 'square', count: 4, cut: true,
+    tags: 'chibi, sticker, white outline, simple background, white background, full body', text: 'as a cute chibi sticker with a white outline on a plain white background' },
+  { id: 'e-body', name: 'Full-body character', hint: 'Head to toe', shape: 'portrait',
+    tags: 'full body, standing, simple background, character design', text: 'standing, shown from head to toe on a simple background' },
+  { id: 'e-scenery', name: 'Scenery', hint: 'No people', shape: 'landscape', who: { tags: 'mountain lake at sunrise', text: 'a mountain lake at sunrise' },
+    tags: 'scenery, no humans, detailed background, wide shot', text: 'a wide landscape with no people and a detailed background' },
 ];
 // The ideas on offer on a date: the ones for its season first, then the ones for any time.
 export function ideasFor(date) {
@@ -86,9 +99,12 @@ function setup() {
     $('#ideasList').innerHTML = group(`In season: ${SEASONS[season()]}`, list.filter(x => x.season)) + group('Everyday', list.filter(x => !x.season));
     dlg.showModal();
   }
-  function pick(id) {
-    const idea = IDEAS.find(x => x.id === id); if (!idea) return;
-    let told = '';
+  async function pick(id) {
+    let idea = IDEAS.find(x => x.id === id), told = '', after = ''; if (!idea) return;
+    if (idea.cut) { // the cut-out needs Forge's background remover: without it the pictures are made as they are
+      const x = await api('/studio/extensions').then(s => s.list?.rembg).catch(() => null);
+      if (x && !x.present) { idea = { ...idea, cut: false }; after = 'the pictures will not be cut out. Install the background remover to have them cut out (open a picture → Remove background ▾).'; }
+    }
     if (mode !== 'txt2img') { show('create'); setMode('txt2img'); told = 'Switched to Text → Image. '; } // each mode keeps its own prompt: read the form after
     const f = readForm();
     window.Undo?.mark('Idea: ' + idea.name);
@@ -98,6 +114,7 @@ function setup() {
     last = r.last; dlg.close();
     const p = $('#prompt'); p.focus(); if (r.select) p.setSelectionRange(...r.select); // the placeholder, ready to type over
     landed('#prompt', `${told}${idea.name} set up: type who or what it shows, then press Generate`);
+    if (after) toast(`${idea.name}: ${after}`); // a toast stays longer than the note at the prompt
   }
   $('#ideasList').onclick = e => { const b = e.target.closest('[data-idea]'); if (b) pick(b.dataset.idea); };
   buttons.forEach(b => b.onclick = open);

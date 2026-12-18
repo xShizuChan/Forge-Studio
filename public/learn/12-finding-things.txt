@@ -14,6 +14,6 @@ Browse pictures by tag, the way the tag models were trained. Open one to see all
 The same list as Forge's own Extensions tab. **Install** downloads one into Forge's extensions folder; the switch on an installed one turns it on or off. Both take effect when Forge restarts (**Restart Forge** in the Forge menu: click the Forge status at the top). The ones marked **Forge Neo** are known to work with this Forge.
 
 ## Model notes
-In the Model section, **CivitAI notes** looks the picked checkpoint up by its file hash and shows the base model, trigger words and the settings the creator's own sample pictures used, with **Apply these**. Only when you press it.
+In the Model section, **CivitAI notes** looks the picked checkpoint up by its file hash and shows the base model, trigger words and the settings the creator's own sample pictures used. Studio uses those settings the first time you pick that checkpoint (a checkpoint downloaded in the CivitAI tab gets them by itself). It only asks CivitAI when you press the button.
 [go: Open CivitAI | civitai]
 [go: Open Danbooru | danbooru]

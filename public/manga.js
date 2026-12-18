@@ -42,10 +42,14 @@ export function leaves(n, rtl, out = []) {
   else for (const c of n.split === 'v' && rtl ? [n.b, n.a] : [n.a, n.b]) leaves(c, rtl, out);
   return out;
 }
-// Pages for n pictures in one template: as many panels per page as the template has, the last page with what is left.
+// Pages for n pictures in one template → [{ n, tpl }]: as many panels per page as the template has. A last page with fewer pictures
+// takes the layout with exactly that many panels (1 One big panel, 2 Two rows, 3 Three rows, 4 Four, 5 Classic five, 6 Six), so no
+// panel is left empty when one fits.
+const FIT = { 1: 'splash', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six' };
 export function takePlan(n, tpl) {
-  const per = leaves((TEMPLATES[tpl] || TEMPLATES.four).make()).length, out = [];
-  for (let left = n; left > 0; left -= per) out.push(Math.min(per, left));
+  if (!TEMPLATES[tpl]) tpl = 'four';
+  const per = leaves(TEMPLATES[tpl].make()).length, out = [];
+  for (let left = n; left > 0; left -= per) { const k = Math.min(per, left); out.push({ n: k, tpl: k < per && FIT[k] || tpl }); }
   return out;
 }
 export const findNode = (n, id) => !n ? null : n.id === id ? n : n.split ? findNode(n.a, id) || findNode(n.b, id) : null;
@@ -927,8 +931,8 @@ function setup() {
     let b;
     if (name) { b = newBook(name); b.pages = []; books().push(b); } else { b = book(); mark(b); }
     const made = [], list = [...items];
-    for (const n of takePlan(list.length, tpl)) {
-      const pg = newPage(b, tpl), L = layOf(b, pg); b.pages.push(pg); made.push(pg);
+    for (const { n, tpl: t } of takePlan(list.length, tpl)) {
+      const pg = newPage(b, t), L = layOf(b, pg); b.pages.push(pg); made.push(pg);
       let got = 0;
       for (const lf of leaves(pg.root, rtl(b)).slice(0, n)) {
         const it = list.shift();

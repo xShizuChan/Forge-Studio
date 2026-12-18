@@ -2334,8 +2334,12 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
 {
   { // The whole set: pages for the manga, the seven cells, the prompt of one picture
     const { takePlan } = await import('./public/manga.js');
-    assert.deepEqual(takePlan(6, 'four'), [4, 2]); assert.deepEqual(takePlan(1, 'splash'), [1]); assert.deepEqual(takePlan(0, 'four'), []);
-    assert.deepEqual(takePlan(5, 'nope'), [4, 1], 'an unknown template counts as Four');
+    const plan = (n, t) => takePlan(n, t).map(p => `${p.n} ${p.tpl}`);
+    assert.deepEqual(plan(6, 'four'), ['4 four', '2 two']); assert.deepEqual(plan(1, 'splash'), ['1 splash']); assert.deepEqual(plan(0, 'four'), []);
+    assert.deepEqual(plan(5, 'nope'), ['4 four', '1 splash'], 'an unknown template counts as Four');
+    assert.deepEqual(plan(1, 'four'), ['1 splash'], 'one picture: One big panel'); assert.deepEqual(plan(8, 'four'), ['4 four', '4 four']);
+    assert.deepEqual(plan(10, 'six'), ['6 six', '4 four']); assert.deepEqual(plan(4, 'three'), ['3 three', '1 splash']); assert.deepEqual(plan(9, 'koma'), ['8 koma', '1 splash']);
+    assert.deepEqual(plan(15, 'koma'), ['8 koma', '7 koma'], 'no layout has 7 panels: the template stays');
     const { kitCells, withCard, qualityOf } = await import('./public/kit.js');
     const mika = { id: 'c1', name: 'Mika', trigger: 'mika', negative: '', types: { anima: { lora: 'Mika Test', weight: 0.8 } }, outfits: [], expressions: [] };
     const k = kitCells(mika, 'anima', 'tags');
@@ -2390,12 +2394,24 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.ok(twelve.every(s => /^(Line \d+ happens\. ?){2,3}$/.test(s.caption + ' ')), 'joined evenly');
   assert.deepEqual(splitStory(''), []); assert.deepEqual(splitStory('  \n ... !'), []);
   assert.deepEqual(splitStory('First line\nSecond line.').map(s => s.prompt), ['First line', 'Second line'], 'a line break ends a scene');
-  assert.equal(splitStory('x'.repeat(300) + '.')[0].caption.length, 200);
+  assert.equal(splitStory('x'.repeat(300) + '.')[0].caption.length, 200, 'no space: cut at 199 plus …');
+  const cut = splitStory(('word '.repeat(60)).trim() + '.')[0].caption; assert.ok(cut.length <= 200 && cut.endsWith('word…'), cut.slice(-12));
+  assert.deepEqual(splitStory('1. She wakes up.\n2. She runs.').map(s => s.prompt), ['She wakes up', 'She runs'], 'a list number is not a scene');
+  assert.deepEqual(splitStory('1. She wakes up. 2. She runs.').map(s => s.caption), ['She wakes up.', 'She runs.']);
+  assert.deepEqual(splitStory('Mr. Sato opened the door. Dr. Mika and Mrs. Tanaka waited, e.g. by the gate. It was late.').map(s => s.prompt),
+    ['Mr. Sato opened the door', 'Dr. Mika and Mrs. Tanaka waited, e.g. by the gate', 'It was late'], 'abbreviations go on');
+  assert.deepEqual(splitStory('She walked 3.5 km to school. It was 7.30 am.').map(s => s.prompt), ['She walked 3.5 km to school', 'It was 7.30 am'], 'decimals');
+  assert.deepEqual(splitStory('ミカは寝坊した。学校へ走った！「待って？」友達が言った。').map(s => s.prompt), ['ミカは寝坊した', '学校へ走った', '「待って？」', '友達が言った']);
+  assert.deepEqual(splitStory('She said "Wait!" and ran. Then?').map(s => s.prompt), ['She said "Wait!" and ran', 'Then']);
+  assert.deepEqual(splitStory('"Wait!" she said. I stopped.').map(s => s.prompt), ['"Wait!" she said', 'I stopped']);
+  assert.equal(splitStory('she woke up. she ran.').length, 2, 'small letters after a plain end still split');
+  assert.deepEqual(splitStory('She ran. J. K. waited. !').map(s => s.caption), ['She ran.', 'J. K. waited. !'], 'single letters and a stray end join');
   const sc = parseScenes('1. She wakes up | waking up, bed\n- "She runs" | running, street\nnot a scene\nempty | \n | no caption');
   assert.deepEqual(sc, [{ caption: 'She wakes up', prompt: 'waking up, bed' }, { caption: 'She runs', prompt: 'running, street' }]);
   assert.equal(parseScenes(Array(20).fill('a | b').join('\n')).length, 12); assert.deepEqual(parseScenes(''), []);
   assert.equal(storyTpl(832, 1216), 'four'); assert.equal(storyTpl(1216, 832), 'three'); assert.equal(storyTpl(1024, 1024), 'six'); assert.equal(storyTpl(1024, 1000), 'six');
   assert.equal(storyName('Mika woke up late. She ran.'), 'Mika woke up late'); assert.equal(storyName('She woke. She ran to school.'), 'She woke');
+  assert.equal(storyName('Mr. Sato went home early.'), 'Mr. Sato went home'); assert.equal(storyName('1. Mika woke up late.'), 'Mika woke up late'); assert.equal(storyName('ミカは寝坊した。走った。'), 'ミカは寝坊した');
   assert.ok(storyName('Supercalifragilisticexpialidocious '.repeat(5)).length <= 40); assert.equal(storyName(''), 'My story'); assert.equal(storyName('...'), 'My story');
   // the server side, with fetch stubbed: no stand-in on Ollama's port
   const { cleanStory } = await import('./ollama.mjs');

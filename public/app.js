@@ -96,7 +96,7 @@ function toast(msg, kind = '', info) {
   if (info) { t.classList.add('more'); t.title = 'Press for details'; t.onclick = () => showError(info); }
   try { if ($('dialog[open]')) box.hidePopover(); } catch {} // re-open so it sits above an open dialog
   try { box.showPopover(); } catch {}
-  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, kind === 'bad' ? 7000 : 2800);
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, kind === 'bad' || kind === 'long' ? 7000 : 2800); // long: a plain message with a lot to read
 }
 // "That went in": a green check message at the thing that just received something (the prompt box, the start image…), which glows
 // for a moment; both fade away. from: in a text box, the new text from that index is selected for the moment. When the target is

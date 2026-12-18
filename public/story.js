@@ -7,14 +7,32 @@ import { withCard, qualityOf, plainOver } from './kit.js';
 import { applyNegative } from './cards.js';
 import { poseForm, tidy } from './poses.js';
 
-const END = /[\s.!?…]+$/; // a sentence's end mark
-const SENTENCE = /[^.!?…\n]+[.!?…]*["'”’)\]]*/g;
+const END = /[\s.!?…。！？]+$/; // a sentence's end mark
+// Where a sentence ends: after 。！？ (and closing quotes), after . ! ? … followed by a space, and at a line break. "3.5" never splits.
+const SPLIT = /(?<=[。！？]["'”’)\]」』]*)(?![。！？"'”’)\]」』])|(?<=[.!?…]["'”’)\]」』]*)(?=\s)|\n/;
+const ABBR = /(?:^|[\s(])(?:mr|mrs|ms|dr|st|jr|sr|vs|etc|e\.g|i\.e)\.$/i, INITIAL = /(?:^|\s)\p{Lu}\.$/u; // "Mr. Sato", "J. K. Rowling" go on
+const letters = s => (s.match(/\p{L}/gu) || []).length;
+const LIST = /^\d+[.)]\s+/; // "1. " in front of a numbered line
 const unquote = s => s.replace(/^["“”'`*\s]+|["“”'`*\s]+$/g, '');
-// A story by sentences (split after . ! ? … and at line breaks). More than max → neighbors are joined evenly. → [{ caption, prompt }]
+// A caption of at most n characters, cut where a word ends.
+const clip = (s, n = 200) => s.length <= n ? s : (s.slice(0, n - 1).replace(/\s+\S*$/, '') || s.slice(0, n - 1)) + '…';
+// The story's sentences. A piece that is only a number ("1."), ends in an abbreviation or an initial, or is a quote followed by
+// small letters ("Wait!" she said) goes on with the next one.
+function sentences(text) {
+  const out = [];
+  for (const p of String(text || '').split(SPLIT).map(x => x.trim()).filter(Boolean)) {
+    const prev = out.at(-1);
+    const goesOn = prev !== undefined && (letters(prev) < 2 || ABBR.test(prev) || INITIAL.test(prev) || (/["'”’)\]」』]$/.test(prev) && /^\p{Ll}/u.test(p)));
+    if (goesOn) out[out.length - 1] = `${prev} ${p}`; else out.push(p);
+  }
+  if (out.length > 1 && letters(out.at(-1)) < 2) { const end = out.pop(); out[out.length - 1] += ' ' + end; } // a stray end goes with the one before
+  return out.filter(x => letters(x)).map(x => x.replace(LIST, ''));
+}
+// A story by sentences. More than max → neighbors are joined evenly. → [{ caption, prompt }]
 export function splitStory(text, max = 12) {
-  const s = (String(text || '').match(SENTENCE) || []).map(x => x.trim()).filter(x => /[\p{L}\p{N}]/u.test(x)), n = s.length;
+  const s = sentences(text), n = s.length;
   const groups = n <= max ? s : Array.from({ length: max }, (_, i) => s.slice(Math.floor(i * n / max), Math.floor((i + 1) * n / max)).join(' '));
-  return groups.map(g => ({ caption: g.slice(0, 200), prompt: g.replace(END, '') }));
+  return groups.map(g => ({ caption: clip(g), prompt: g.replace(END, '') }));
 }
 // The helper's answer, one scene a line: "caption | what the picture shows". A leading number, dash or quote goes; a line without
 // a | or with an empty half is skipped. → [{ caption, prompt }]
@@ -31,13 +49,13 @@ export function parseScenes(text, max = 12) {
 // The Manga page template for the pictures' shape: four for portrait, three rows for landscape, six for square (within 5%).
 export const storyTpl = (w, h) => Math.abs(w / h - 1) <= 0.05 ? 'six' : w < h ? 'four' : 'three';
 // The manga's name: the first four words of the story's first sentence, 40 characters at most.
-export const storyName = text => (String(text || '').match(/[^.!?…\n]+/) || [''])[0].trim().split(/\s+/).slice(0, 4).join(' ').slice(0, 40).replace(END, '').trim() || 'My story';
+export const storyName = text => (sentences(text)[0] || '').split(/\s+/).slice(0, 4).join(' ').slice(0, 40).replace(END, '').trim() || 'My story';
 
 if (globalThis.document) setup();
 
 function setup() {
   const dlg = $('#storyDlg'), list = $('#storyScenes'), who = $('#storyWho');
-  let scenes = [], asking = null; // asking: the AbortController of a split by the helper
+  let scenes = [], asking = null, lastWho = null; // asking: the AbortController of a split by the helper; lastWho: the last choice ('' = nobody)
   const card = () => (D.characters || []).find(c => c.id === who.value) || null;
   function syncWho() {
     const c = card(), a = $('#arch').value;
@@ -47,20 +65,20 @@ function setup() {
   }
   function drawScenes() {
     list.innerHTML = scenes.map((s, i) => `<li data-i="${i}">` +
-      `<label><span class="lbl">The line of the story</span><textarea data-scene="cap" rows="2" maxlength="200">${esc(s.caption)}</textarea></label>` +
-      `<label><span class="lbl">What the picture shows</span><textarea data-scene="prompt" rows="2" maxlength="600">${esc(s.prompt)}</textarea></label>` +
+      `<label><span class="lbl">The line of the story</span><textarea data-scene="cap" rows="2" maxlength="200" aria-label="Scene ${i + 1}: the line of the story">${esc(s.caption)}</textarea></label>` +
+      `<label><span class="lbl">What the picture shows</span><textarea data-scene="prompt" rows="2" maxlength="600" aria-label="Scene ${i + 1}: what the picture shows">${esc(s.prompt)}</textarea></label>` +
       `<button type="button" class="mini" data-scene="del" title="Remove this scene" aria-label="Remove scene ${i + 1}">✕</button></li>`).join('');
     list.hidden = !scenes.length;
     const go = $('#storyGo'); go.disabled = !scenes.length; go.textContent = scenes.length ? `Draw ${plural(scenes.length, 'picture')}` : 'Draw the pictures';
   }
   function open(cardId) {
     if (mode === 'video') return toast('Leave Video first: the story is drawn as pictures (Text → Image)', 'bad');
-    const cs = D.characters || [], keep = cardId ?? who.value;
+    const cs = D.characters || [], keep = cardId ?? lastWho;
     who.innerHTML = cs.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') + '<option value="">Nobody from my cards</option>';
-    who.value = cs.some(c => c.id === keep) ? keep : cs[0]?.id || '';
+    who.value = keep === '' || cs.some(c => c.id === keep) ? keep : cs[0]?.id || ''; lastWho = who.value;
     syncWho(); drawScenes(); dlg.showModal(); $('#storyText').focus();
   }
-  who.onchange = syncWho;
+  who.onchange = () => { lastWho = who.value; syncWho(); };
   dlg.addEventListener('close', () => asking?.abort()); // Cancel while the helper thinks
   list.addEventListener('input', e => {
     const t = e.target.closest('textarea[data-scene]'), s = t && scenes[+t.closest('li').dataset.i];
@@ -121,9 +139,10 @@ function setup() {
     try {
       const r = await window.Manga.take({ name, tpl, items: made.map(c => ({ en: c.fin || c.entry, caption: c.data.caption })) });
       if (!r.pages) { b.disabled = false; return; } // not added: take() or place() has said why
-      $('#setDlg').close(); show('manga');
+      if (b.isConnected) $('#setDlg').close(); // else another set's result is on show now: it stays
+      show('manga');
       toast(`“${r.book}” is a new manga with ${plural(r.pages, 'page')}. Each panel has its line of the story as a caption: change or delete them as you like.` +
-        (incog ? ' Incognito: the manga and its captions are kept like any manga you make; its pictures are not.' : ''));
+        (incog ? ' Incognito: the manga and its captions are kept like any manga you make; its pictures are not.' : ''), 'long');
     } catch (e) { b.disabled = false; toast('Could not make the manga: ' + e.message, 'bad'); }
   }
 

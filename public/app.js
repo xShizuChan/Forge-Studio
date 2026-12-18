@@ -1360,7 +1360,7 @@ async function run(job, queued) {
   let made = 0, msg, fix = false, gone = false; curWhat = job.what;
   try {
     for (; job.done < job.count && !stopReq && !fix; job.done++) {
-      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); status(up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
+      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); window.Lapse?.start(); status(up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
       // this round ends in the gallery even when the page goes away meanwhile; the answer comes first (a restart may have given the job away)
       if (!await qRound(job, job.done + 1)) { gone = true; break; }
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
@@ -1372,7 +1372,7 @@ async function run(job, queued) {
         if (isVid(en) && !stopReq) window.Video.done(en.secs);
       }
       if (fix) break; // job.done stays: this picture is made again once Forge is back
-      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); window.Explain?.timed(job, entries); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
+      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); window.Explain?.timed(job, entries); window.Lapse?.done(job, entries); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
     }
     if (fix) { // the job waits at the front; the queue goes on when Forge is back (setForge → pump)
       msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);
@@ -1677,6 +1677,7 @@ async function progress() {
     const left = (v && v.eta(ms)) ?? (p.eta_relative && (!v || st.sampling_step > 0) ? Math.round(p.eta_relative) : 0); // Forge's guess is wild while models load
     $('#bar').style.width = pct + '%'; document.body.style.setProperty('--p', pct / 100); document.title = `${pct}% · Forge Studio`; // --p: the Generate button's fill and the line under the picture
     status(`${curWhat} ${curJob} · ${st.job === 'comfy' ? p.textinfo || '' : `${v ? v.what() + ' · ' : ''}step ${st.sampling_step ?? 0}/${st.sampling_steps ?? '?'}`}${left ? ` · ~${dur(left * 1000)} left` : ''} · ${dur(ms)}`);
+    if (p.current_image) window.Lapse?.frame(p.current_image);
     if (p.current_image && !pinned) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
   } catch {}
 }
@@ -2263,7 +2264,7 @@ function drawLb() {
   $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);
   $('#lbSave').hidden = !uns; $('#lbAll').classList.toggle('primary', !uns); $('#lbAll').classList.toggle('ghost', uns); $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); requestAnimationFrame(() => firstLook('lbFinish')); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); $('#lbWall').hidden = isVid(h) || !/Windows/.test(navigator.userAgent); upLabel();
   $('#lbUnsaved').textContent = !h.incog ? 'Not saved yet. It disappears when Studio closes.' : uns ? 'Incognito: not saved. Deleted when Studio closes.' : 'Incognito: the file stays in your folder; the gallery forgets it when Studio closes.';
-  $('#lbPrompt').textContent = h.prompt; $('#lbInfo').textContent = h.infotext || h.prompt; window.Explain?.picture(h);
+  $('#lbPrompt').textContent = h.prompt; $('#lbInfo').textContent = h.infotext || h.prompt; window.Explain?.picture(h); window.Lapse?.draw(h);
   $('#lbFile').textContent = uns ? '' : (h.file === justSaved ? 'Saved ✓ ' : '') + fileName(h.file); $('#lbFile').title = uns ? '' : h.file;
   $('#lbCount').textContent = `${lbIndex + 1} / ${lbItems.length}`;
   $('#lbPrev').hidden = $('#lbNext').hidden = $('#lbCount').hidden = lbItems.length < 2;

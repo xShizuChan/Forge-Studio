@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES, tidyAlpha } from './public/emote.js';
@@ -2121,6 +2121,17 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.match(whySlow(s({ secs: 45 }), past, { prevCkpt: 'a', gpu: 0.95 }).reasons[0], /memory was almost full/);
     assert.deepEqual(whySlow(s({ secs: 45 }), past).reasons.length, 1); assert.match(whySlow(s({ secs: 45 }), past).reasons[0], /^Nothing in your settings explains it/);
     assert.deepEqual(whySlow(s({ secs: 60, hr: true, ad: true, w: 1216, h: 1824, steps: 40, batch: 2 }), past).reasons.length, 5);
+  }
+  { // time-lapse: the plan, thinning, sizes, and what the server accepts
+    const { lapsePlan, thin, fitEven, sameShape } = await import('./public/lapse.js');
+    assert.deepEqual(lapsePlan(10), { fps: 8, hold: 12 }); assert.equal(lapsePlan(40).fps, 12); assert.equal(lapsePlan(100).fps, 16);
+    const many = Array.from({ length: 300 }, (_, i) => i), t = thin(many); assert.ok(t.length <= 120 && t.length > 60); assert.equal(t.at(-1), 299); assert.equal(thin([1, 2, 3]).length, 3);
+    const [fw, fh] = fitEven(832, 1216); assert.ok(fw % 2 === 0 && fh % 2 === 0); assert.equal(Math.max(fw, fh), 768); assert.deepEqual(fitEven(64, 48), [64, 48]); assert.deepEqual(fitEven(1, 1), [2, 2]);
+    assert.equal(sameShape(16, 12, 64, 48), true); assert.equal(sameShape(10, 10, 64, 48), false);
+    const a = lapseArgs({ fps: 8, out: 'x.mp4' }); assert.ok(a.includes('mjpeg')); assert.equal(a.at(-1), 'x.mp4'); assert.equal(a[a.indexOf('-framerate') + 1], '8');
+    const jpg = 'data:image/jpeg;base64,' + Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0, 16]).toString('base64'), bad = c => assert.throws(() => lapseFrames(c), e => e.code === 400);
+    assert.equal(lapseFrames([jpg, jpg, jpg, jpg]).length, 4); assert.deepEqual([...lapseFrames([jpg, jpg, jpg, jpg])[0].subarray(0, 3)], [0xFF, 0xD8, 0xFF]);
+    bad([jpg, jpg, jpg]); bad([jpg, jpg, jpg, 'data:image/png;base64,iVBORw0KGgo=']); bad('nope'); bad([jpg, jpg, jpg, 'data:image/jpeg;base64,AAAAAAAA']); bad(Array(131).fill(jpg));
   }
   console.log('batch 7 ok');
 }

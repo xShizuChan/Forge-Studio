@@ -24,8 +24,8 @@ import { repoFrom } from './extinstall.mjs';
 import { filterExts, toggled, groupExts } from './public/extbrowse.js';
 import { lastTags, rankRelated } from './public/suggest.js';
 import { recipeSteps, recipeLabel, jobForDisk, jobFromDisk, dueAt } from './public/recipe.js';
-import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords } from './public/modelnotes.js';
-import { notesFrom } from './civitai.mjs';
+import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords, firstSettings } from './public/modelnotes.js';
+import { notesFrom, creatorOf } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
 import { explainError } from './public/errors.js';
 import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
@@ -1104,6 +1104,9 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(applyPatch({ sampler: 'dpmpp_2m_sde_gpu_sgm_uniform' }, ['DPM++ 2M', 'DPM++ 2M SDE'], ['SGM Uniform']), { sampler: 'DPM++ 2M SDE', scheduler: 'SGM Uniform' });
   const v = { id: 9, modelId: 4, name: 'v2', baseModel: 'Illustrious', trainedWords: ['x'], model: { name: 'Thing' }, images: [{ meta: { sampler: 'Euler a', steps: 28, cfgScale: 5 } }, { meta: { sampler: 'Euler a', steps: 30, cfgScale: 5, 'Clip skip': 2 } }, { meta: { sampler: 'DDIM', steps: 28 } }, {}] };
   assert.deepEqual(notesFrom(v), { name: 'Thing', version: 'v2', base: 'Illustrious', words: ['x'], url: 'https://civitai.com/models/4?modelVersionId=9', sampler: 'Euler a', steps: 28, cfg: 5, clip: 2, n: 3 });
+  assert.deepEqual(creatorOf({ ...v, model: { ...v.model, type: 'Checkpoint' } }), { creator: { sampler: 'Euler a', steps: 28, cfg: 5, clip: 2 } }); assert.deepEqual(creatorOf({ ...v, model: { type: 'LORA' } }), {});
+  assert.deepEqual(firstSettings({ sampler: 'Euler', scheduler: 'Beta', steps: 8, cfg: 1, shift: 1.15, width: 832 }, { sampler: 'er_sde_simple', steps: 12 }, ['Euler', 'ER SDE'], ['Beta', 'Simple']),
+    { sampler: 'ER SDE', scheduler: 'Simple', steps: 12, cfg: 1, shift: 1.15 }, 'the creator wins, the type fills the rest, never the size');
   assert.equal(notesFrom(null), null); assert.equal(notesFrom({}), null);
 }
 // ---- learn.js / server lessons ----

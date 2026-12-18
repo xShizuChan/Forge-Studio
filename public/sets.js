@@ -194,7 +194,7 @@ function setup() {
     const mixed = list.some(x => x.arch && formA && x.arch !== formA), memory = D.settings.ckptMemory !== false ? D.ckptSettings || {} : {}, missing = [];
     const cells = list.flatMap(x => {
       const arch = x.arch || formA, m = lists.models.find(y => ckptName(y) === x.value), own = netMeta(m?.filename || '').json?.vae_te;
-      const use = shootoutForm({ ...f, arch: formA }, x.value, arch, arch ? typeDefaults(arch) : {}, memory[x.value], Array.isArray(own) ? own.map(fileName) : []);
+      const use = shootoutForm({ ...f, arch: formA }, x.value, arch, arch ? typeDefaults(arch) : {}, memory[x.value] || (({ how, ...s }) => s)(window.CkptMem?.seed(x.value) || {}), Array.isArray(own) ? own.map(fileName) : []);
       if (!use) { missing.push(x.label); return []; }
       return [{ over: { ...use, seed, batch: 1, script: '' }, cap: mixed && x.arch ? `${x.label} · ${archLabel(x.arch)}` : x.label, data: { use } }];
     });

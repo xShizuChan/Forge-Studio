@@ -22,6 +22,10 @@ export function applyPatch(n, samplers = [], scheds = []) {
   return p;
 }
 
+// A checkpoint's first settings, before anything is remembered for it: the base (the type's defaults) with what the creator's
+// sample pictures used on top (saved in its .json by a CivitAI download). Only the remembered keys.
+export const firstSettings = (base, creator, samplers = [], scheds = []) => ckptPick({ ...base, ...(creator ? applyPatch(creator, samplers, scheds) : {}) });
+
 // Settings remembered per checkpoint (D.ckptSettings[checkpoint]): what the form held when you last generated with it
 export const CKPT_KEYS = ['sampler', 'scheduler', 'steps', 'cfg', 'shift', 'clipSkip'];
 export const ckptPick = f => Object.fromEntries(CKPT_KEYS.filter(k => f?.[k] !== undefined && f[k] !== null && f[k] !== '').map(k => [k, f[k]]));
@@ -85,15 +89,25 @@ function setup() {
     D.ckptSettings = { ...mem(), [f.checkpoint]: m }; drawMem(); drawSet();
     persist('ckptSettings').catch(() => {});
   }
-  // Puts the checkpoint's own settings back (one undo step, a toast). marked: the caller already made the undo step. quiet: the caller
-  // says it in its own toast. Returns the words, or '' when nothing was put back.
+  // Nothing remembered yet: the creator's settings from CivitAI (saved by a download, or by a "CivitAI notes" look), else the defaults
+  // for its type (your saved ones, else Studio's recommended)
+  function seed(name) {
+    const m = (lists.models || []).find(m => (m.title || '').replace(/ \[[0-9a-f]+\]$/, '') === name), file = m?.filename, a = file && modelCat(file).arch;
+    const h = m?.sha256 || m?.hash || '', looked = h && read(h), notes = looked && !looked.none && looked.sampler ? looked : null;
+    const creator = (file && netMeta(file).json?.civitai?.creator) || notes; if (!a && !creator) return null;
+    const base = !a ? {} : 'forge_preset_models' in forgeOpts && !forgeOpts[`${a}_t2i_saved`] ? window.recommendFor?.(a, name) : typeDefaults(a);
+    const s = firstSettings(base, creator, opts('sampler'), opts('scheduler')); return Object.keys(s).length ? { ...s, how: creator ? 'creator' : 'type' } : null;
+  }
+  // Puts the checkpoint's own settings back, or its first ones (one undo step, a toast). marked: the caller already made the undo step.
+  // quiet: the caller says it in its own toast. Returns the words, or '' when nothing was put back.
   function restore(name, { marked = false, quiet = false } = {}) {
-    const m = on() && mode !== 'video' && name && mem()[name];
-    if (!m || !Object.keys(m).length) return '';
+    const saved = on() && mode !== 'video' && name && mem()[name], first = !saved && on() && mode !== 'video' && name && seed(name);
+    const { how, ...m } = saved || first || {};
+    if (!Object.keys(m).length) return '';
     const now = ckptPick(readForm()); if (Object.keys(m).every(k => now[k] === m[k])) return ''; // already so
     if (!marked) window.Undo?.mark('Settings for ' + nice(name));
     writeForm(m);
-    const w = ckptWords(m); if (!quiet) toast(`Your settings for ${nice(name)} are back: ${w}`);
+    const w = ckptWords(m); if (!quiet) toast(saved ? `Your settings for ${nice(name)} are back: ${w}` : `${how === 'creator' ? 'The creator’s settings' : 'Recommended settings'} for ${nice(name)}: ${w}`);
     return w;
   }
   sel.addEventListener('change', () => restore(sel.value));
@@ -111,6 +125,6 @@ function setup() {
     try { await persist('ckptSettings'); toast('Forgot every remembered checkpoint setting'); } catch (err) { toast('Could not change that: ' + err.message, 'bad'); }
   };
   (window.COMMANDS ||= []).push({ name: 'Forget the settings remembered for this checkpoint', hint: 'Create → Model', keys: 'ckpt memory', run: () => { if (mem()[sel.value]) $('#ckptForget').click(); else toast('Nothing is remembered for this checkpoint'); } });
-  window.CkptMem = { remember, restore, settings: drawSet };
+  window.CkptMem = { remember, restore, seed, settings: drawSet };
   drawSet(); changed();
 }

@@ -187,6 +187,12 @@ export function notesFrom(v) {
   return { name: v.model?.name || '', version: v.name || '', base: v.baseModel || '', words: v.trainedWords || [], url: `https://civitai.com/models/${v.modelId}?modelVersionId=${v.id}`,
     sampler: top('sampler'), steps: +top('steps') || null, cfg: +top('cfgScale') || null, clip: +top('Clip skip') || null, n: (v.images || []).filter(i => i.meta).length };
 }
+// A checkpoint's sidecar keeps what the creator's sample pictures used, so picking it the first time starts from those (modelnotes.js)
+export function creatorOf(v) {
+  if (v?.model?.type !== 'Checkpoint') return {};
+  const n = notesFrom(v), c = n && Object.fromEntries(['sampler', 'steps', 'cfg', 'clip'].filter(k => n[k]).map(k => [k, n[k]]));
+  return c && Object.keys(c).length ? { creator: c } : {};
+}
 export function setup({ forgeDir, forge, getKey, listModels = async () => [], canAuto = () => false, incognito = () => false, cacheFile }) {
   const dirOf = sub => sub === 'wildcards' ? path.join(forgeDir(), 'extensions', 'sd-dynamic-prompts', 'wildcards') : path.join(forgeDir(), 'models', sub);
   let disk = null;
@@ -321,7 +327,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       description: `${v.model?.name || ''}${v.name ? ` (${v.name})` : ''}`.trim(), 'sd version': sdVersion(v.baseModel),
       'activation text': (v.trainedWords || []).flatMap(w => w.split(',')).map(w => w.trim()).filter(Boolean).join(', '), 'preferred weight': 0, 'negative text': '',
       notes: `From CivitAI: https://civitai.com/models/${v.modelId}?modelVersionId=${v.id}`,
-      civitai: { modelId: v.modelId, modelVersionId: v.id, baseModel: v.baseModel, type: v.model?.type, sha256: j.sha },
+      civitai: { modelId: v.modelId, modelVersionId: v.id, baseModel: v.baseModel, type: v.model?.type, sha256: j.sha, ...creatorOf(v) },
     }, null, 4), { flag: 'wx' });
     const img = (v.images || []).find(i => i.type === 'image' && (j.mature || !isMature(i)));
     if (!img || !allowedUrl(img.url)) return;

@@ -1059,7 +1059,7 @@ function renderSizes() {
 }
 $('#sizeBtn').onclick = () => { $('#sizeSearch').value = ''; renderSizes(); $('#sizeDlg').showModal(); $('.sizeopt.on')?.scrollIntoView({ block: 'center' }); };
 $('#sizeSearch').oninput = renderSizes;
-$('#sizeSearch').onkeydown = e => { if (e.key === 'Enter') $('.sizeopt')?.click(); };
+$('#sizeSearch').onkeydown = e => { if (e.key === 'Enter') $('#sizeList .sizeopt')?.click(); };
 $('#sizeList').onclick = e => {
   const b = e.target.closest('.sizeopt'); if (!b) return;
   sizeName = b.dataset.n; store.set('sizeName', sizeName); window.Undo?.mark(`Size: ${sizeName}`);
@@ -1361,7 +1361,7 @@ async function run(job, queued) {
   let made = 0, msg, fix = false, gone = false; curWhat = job.what;
   try {
     for (; job.done < job.count && !stopReq && !fix; job.done++) {
-      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); window.Lapse?.start(); status(up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
+      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); window.Lapse?.start(job); status(up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
       // this round ends in the gallery even when the page goes away meanwhile; the answer comes first (a restart may have given the job away)
       if (!await qRound(job, job.done + 1)) { gone = true; break; }
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
@@ -1678,7 +1678,7 @@ async function progress() {
     const left = (v && v.eta(ms)) ?? (p.eta_relative && (!v || st.sampling_step > 0) ? Math.round(p.eta_relative) : 0); // Forge's guess is wild while models load
     $('#bar').style.width = pct + '%'; document.body.style.setProperty('--p', pct / 100); document.title = `${pct}% · Forge Studio`; // --p: the Generate button's fill and the line under the picture
     status(`${curWhat} ${curJob} · ${st.job === 'comfy' ? p.textinfo || '' : `${v ? v.what() + ' · ' : ''}step ${st.sampling_step ?? 0}/${st.sampling_steps ?? '?'}`}${left ? ` · ~${dur(left * 1000)} left` : ''} · ${dur(ms)}`);
-    if (p.current_image) window.Lapse?.frame(p.current_image);
+    window.Lapse?.frame(p.current_image, st);
     if (p.current_image && !pinned) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
   } catch {}
 }

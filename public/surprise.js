@@ -148,7 +148,7 @@ function setup() {
   const part = i => reelPart(reels[i][was?.[i]], style);
   pop.addEventListener('beforetoggle', e => {
     if (e.newState !== 'open') return;
-    const f = readForm(), arch = f.arch || '', cards = (D.characters || []).map(c => ({ name: c.name, add: cardHead(c, arch) || c.name }));
+    const f = readForm(), arch = window.Sets?.formType(f) ?? f.arch ?? '', cards = (D.characters || []).map(c => ({ name: c.name, add: cardHead(c, arch) || c.name }));
     style = poseForm(f.arch, f.checkpoint); was = null; use.disabled = true;
     reels = [cards.length ? cards : OUTFITS, SCENES, [...(D.catalog || []).filter(x => !x.arch || x.arch === arch).map(x => ({ name: x.name, add: x.add })), ...LOOKS]];
     $('#slotPop [data-reel="0"] .lbl').textContent = cards.length ? 'Character' : 'Outfit';

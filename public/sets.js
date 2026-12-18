@@ -354,5 +354,5 @@ function setup() {
     { name: 'Compare checkpoints', hint: 'One picture per checkpoint, same prompt and seed', keys: 'shootout models compare', run: () => { show('create'); shootout(); } },
     { name: 'Make missing LoRA previews', hint: 'One picture for each LoRA that has none', keys: 'lora preview pictures', run: () => { show('create'); previews(); } },
     { name: 'Styles', hint: 'Looks you can click into the prompt', keys: 'style catalog artist tags', run: () => { show('create'); catalog(); } });
-  window.Sets = { make, done, tick, nine, shootout, previews, catalog };
+  window.Sets = { make, done, tick, nine, shootout, previews, catalog, formType };
 }

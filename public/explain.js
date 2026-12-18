@@ -234,7 +234,7 @@ function setup() {
   let prevCkpt = '';
   window.Explain.timed = (job, entries) => {
     const f = job.form, en = entries[0];
-    if (job.kind !== 'gen' || job.body.mode !== 'txt2img' || job.set || job.body.from || job.body.draft || !f || !en || isVid(en) || !(en.secs > 0)) return; // sets, fixes and drafts are not "usual"
+    if (job.kind !== 'gen' || job.body.mode !== 'txt2img' || job.set || job.body.from || job.body.draft || !f || f.script || entries.length > (+f.batch || 1) || !en || isVid(en) || !(en.secs > 0)) return; // sets, fixes, drafts and scripts (X/Y/Z, prompt matrix: many pictures per job) are not "usual"
     const ck = f.checkpoint || '', sample = { secs: en.secs, w: f.width, h: f.height, steps: f.steps, hr: !!f.hr, ad: !!f.ad, batch: +f.batch || 1, ckpt: ck };
     let all = {}; try { all = JSON.parse(store.get('usual') || '{}'); } catch {}
     const past = all[ck] || [], slow = whySlow(sample, past, { prevCkpt, gpu: window.gpuPeak?.() || 0 });

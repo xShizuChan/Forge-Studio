@@ -2123,11 +2123,19 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.deepEqual(whySlow(s({ secs: 60, hr: true, ad: true, w: 1216, h: 1824, steps: 40, batch: 2 }), past).reasons.length, 5);
   }
   { // time-lapse: the plan, thinning, sizes, and what the server accepts
-    const { lapsePlan, thin, fitEven, sameShape } = await import('./public/lapse.js');
+    const { lapsePlan, thin, fitEven, sameShape, halve, passOf } = await import('./public/lapse.js');
     assert.deepEqual(lapsePlan(10), { fps: 8, hold: 12 }); assert.equal(lapsePlan(40).fps, 12); assert.equal(lapsePlan(100).fps, 16);
     const many = Array.from({ length: 300 }, (_, i) => i), t = thin(many); assert.ok(t.length <= 120 && t.length > 60); assert.equal(t.at(-1), 299); assert.equal(thin([1, 2, 3]).length, 3);
     const [fw, fh] = fitEven(832, 1216); assert.ok(fw % 2 === 0 && fh % 2 === 0); assert.equal(Math.max(fw, fh), 768); assert.deepEqual(fitEven(64, 48), [64, 48]); assert.deepEqual(fitEven(1, 1), [2, 2]);
     assert.equal(sameShape(16, 12, 64, 48), true); assert.equal(sameShape(10, 10, 64, 48), false);
+    assert.deepEqual(halve([1, 2, 3, 4, 5, 6]), [1, 3, 5, 6]);
+    { // which pass a progress reading belongs to: main pass, Hires pass, then ADetailer (a step number going back down, or a new step total)
+      let t = { pass: 0 }; const seen = []; for (const [s, n] of [[1, 20], [10, 20], [19, 20], [3, 12], [11, 12], [2, 20], [10, 20]]) { t = passOf(t, s, n); seen.push(t.pass); }
+      assert.deepEqual(seen, [0, 0, 0, 1, 1, 2, 2]);
+      assert.equal(passOf({ pass: 0, step: 5, steps: 20 }, undefined, undefined).pass, 0, 'no step numbers: the same pass');
+      assert.equal(passOf({ pass: 0, step: 5, steps: 20 }, 6, 12).pass, 1, 'a new step total');
+      assert.equal(passOf({ pass: 0 }, 0, 20).pass, 0, 'the first reading never starts a new pass');
+    }
     const a = lapseArgs({ fps: 8, out: 'x.mp4' }); assert.ok(a.includes('mjpeg')); assert.equal(a.at(-1), 'x.mp4'); assert.equal(a[a.indexOf('-framerate') + 1], '8');
     const jpg = 'data:image/jpeg;base64,' + Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0, 16]).toString('base64'), bad = c => assert.throws(() => lapseFrames(c), e => e.code === 400);
     assert.equal(lapseFrames([jpg, jpg, jpg, jpg]).length, 4); assert.deepEqual([...lapseFrames([jpg, jpg, jpg, jpg])[0].subarray(0, 3)], [0xFF, 0xD8, 0xFF]);

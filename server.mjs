@@ -775,7 +775,7 @@ async function timelapse(req) {
   if (!ffmpegOk()) throw Object.assign(new Error(NO_FFMPEG), { code: 501 });
   const priv = !!incog || !!src.incog, dir = priv ? INCOG : UNSAVED, date = new Date(), out = path.join(dir, `${date.getTime()}-lapse.mp4`), [w, h] = pngSize(png) || [src.w, src.h];
   fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(posterOf(out), png);
-  try { await ffmpeg(lapseArgs({ fps, out }), [...bufs, ...Array(hold).fill(bufs.at(-1))]); } catch (e) { rm(posterOf(out)); throw e; }
+  try { await ffmpeg(lapseArgs({ fps, out }), [...bufs, ...Array(hold).fill(bufs.at(-1))]); } catch (e) { rm(posterOf(out)); rm(out); throw e; } // a half-written mp4 must not stay in unsaved
   return addClip({ file: out, frames: bufs.length + hold, fps, date, vmode: 'timelapse', preset: src.preset, seed: src.seed, model: src.model, prompt: src.prompt, negative: src.negative,
     infotext: src.infotext, w, h, priv, autoSave: !priv && (incog?.settings || data.settings).autoSave !== false }); // auto-save as in sheet()
 }

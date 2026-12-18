@@ -2208,5 +2208,21 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.ok(applyIdea('', null, by('e-scenery'), 'text', 'xl').prompt.startsWith('a mountain lake at sunrise, a wide landscape'));
     assert.equal(applyIdea('', null, { ...st, cut: false }, 'tags', 'xl').form.recCut, undefined, 'no background remover: no cut-out');
   }
+  { // Fix a spot: the loop, the strength and room by model type, and what the typed words mean
+    const { loopBox, spotLoop, spotSettings, spotWords } = await import('./public/spot.js');
+    assert.deepEqual(loopBox([{ x: 10, y: 20 }, { x: 30, y: 5 }, { x: 15, y: 40 }]), { x: 10, y: 5, w: 20, h: 35 });
+    const tap = spotLoop([{ x: 500, y: 250 }], 1000, 500); assert.equal(tap.length, 24); assert.ok(tap.every(p => Math.hypot(p.x - 500, p.y - 250) <= 40.001));
+    const edge = spotLoop([{ x: -50, y: 10 }, { x: 300, y: 900 }, { x: 200, y: 100 }], 1000, 500); assert.ok(edge.every(p => p.x >= 0 && p.x <= 1000 && p.y >= 0 && p.y <= 500)); assert.equal(edge.length, 3);
+    assert.ok(spotLoop([{ x: 2, y: 2 }], 1000, 500).every(p => p.x >= 0 && p.y >= 0), 'a tap at the corner stays inside');
+    assert.equal(spotSettings({ w: 100, h: 50 }, 'xl').ipDenoise, 0.5); assert.equal(spotSettings({ w: 100, h: 50 }, 'flux').ipDenoise, 0.65); assert.equal(spotSettings({ w: 100, h: 50 }, '').ipDenoise, 0.5);
+    assert.equal(spotSettings({ w: 4, h: 4 }, 'xl').ipPad, 32); assert.equal(spotSettings({ w: 2000, h: 10 }, 'xl').ipPad, 128); assert.equal(spotSettings({ w: 100, h: 50 }, 'sd').ipPad, 50); assert.equal(spotSettings({ w: 1, h: 1 }, 'sd').ipBlur, 8);
+    const six = spotWords('six fingers', 'tags'); assert.ok(six.add.includes('five fingers')); assert.equal(six.avoid[0], 'six fingers'); assert.ok(six.avoid.includes('extra fingers'));
+    assert.deepEqual(spotWords('', 'tags'), { add: [], avoid: [] }); assert.deepEqual(spotWords('   ', 'text'), { add: [], avoid: [] });
+    assert.deepEqual(spotWords('weird watermark', 'text').add, []); assert.ok(spotWords('weird watermark', 'text').avoid.includes('signature'));
+    assert.deepEqual(spotWords('the eyes look in two directions', 'text').add, ['clear', 'symmetrical eyes']);
+    assert.equal(spotWords('blurry, odd hand', 'tags').avoid[0], 'blurry, odd hand', 'the typed text stays one piece');
+    assert.equal(spotWords('x'.repeat(300), 'tags').avoid[0].length, 200);
+    assert.equal(spotWords('hand and finger', 'tags').add.length, 2, 'a row adds its words once');
+  }
   console.log('batch 8 ok');
 }

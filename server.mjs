@@ -410,6 +410,21 @@ export function videoArgs({ fps = 16, out, info = '' }) {
     '-c:v', 'libx264', '-crf', '16', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
     ...(info ? ['-metadata', `description=${info.slice(0, 4000)}`] : []), out];
 }
+// A time-lapse: the page's JPEG frames piped in (mjpeg), the same H.264 clip as the others.
+export function lapseArgs({ fps, out }) {
+  return [...HEAD, '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
+    '-c:v', 'libx264', '-crf', '18', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out];
+}
+// The page's frames: 4 to 130 data:image/jpeg strings, each a real JPEG of 2 MB at most. → the Buffers.
+export function lapseFrames(list) {
+  const no = () => Object.assign(new Error('That is not a time-lapse'), { code: 400 });
+  if (!Array.isArray(list) || list.length < 4 || list.length > 130) throw no();
+  return list.map(s => {
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(typeof s === 'string' ? s : ''), b = m && Buffer.from(m[1], 'base64');
+    if (!b || b.length < 4 || b.length > 2 * 2 ** 20 || b[0] !== 0xFF || b[1] !== 0xD8 || b[2] !== 0xFF) throw no();
+    return b;
+  });
+}
 // w x h: scale to cover, then crop (a square pfp from a portrait clip): centered across, and at the top, middle or
 // bottom (at: top keeps a character's face). 0 x 0 keeps the clip's size.
 // fps over 16: Studio draws the frames in between (minterpolate, after the size step: less work). loop 'pingpong': forward, then
@@ -747,6 +762,22 @@ async function exportVideo({ file, time, kind, w = 0, h = 0, fps = 16, at, loop 
   en.exports = [...(en.exports || []), { file: out, kind, w: w || en.w, h: h || en.h, fps, ...(loop && { loop }), ...(m && { marked: true }), bytes: fs.statSync(out).size, time: new Date().toISOString() }];
   saveData();
   return en;
+}
+
+// POST /studio/timelapse { file, time, fps, hold, frames: [jpeg data URLs], poster: png data URL }: the frames of a picture forming, then the
+// finished picture held for `hold` frames, as a clip in the gallery. The source picture stays as it is.
+async function timelapse(req) {
+  const { file, time, fps, hold, frames, poster } = JSON.parse(await readCapped(req, 40e6, 'The time-lapse is too big'));
+  const src = entryOf(file, time);
+  if (!src || src.kind === 'video') throw Object.assign(new Error('not in gallery'), { code: 404 });
+  if (![8, 12, 16].includes(fps) || !Number.isInteger(hold) || hold < 0 || hold > 48) throw Object.assign(new Error('bad time-lapse settings'), { code: 400 });
+  const bufs = lapseFrames(frames), png = sheetPng(poster);
+  if (!ffmpegOk()) throw Object.assign(new Error(NO_FFMPEG), { code: 501 });
+  const priv = !!incog || !!src.incog, dir = priv ? INCOG : UNSAVED, date = new Date(), out = path.join(dir, `${date.getTime()}-lapse.mp4`), [w, h] = pngSize(png) || [src.w, src.h];
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(posterOf(out), png);
+  try { await ffmpeg(lapseArgs({ fps, out }), [...bufs, ...Array(hold).fill(bufs.at(-1))]); } catch (e) { rm(posterOf(out)); rm(out); throw e; } // a half-written mp4 must not stay in unsaved
+  return addClip({ file: out, frames: bufs.length + hold, fps, date, vmode: 'timelapse', preset: src.preset, seed: src.seed, model: src.model, prompt: src.prompt, negative: src.negative,
+    infotext: src.infotext, w, h, priv, autoSave: !priv && (incog?.settings || data.settings).autoSave !== false }); // auto-save as in sheet()
 }
 
 // ---------- the user's own watermark (public/mark.js): on copies only (Export…, clip exports, Post to Discord), never on saved originals ----------
@@ -2171,6 +2202,7 @@ export const server = http.createServer(async (req, res) => {
       if (!h) return send(res, 404, { error: 'not in gallery' });
       return send(res, 200, h.saved === false ? saveEntry(h) : h);
     }
+    if (url.pathname === '/studio/timelapse' && req.method === 'POST') return send(res, 200, await timelapse(req));
     if (url.pathname === '/studio/export' && req.method === 'POST') return send(res, 200, await exportVideo(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/fav' && req.method === 'POST') {
       const { file, time, fav } = JSON.parse(await readBody(req));

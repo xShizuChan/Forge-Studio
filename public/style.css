@@ -416,6 +416,14 @@ span.row { margin-top: 0; }
 .libmenu.aipop .row button { width: auto; justify-content: center; }
 .libmenu.aipop .seg button { width: auto; padding: 4px 10px; }
 .aipop textarea { width: 100%; resize: vertical; }
+.pair { display: inline-flex; gap: 6px; } /* two buttons that wrap as one: Surprise me and its ▾ */
+.slotpop { width: 340px; max-width: min(340px, calc(100vw - 16px)); } /* surprise.js: the slot machine */
+.libmenu.slotpop .row button { width: auto; justify-content: center; }
+.reels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.reel { display: grid; gap: 4px; min-width: 0; }
+.reel .chk { padding: 0; }
+.reelwin { display: grid; place-items: center; height: 44px; padding: 0 6px; overflow: hidden; text-align: center; font-size: 13px; line-height: 1.2; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--accent-ink); }
+.reelwin.flip { transform: translateY(-2px); opacity: .7; }
 .recentpop { width: 400px; max-width: min(400px, calc(100vw - 16px)); }
 .recentpop button:not(.danger) { flex-direction: column; align-items: flex-start; gap: 1px; }
 .recentpop .rtext { overflow-wrap: anywhere; }
@@ -830,6 +838,7 @@ dialog[open] { animation: pop .2s var(--ease); }
 dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .sheet { width: min(780px, 96vw); height: min(700px, 92vh); }
 .sheet.small { width: min(440px, 96vw); height: fit-content; }
+#ideasDlg { height: fit-content; max-height: 92vh; } /* ideas.js: as wide as the size picker, as tall as its ideas */
 .ask .sheetbody { display: flex; flex-direction: column; gap: 12px; }
 .ask h2 { margin: 0; }
 .ask p { margin: 0; white-space: pre-line; line-height: 1.5; }
@@ -1459,6 +1468,8 @@ label:hover .why { opacity: 1; }
 .checkrow .ghost { border-color: currentColor; }
 .checknote .mini { color: inherit; opacity: .7; }
 .checknote .mini:hover { opacity: 1; background: rgba(0 0 0 / .08); }
+.whylist { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; } /* explain.js: Why it looks this way */
+.whylist .warn { font-weight: 600; color: var(--accent-ink); }
 /* lorapick.js: the pencil on a LoRA card, the "In prompt" mark */
 .netedit { position: absolute; right: 6px; top: 6px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--ink); opacity: 0; transition: opacity .15s; }
 .netitem:hover .netedit, .netedit:focus-visible { opacity: 1; }

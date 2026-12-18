@@ -235,8 +235,10 @@ function setup() {
     const grid = groups.map(([g, test]) => { const keys = Object.keys(p).filter(test); return !keys.length ? '' : `<h3>${g}</h3><dl class="pigrid">` + keys.map(k =>
       `<div${k === 'Model' && ck && !ck.found ? ' class="miss"' : ''}><dt>${esc(k)}</dt><dd>${esc(p[k])}${k === 'Model' && ck ? (ck.found ? ' <span class="ok">✓ installed</span>' : ' <span class="no">not installed</span>') : ''}</dd></div>`).join('') + '</dl>'; }).join('');
     const loras = r.loras.length ? `<h3>LoRAs</h3><div class="chips">${r.loras.map(l => `<span class="chip${l.installed === false ? ' miss' : ''}" title="${l.installed === false ? 'Not installed' : l.installed ? 'Installed' : ''}">${esc(l.name)}${l.weight !== undefined ? ` <b>${l.weight}</b>` : ''}${l.installed === false ? ' · missing' : l.installed ? ' ✓' : ''}</span>`).join('')}</div>` : '';
+    const why = window.Explain?.html(r, r.form.i2iDenoise !== undefined && !r.form.hr ? 'img2img' : 'txt2img');
     out.innerHTML = block('Prompt', prompt, 'p') + block('Negative prompt', negative, 'n') + tags + loras + grid +
       (r.notes.length ? `<p class="note">${r.notes.map(esc).join('<br>')}</p>` : '') +
+      (why ? `<h3>Why it looks this way</h3><ul class="whylist">${why}</ul>` : '') +
       `<details class="more"><summary>Raw text (read by ${esc(cur.how)})</summary><pre class="block">${esc(cur.text)}</pre></details>`;
     out._copy = { p: prompt, n: negative, t: tg?.text };
   }

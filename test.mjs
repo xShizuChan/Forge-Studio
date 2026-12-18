@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES, tidyAlpha } from './public/emote.js';
@@ -2092,4 +2092,91 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.equal(a[5 * w + 5], 255); assert.deepEqual(filled, [5 * w + 5]);
   assert.equal(a[1 * w + 10], 0); assert.equal(a[0], 0); assert.equal(a[3 * w + 3], 255);
   console.log('tidy alpha ok');
+}
+
+// ---- Phase 1 of the 18 Dec batch: Why it looks this way, Why was it slow, time-lapse, slot machine, Ideas ----
+{
+  const { explainPicture, checkSettings } = await import('./public/explain.js');
+  const form = { arch: 'xl', checkpoint: 'wai.safetensors', cfg: 5, steps: 28, width: 832, height: 1216, sampler: 'DPM++ 2M', hr: false, clipSkip: 2 };
+  const r = (f = {}, loras = []) => ({ form: { ...form, ...f }, loras, checkpoint: null, empty: false });
+  assert.match(explainPicture(r({ cfg: 14 }))[0].msg, /CFG/); assert.equal(explainPicture(r({ cfg: 14 }))[0].warn, true);
+  assert.ok(explainPicture(r({}, [{ name: 'bigstyle', weight: 1.5 }])).some(x => x.warn && /bigstyle/.test(x.msg)));
+  assert.ok(explainPicture(r({ hr: true, hrScale: 1.5, hrDenoise: 0.4 })).some(x => /Hires fix made it ×1.5/.test(x.msg)));
+  assert.ok(explainPicture(r({ hr: true, hrMode: 'size', hrResizeX: 1536, hrResizeY: 2048 })).some(x => /1536×2048/.test(x.msg)));
+  assert.ok(explainPicture(r()).some(x => /inside the usual range/.test(x.msg) && !x.warn));
+  assert.deepEqual(explainPicture({ form: { prompt: '' }, loras: [], empty: true }).length, 1);
+  assert.deepEqual(explainPicture(r(), 'video'), []);
+  assert.ok(explainPicture({ ...r({ arch: undefined, checkpoint: undefined, width: 64, height: 48 }) }, 'txt2img', { model: 'anima.safetensors' }).some(x => x.warn && /small for this model type/.test(x.msg)), 'the gallery knows the model');
+  assert.ok(explainPicture(r({ arch: undefined, checkpoint: undefined })).some(x => /can't tell/.test(x.msg)));
+  const all = explainPicture(r({ cfg: 14, steps: 5, width: 512, height: 512, clipSkip: 4, hr: true, hrScale: 2, hrDenoise: 0.9, ad: true, sampler: 'Euler a' }, [{ name: 'a', weight: 1.5 }, { name: 'b' }, { name: 'c' }, { name: 'd' }]), 'txt2img', { draft: true });
+  assert.equal(all.length, 6); assert.ok(all.slice(0, 4).every(x => x.warn), 'warnings first');
+  const three = { ...form, arch: 'xl', cfg: 14, steps: 5, width: 512, height: 512 };
+  assert.equal(checkSettings(three).length, 2); assert.equal(checkSettings(three, 'txt2img', true).length, 3);
+  { // whySlow: at least twice the usual time and 10 s more, then the reasons in order
+    const { median, whySlow } = await import('./public/explain.js');
+    assert.equal(median([3, 1, 2]), 2); assert.equal(median([4, 1, 2, 3]), 2.5); assert.equal(median([]), 0);
+    const s = (o = {}) => ({ secs: 20, w: 832, h: 1216, steps: 28, hr: false, ad: false, batch: 1, ckpt: 'a', ...o }), past = [s(), s({ secs: 19 }), s({ secs: 21 })];
+    assert.equal(whySlow(s({ secs: 50 }), [s()]), null, 'fewer than two to compare');
+    assert.equal(whySlow(s({ secs: 30 }), past), null, 'not twice the usual');
+    assert.equal(whySlow(s({ secs: 14 }), [s({ secs: 4 }), s({ secs: 5 })]), null, 'twice, but under 10 s more');
+    const hr = whySlow(s({ secs: 45, hr: true }), past); assert.equal(hr.times, 2); assert.equal(hr.usual, 20); assert.deepEqual(hr.reasons, ['Hires fix was on: the picture is drawn a second time, bigger.']);
+    assert.match(whySlow(s({ secs: 45 }), past, { prevCkpt: 'b' }).reasons[0], /load this checkpoint/);
+    assert.match(whySlow(s({ secs: 45 }), past, { prevCkpt: 'a', gpu: 0.95 }).reasons[0], /memory was almost full/);
+    assert.deepEqual(whySlow(s({ secs: 45 }), past).reasons.length, 1); assert.match(whySlow(s({ secs: 45 }), past).reasons[0], /^Nothing in your settings explains it/);
+    assert.deepEqual(whySlow(s({ secs: 60, hr: true, ad: true, w: 1216, h: 1824, steps: 40, batch: 2 }), past).reasons.length, 5);
+  }
+  { // time-lapse: the plan, thinning, sizes, and what the server accepts
+    const { lapsePlan, thin, fitEven, sameShape, halve, passOf } = await import('./public/lapse.js');
+    assert.deepEqual(lapsePlan(10), { fps: 8, hold: 12 }); assert.equal(lapsePlan(40).fps, 12); assert.equal(lapsePlan(100).fps, 16);
+    const many = Array.from({ length: 300 }, (_, i) => i), t = thin(many); assert.ok(t.length <= 120 && t.length > 60); assert.equal(t.at(-1), 299); assert.equal(thin([1, 2, 3]).length, 3);
+    const [fw, fh] = fitEven(832, 1216); assert.ok(fw % 2 === 0 && fh % 2 === 0); assert.equal(Math.max(fw, fh), 768); assert.deepEqual(fitEven(64, 48), [64, 48]); assert.deepEqual(fitEven(1, 1), [2, 2]);
+    assert.equal(sameShape(16, 12, 64, 48), true); assert.equal(sameShape(10, 10, 64, 48), false);
+    assert.deepEqual(halve([1, 2, 3, 4, 5, 6]), [1, 3, 5, 6]);
+    { // which pass a progress reading belongs to: main pass, Hires pass, then ADetailer (a step number going back down, or a new step total)
+      let t = { pass: 0 }; const seen = []; for (const [s, n] of [[1, 20], [10, 20], [19, 20], [3, 12], [11, 12], [2, 20], [10, 20]]) { t = passOf(t, s, n); seen.push(t.pass); }
+      assert.deepEqual(seen, [0, 0, 0, 1, 1, 2, 2]);
+      assert.equal(passOf({ pass: 0, step: 5, steps: 20 }, undefined, undefined).pass, 0, 'no step numbers: the same pass');
+      assert.equal(passOf({ pass: 0, step: 5, steps: 20 }, 6, 12).pass, 1, 'a new step total');
+      assert.equal(passOf({ pass: 0 }, 0, 20).pass, 0, 'the first reading never starts a new pass');
+    }
+    const a = lapseArgs({ fps: 8, out: 'x.mp4' }); assert.ok(a.includes('mjpeg')); assert.equal(a.at(-1), 'x.mp4'); assert.equal(a[a.indexOf('-framerate') + 1], '8');
+    const jpg = 'data:image/jpeg;base64,' + Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0, 16]).toString('base64'), bad = c => assert.throws(() => lapseFrames(c), e => e.code === 400);
+    assert.equal(lapseFrames([jpg, jpg, jpg, jpg]).length, 4); assert.deepEqual([...lapseFrames([jpg, jpg, jpg, jpg])[0].subarray(0, 3)], [0xFF, 0xD8, 0xFF]);
+    bad([jpg, jpg, jpg]); bad([jpg, jpg, jpg, 'data:image/png;base64,iVBORw0KGgo=']); bad('nope'); bad([jpg, jpg, jpg, 'data:image/jpeg;base64,AAAAAAAA']); bad(Array(131).fill(jpg));
+  }
+  { // slot machine: where the reels stop, and the words each adds
+    const { spinReels, reelPart, swapSurprise } = await import('./public/surprise.js');
+    assert.deepEqual(spinReels(() => 0, [[1, 2], [1], []]), [0, 0, -1]); assert.deepEqual(spinReels(() => 0.999, [[1, 2, 3], [1, 2], []]), [2, 1, -1]);
+    assert.deepEqual(spinReels(() => 0, [[1, 2], [1, 2], [1, 2]], [true, false, false], [1, 1, 1]), [1, 0, 0]);
+    assert.deepEqual(spinReels(() => 0, [[1, 2]], [true], null), [0], 'nothing to hold yet');
+    assert.deepEqual(spinReels(() => 0, [[1, 2]], [true], [5]), [0], 'a held place the list no longer has');
+    assert.equal(reelPart({ add: '<lora:mika:1>, mika', tags: 'x' }, 'tags'), '<lora:mika:1>, mika'); assert.equal(reelPart({ tags: 'beach, ocean', text: 'on a beach' }, 'tags'), 'beach, ocean');
+    assert.equal(reelPart({ tags: 'beach, ocean', text: 'on a beach' }, 'text'), 'on a beach'); assert.equal(reelPart(undefined, 'tags'), ''); assert.equal(reelPart({ name: 'x' }, 'tags'), '');
+    const one = ['mika', 'rooftop', 'golden hour'], two = ['kira', 'beach', 'dreamy'];
+    assert.equal(swapSurprise(swapSurprise('red scarf', null, one), one, two), 'red scarf, kira, beach, dreamy', 'a second pull replaces the first');
+  }
+  { // Ideas: seasons, the list, sizes, and putting an idea into the prompt
+    const { seasonOf, ideasFor, ideaSize, applyIdea, IDEAS, WHO } = await import('./public/ideas.js');
+    assert.equal(seasonOf(new Date(2026, 9, 31)), 'halloween'); assert.equal(seasonOf(new Date(2026, 10, 1)), 'halloween'); assert.equal(seasonOf(new Date(2026, 10, 2)), '');
+    assert.equal(seasonOf(new Date(2026, 9, 1)), 'halloween'); assert.equal(seasonOf(new Date(2026, 8, 30)), '');
+    assert.equal(seasonOf(new Date(2026, 11, 18)), 'christmas'); assert.equal(seasonOf(new Date(2026, 11, 26)), 'christmas'); assert.equal(seasonOf(new Date(2026, 11, 27)), '');
+    assert.equal(seasonOf(new Date(2027, 6, 4)), 'summer'); assert.equal(seasonOf(new Date(2027, 5, 1)), 'summer'); assert.equal(seasonOf(new Date(2027, 7, 31)), 'summer'); assert.equal(seasonOf(new Date(2027, 0, 15)), '');
+    const xmas = ideasFor(new Date(2026, 11, 18)); assert.equal(xmas.length, 4); assert.ok(xmas.every(x => x.season === 'christmas')); assert.equal(ideasFor(new Date(2027, 2, 1)).length, 0);
+    const shapes = ['square', 'portrait', 'landscape', 'tall', 'wide'];
+    assert.equal(new Set(IDEAS.map(x => x.id)).size, IDEAS.length); assert.equal(IDEAS.length, 12);
+    for (const x of IDEAS) { assert.ok(x.tags && x.text && x.name && x.hint, x.id); assert.ok(shapes.includes(x.shape), x.id); assert.ok(!/\b(tick|ticked)\b/i.test(x.name + x.hint + x.text), x.id); }
+    for (const s of shapes) { for (const v of ideaSize(s, 'xl')) assert.equal(v % 16, 0); for (const v of ideaSize(s, 'sd')) assert.equal(v % 16, 0); assert.ok(ideaSize(s, 'sd')[0] * ideaSize(s, 'sd')[1] < ideaSize(s, 'xl')[0] * ideaSize(s, 'xl')[1] + 1); }
+    const cabin = IDEAS.find(x => x.id === 'c-cabin'), santa = IDEAS.find(x => x.id === 'c-santa');
+    const a = applyIdea('', null, cabin, 'tags', 'xl'); assert.ok(a.prompt.startsWith(WHO.tags + ', christmas, snowy cabin')); assert.deepEqual(a.select, [0, WHO.tags.length]); assert.equal(a.count, null); assert.deepEqual(Object.keys(a.form), ['width', 'height']); assert.deepEqual(a.form, { width: 1216, height: 832 });
+    assert.equal(applyIdea('', null, cabin, 'text', 'xl').prompt.startsWith(WHO.text + ', by a snowy cabin'), true);
+    const b = applyIdea('mika, red scarf', null, cabin, 'tags', 'xl'); assert.ok(b.prompt.startsWith('mika, red scarf, christmas, snowy cabin')); assert.equal(b.select, null);
+    const c = applyIdea(a.prompt, a.last, santa, 'tags', 'xl'); assert.ok(c.prompt.startsWith(WHO.tags + ', christmas, santa hat')); assert.ok(!/cabin/.test(c.prompt)); assert.equal(c.select, null, 'the subject is typed or placeholder text, kept');
+    const d = applyIdea(b.prompt, b.last, santa, 'tags', 'xl'); assert.ok(d.prompt.startsWith('mika, red scarf, christmas, santa hat')); assert.ok(!/cabin/.test(d.prompt));
+    const e = applyIdea('mika, snowy cabin, hello', b.last, santa, 'tags', 'xl'); assert.ok(e.prompt.includes('santa hat'), 'words changed by hand: the old ones are not taken out');
+    // Then steps and the count: an idea turns off only what an idea turned on
+    const up = { ...cabin, up: true, count: 4 }, u = applyIdea('mika', null, up, 'tags', 'xl', { recUp: false }); assert.equal(u.form.recUp, true); assert.equal(u.count, 4); assert.deepEqual(u.last.on, ['recUp']);
+    const v = applyIdea(u.prompt, u.last, santa, 'tags', 'xl', { recUp: true }); assert.equal(v.form.recUp, false); assert.equal(v.count, 1);
+    const w = applyIdea('mika', null, up, 'tags', 'xl', { recUp: true }); assert.deepEqual(w.last.on, [], 'the user had it on: it stays'); assert.equal(applyIdea(w.prompt, w.last, santa, 'tags', 'xl', { recUp: true }).form.recUp, undefined);
+  }
+  console.log('batch 7 ok');
 }

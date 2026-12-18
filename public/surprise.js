@@ -1,8 +1,11 @@
 // Forge Studio: Surprise me. A random pose, outfit, place and mood added to the prompt, worded as tags or as text like the pose
 // picker does (poses.js poseForm); pressed again, the last surprise is swapped for a new one. With the prompt helper ready
 // (helper.js) and its switch on, the helper words the four picks as one scene; any failure gives the plain mix.
+// The slot machine (the ▾ beside the button): three reels for character, place and style; lock the ones you like, pull again, then put the
+// three in the prompt. It swaps its own last result and Surprise me's, as they share one "last".
 // A module loaded after app.js (uses $, readForm, remember, syncUI, toast, D, store…); the helpers at the top touch no DOM (test.mjs).
 import { BUILTIN_POSES, ADULT_CAT, poseForm, hasParts, removeParts, tidy } from './poses.js';
+import { cardHead } from './cards.js';
 
 const L = list => list.map(([name, tags, text]) => ({ name, tags, text }));
 // [name, tags, text]: all plain and safe for work
@@ -103,6 +106,12 @@ export function swapSurprise(prompt, old, parts) {
   return tidy((p ? p + ', ' : '') + parts.join(', '));
 }
 
+// Where each reel stops: the old place for a held reel (was: the places of the pull before), else a random one; -1 for a reel with nothing in it.
+export const spinReels = (rand, lists, held = [], was = null) => lists.map((l, i) =>
+  !l.length ? -1 : held[i] && was && was[i] >= 0 && was[i] < l.length ? was[i] : Math.min(l.length - 1, Math.floor(rand() * l.length)));
+// The words a reel's pick adds: a card's LoRA and trigger or a catalog style (add), else the tags or the sentence.
+export const reelPart = (item, style) => !item ? '' : item.add || (style === 'tags' ? item.tags : item.text) || '';
+
 if (globalThis.document) setup();
 
 function setup() {
@@ -132,5 +141,40 @@ function setup() {
     toast(`Surprise: ${s.names.join(' · ')}. Press again for another, Ctrl+Z to undo`);
   }
   btn.onclick = press;
+
+  // ---------- the slot machine ----------
+  const pop = $('#slotPop'), wins = $$('#slotPop .reelwin'), locks = $$('#slotPop [data-lock]'), pull = $('#slotPull'), use = $('#slotUse');
+  let reels = [], style = 'tags', was = null, spinning = false, timers = [];
+  const part = i => reelPart(reels[i][was?.[i]], style);
+  pop.addEventListener('beforetoggle', e => {
+    if (e.newState !== 'open') return;
+    const f = readForm(), arch = window.Sets?.formType(f) ?? f.arch ?? '', cards = (D.characters || []).map(c => ({ name: c.name, add: cardHead(c, arch) || c.name }));
+    style = poseForm(f.arch, f.checkpoint); was = null; use.disabled = true;
+    reels = [cards.length ? cards : OUTFITS, SCENES, [...(D.catalog || []).filter(x => !x.arch || x.arch === arch).map(x => ({ name: x.name, add: x.add })), ...LOOKS]];
+    $('#slotPop [data-reel="0"] .lbl').textContent = cards.length ? 'Character' : 'Outfit';
+    $('#slotNote').textContent = cards.length ? '' : 'Make a character card (Library → Characters) and this reel spins your own characters.';
+    wins.forEach(w => w.textContent = '?'); locks.forEach(l => l.checked = false);
+  });
+  pop.addEventListener('toggle', e => { if (e.newState === 'open') placePop(pop, $('#surpriseMore')); else { timers.forEach(clearTimeout); timers = []; spinning = false; pull.disabled = false; } });
+  pull.onclick = () => {
+    if (spinning) return;
+    const held = locks.map(l => l.checked), next = spinReels(Math.random, reels, held, was), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    spinning = true; pull.disabled = use.disabled = true;
+    const name = i => reels[i][next[i]]?.name ?? '–';
+    wins.forEach((w, i) => {
+      if (calm || (held[i] && was) || next[i] < 0) return void (w.textContent = name(i)); // a locked reel does not move
+      const flip = setInterval(() => { w.textContent = reels[i][Math.floor(Math.random() * reels[i].length)].name; w.classList.toggle('flip'); }, 70);
+      timers.push(flip, setTimeout(() => { clearInterval(flip); w.classList.remove('flip'); w.textContent = name(i); }, 500 + i * 300));
+    });
+    timers.push(setTimeout(() => { was = next; spinning = false; pull.disabled = false; use.disabled = false; }, calm ? 0 : 1100));
+  };
+  use.onclick = () => {
+    if (!was) return;
+    const parts = reels.map((_, i) => part(i)).filter(Boolean), names = reels.map((r, i) => r[was[i]]?.name).filter(Boolean);
+    window.Undo?.mark('Slot machine');
+    $('#prompt').value = swapSurprise($('#prompt').value, last, parts); last = parts; remember(); syncUI();
+    pop.hidePopover(); toast(`In the prompt: ${names.join(' · ')}. Ctrl+Z to undo`);
+  };
+  (window.COMMANDS ||= []).push({ name: 'Slot machine', hint: 'Three reels: character, place and style', keys: 'slots random lever spin idea', run: () => { show('create'); $('#surpriseMore').click(); } });
   (window.COMMANDS ||= []).push({ name: 'Surprise me', hint: 'A random pose, outfit, place and mood', keys: 'random idea prompt', run: () => { show('create'); press(); } });
 }

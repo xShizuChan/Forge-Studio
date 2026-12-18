@@ -2,7 +2,8 @@
 // (#whyPop). The Syntax menu (#syntaxPop) inserts prompt syntax at the caret. The settings check (#checkNote) looks at the
 // form when Generate or + Queue is pressed and names the one or two things that usually spoil a picture, each with a fix.
 // A module loaded after app.js; uses its helpers ($, $$, esc, readForm, writeForm, placePop, toast, store, mode).
-// checkSettings() is pure (test.mjs).
+// checkSettings(), explainPicture() and whySlow() are pure (test.mjs).
+import { guessArch } from './pnginfo.js';
 
 // Model types whose CFG is really off: the prompt's strength is Shift (distilled CFG). Fast checkpoints: few steps, CFG 1–2.
 const DISTILLED = ['flux', 'krea', 'klein', 'zit'];
@@ -80,7 +81,7 @@ export const WHY = {
 
 // Looks at a form the way an experienced user would and names what usually spoils the picture. [{ id, msg, fix, label }],
 // worst first. arch: f.arch ('' = unknown type: only type-free rules). m: txt2img | img2img | inpaint | video.
-export function checkSettings(f, m = 'txt2img') {
+export function checkSettings(f, m = 'txt2img', all = false) {
   const out = [], a = f.arch || '', fast = FAST.test(f.checkpoint || ''), cfg = +f.cfg, steps = +f.steps, w = +f.width, h = +f.height;
   const add = (id, msg, fix, label) => out.push({ id, msg, fix, label });
   if (m === 'video') return out;
@@ -95,8 +96,51 @@ export function checkSettings(f, m = 'txt2img') {
   }
   if (f.hr && m === 'txt2img' && +f.hrDenoise > 0.7) add('hrdn', `Hires denoise ${f.hrDenoise} redraws the picture while enlarging it: the big version becomes a different picture. 0.3–0.5 keeps it.`, { hrDenoise: 0.45 }, 'Set it to 0.45');
   if (+f.clipSkip > 2) add('clip', `Clip skip ${f.clipSkip}: 2 is what anime SDXL models want, 1 everything else. Higher throws away most of what the prompt says.`, { clipSkip: 2 }, 'Set Clip skip to 2');
-  return out.slice(0, 2);
+  return all ? out : out.slice(0, 2);
 }
+// "Why it looks this way": plain words about a picture's own stored settings. r: what infotextToForm returns. [{ warn, msg }], the
+// warnings first, six at most. model: the checkpoint the gallery knows, for a picture whose text does not name one. draft: made as a draft.
+export function explainPicture(r, m = 'txt2img', { draft = false, model = '' } = {}) {
+  if (m === 'video') return [];
+  if (!r || r.empty) return [{ warn: false, msg: 'This picture has no settings stored, so there is nothing to explain. Screenshots, edited pictures and many downloads lose them.' }];
+  const f = r.form, name = f.checkpoint || r.checkpoint?.name || model, arch = f.arch || guessArch(name), loras = r.loras || [];
+  const found = checkSettings({ ...f, arch, checkpoint: name }, m, true), warn = found.map(x => x.msg), facts = [], denoise = +f.i2iDenoise;
+  for (const l of loras) if (l.weight > 1.2) warn.push(`LoRA ${l.name} is at ${l.weight}: above 1.2 a LoRA starts to burn colors and bend shapes.`);
+  if (loras.length >= 4) warn.push(`${loras.length} LoRAs pull at once: styles blend and small details get muddy.`);
+  if (m !== 'txt2img' && denoise > 0.75) warn.push(`Made from another picture at denoise ${denoise}: above 0.75 very little of the start picture is left.`);
+  if (!found.length && Number.isFinite(+f.steps) && Number.isFinite(+f.cfg) && f.steps !== '' && f.cfg !== '') facts.push(`${f.steps} steps at CFG ${f.cfg}${f.sampler ? ` with ${f.sampler}` : ''}: inside the usual range, so the settings are not what shapes this picture. The prompt and the seed are.`);
+  if (f.hr) facts.push(`Hires fix made it ${f.hrMode === 'size' ? `${f.hrResizeX}×${f.hrResizeY}` : `×${f.hrScale}`} bigger${Number.isFinite(+f.hrDenoise) && f.hrDenoise !== '' ? ` at denoise ${f.hrDenoise}` : ''}: that second pass is where the fine detail comes from.`);
+  if (f.ad) facts.push('ADetailer redrew a part of it after the picture was done (usually the face or the hands), so that part is sharper.');
+  if (/(^| )a$|ancestral|sde/i.test(f.sampler || '')) facts.push(`${f.sampler} adds fresh noise at every step: softer, and a different picture when the step count changes.`);
+  if (m !== 'txt2img' && denoise < 0.3) facts.push(`Made from another picture at denoise ${denoise}: it stays very close to its start picture.`);
+  if (draft) facts.push('This is a draft: made without Hires fix and ADetailer, so it is softer than the finished one.');
+  if (!arch) facts.push("Studio can't tell this picture's model type, so only the general checks were made.");
+  return [...warn.map(msg => ({ warn: true, msg })), ...facts.map(msg => ({ warn: false, msg }))].slice(0, 6);
+}
+
+// "Why was it slow?": now and each of past are { secs, w, h, steps, hr, ad, batch, ckpt }; past: earlier pictures of the same checkpoint,
+// oldest first. ctx: { prevCkpt (the picture before used this checkpoint?), gpu (the card's memory in use, 0 to 1, 0 = unknown) }.
+// null unless it took at least twice the usual time and at least 10 s more; else { secs, usual, times, reasons }.
+export function median(list) {
+  const s = list.map(Number).sort((a, b) => a - b), n = s.length;
+  return !n ? 0 : n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+}
+export function whySlow(now, past, ctx = {}) {
+  if (past.length < 2) return null;
+  const usual = median(past.map(p => p.secs));
+  if (now.secs < 2 * usual || now.secs - usual < 10) return null;
+  const fewer = k => past.filter(p => p[k]).length < past.length / 2, reasons = [];
+  if (ctx.prevCkpt && ctx.prevCkpt !== now.ckpt) reasons.push('Forge had to load this checkpoint first: the picture before used another one.');
+  if (now.hr && fewer('hr')) reasons.push('Hires fix was on: the picture is drawn a second time, bigger.');
+  if (now.ad && fewer('ad')) reasons.push('ADetailer was on: it redraws faces or hands after the picture is done.');
+  if (now.w * now.h >= 1.3 * median(past.map(p => p.w * p.h))) reasons.push('It is bigger than your usual pictures.');
+  if (now.steps >= 1.3 * median(past.map(p => p.steps))) reasons.push('It used more steps than usual.');
+  if (now.batch > median(past.map(p => p.batch))) reasons.push(`It was a batch of ${now.batch} pictures made together.`);
+  if (ctx.gpu >= 0.92) reasons.push("The graphics card's memory was almost full, so Forge had to work in small pieces. Closing other programs that use the card helps.");
+  if (!reasons.length) reasons.push('Nothing in your settings explains it: another program may have been using the graphics card, or Forge was still loading the model.');
+  return { secs: now.secs, usual, times: Math.round(now.secs / usual), reasons };
+}
+
 // The same shape at a new shorter side, in multiples of 64.
 function size(w, h, short) { const k = short / Math.min(w, h), r = v => Math.round(v * k / 64) * 64; return { width: r(w), height: r(h) }; }
 const sizeText = (w, h, s) => { const z = size(w, h, s); return `${z.width}×${z.height}`; };
@@ -105,6 +149,17 @@ if (globalThis.document) setup();
 
 function setup() {
   window.RECOMMENDED = RECOMMENDED; window.recommendFor = recommendFor; // app.js: Recommended settings, type defaults
+  // ---------- Why it looks this way: a fold in the open picture (#lbWhy), and a section of PNG Info ----------
+  const items = list => list.map(x => `<li${x.warn ? ' class="warn"' : ''}>${esc(x.msg)}</li>`).join('');
+  window.Explain = {
+    html: (r, m, extra) => items(explainPicture(r, m, extra)),
+    picture(h) { // the fold is only there for a picture that carries its settings
+      const r = !isVid(h) && h.infotext && window.PngInfo?.formOf(h.infotext), list = r ? explainPicture(r, h.mode || 'txt2img', { draft: !!h.draft, model: h.model || '' }) : [];
+      $('#lbWhy').hidden = !list.length; if (list.length) $('#lbWhyList').innerHTML = items(list);
+    },
+  };
+  (window.COMMANDS ||= []).push({ name: 'Why does this picture look this way?', hint: 'Plain words about its own settings', keys: 'explain settings cfg steps',
+    run: () => { if (!shown) return toast('Make or open a picture first'); openLb(shown, D.history); const f = $('#lbWhy'); if (!f.hidden) f.open = true; } });
   const pop = $('#whyPop'), SEL = k => WHY[k].sel || `[data-k="${k}"]`;
   // ---------- the "?" buttons ----------
   for (const k of Object.keys(WHY)) {
@@ -172,5 +227,24 @@ function setup() {
     if (b.dataset.fix) { const x = note.found.find(x => x.id === b.dataset.fix); window.Undo?.mark('Settings check'); writeForm(x.fix); toast(`${x.label} ✓ for the next picture`); }
     if (b.dataset.mute) { const m = muted(); m.add(b.dataset.mute); store.set('checkMute', JSON.stringify([...m])); }
     b.closest('.checkrow').remove(); if (!note.querySelector('.checkrow')) note.hidden = true;
+  };
+
+  // ---------- Why was it slow?: a row in the same note, after a picture that took much longer than usual ----------
+  // store 'usual': { [checkpoint]: the last 8 timed pictures }, 20 checkpoints at most. Memory only while incognito (store).
+  let prevCkpt = '';
+  window.Explain.timed = (job, entries) => {
+    const f = job.form, en = entries[0];
+    if (job.kind !== 'gen' || job.body.mode !== 'txt2img' || job.set || job.body.from || job.body.draft || !f || f.script || entries.length > (+f.batch || 1) || !en || isVid(en) || !(en.secs > 0)) return; // sets, fixes, drafts and scripts (X/Y/Z, prompt matrix: many pictures per job) are not "usual"
+    const ck = f.checkpoint || '', sample = { secs: en.secs, w: f.width, h: f.height, steps: f.steps, hr: !!f.hr, ad: !!f.ad, batch: +f.batch || 1, ckpt: ck };
+    let all = {}; try { all = JSON.parse(store.get('usual') || '{}'); } catch {}
+    const past = all[ck] || [], slow = whySlow(sample, past, { prevCkpt, gpu: window.gpuPeak?.() || 0 });
+    prevCkpt = ck; delete all[ck]; all[ck] = [...past, sample].slice(-8);
+    for (const k of Object.keys(all).slice(0, -20)) delete all[k]; // the one written longest ago goes
+    store.set('usual', JSON.stringify(all));
+    if (!slow || !on() || muted().has('slow')) return;
+    if (note.hidden) note.innerHTML = ''; // the rows left in it are stale
+    note.querySelector('[data-slow]')?.remove();
+    note.insertAdjacentHTML('beforeend', `<div class="checkrow" data-slow><span>This picture took ${dur(slow.secs * 1000)}, about ${slow.times} times longer than usual (${dur(slow.usual * 1000)}). ${slow.reasons.map(esc).join(' ')}</span><span class="row tight"><button class="mini" data-ok>OK</button><button class="mini" data-mute="slow" title="Don't mention slow pictures again">Don't tell me</button></span></div>`);
+    note.hidden = false;
   };
 }

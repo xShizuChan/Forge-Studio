@@ -1589,15 +1589,17 @@ const MORE_NAMES = { cute: 'Cuter', dark: 'Darker', detail: 'More detailed', zoo
 function makeMore(h, kind) {
   if (!canVary(h)) return;
   if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
-  const r = window.PngInfo.formOf(h.infotext || ''), f = { ...readForm(), ...r.form };
+  const r = window.PngInfo.formOf(h.infotext || ''), own = { ...r.form, ...(!r.form.checkpoint && h.model && { checkpoint: h.model }) }, f = { ...readForm(), ...own }; // as fix()
   const seed = typeof r.form.seed === 'number' && r.form.seed >= 0 ? r.form.seed : +h.seed;
   if (!(seed >= 0)) return toast('This picture has no seed stored, so it cannot be made again the same way', 'bad');
   const m = window.PromptTools.more(h.prompt || '', kind, f); if (!m) return;
   if (!m.added) return toast('This picture already asks for that as strongly as Studio can. Change the prompt yourself to go further.');
-  const job = withMode('txt2img', () => snapshot({ ...r.form, prompt: m.prompt, negative: h.negative ?? '', seed, subseed: -1, subseedStrength: 0, styles: [], batch: 1, script: '', cn: false, fc: false, ld: false }, 1));
+  const job = withMode('txt2img', () => snapshot({ ...own, prompt: m.prompt, negative: h.negative ?? '', seed, subseed: r.form.subseed ?? -1, subseedStrength: r.form.subseedStrength ?? 0,
+    styles: [], batch: 1, script: '', cn: false, fc: false, ld: false }, 1)); // the variation seed too, as finishJob(): one of 4 variations stays that one
   if (!job) return;
   job.body.priv = incog || !!h.incog; // as variations()
-  Object.assign(job, { thumb: stillUrl(h), label: `${MORE_NAMES[kind]} · ${m.prompt.slice(0, 60)}` });
+  if (h.draft) job.body.draft = h.draft; // a draft's redraw is a draft too, so Finish works on it
+  Object.assign(job, { thumb: stillUrl(h), label: `${h.draft ? 'Draft · ' : ''}${MORE_NAMES[kind]} · ${m.prompt.slice(0, 60)}` });
   start(job);
   toast([`${MORE_NAMES[kind]}: added "${m.added}", same seed`, ...r.notes].join('. '), r.notes.length ? 'bad' : '');
 }

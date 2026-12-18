@@ -684,6 +684,9 @@ img.cut, .thumb.cut img { background: repeating-conic-gradient(#cfcfcf 0 25%, #f
 .checks { display: flex; flex-direction: column; gap: 2px; max-height: 150px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; background: var(--field); scrollbar-width: thin; }
 .checks label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .checks .hint { margin-left: auto; }
+.checks .cklabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.checks .also { margin-left: auto; flex: none; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 999px; background: var(--chip, var(--line)); color: var(--muted); cursor: help; }
+.checks .also + .hint { margin-left: 6px; }
 .checks .checkhead { font: 600 12px/1.3 var(--ui); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 8px 0 2px; }
 .checks .checkhead:first-child { margin-top: 2px; }
 

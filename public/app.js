@@ -399,10 +399,11 @@ function drawModelLists(f = readForm()) {
   fillGrouped($('#hrCheckpoint'), ckpts, f.hrCheckpoint, [['Use same checkpoint', 'Same as main']]);
   fillGrouped($('#refinerCheckpoint'), ckpts, f.refinerCheckpoint, [['', 'Choose…']]);
   const mods = lists.modules.map(m => { const cat = modelCat(m.filename), fits = !cat.tag && cat.cands?.length > 1 && cat.cands.join() !== 'xl,sd' ? cat.cands : [cat.arch]; // one file can fit several types (Flux's VAE: Flux, Z-Image, Lumina); SDXL and SD 1.5 VAEs only look alike
-    return { value: m.model_name, label: m.model_name.replace(/\.[^.]+$/, ''), fits, tag: (/[\\/]VAE[\\/]/i.test(m.filename) ? 'VAE' : 'TE') + (fits.length > 1 ? ' · ' + fits.map(archLabel).join(' & ') : ''), cat }; });
+    return { value: m.model_name, label: m.model_name.replace(/\.[^.]+$/, ''), fits, tag: /[\\/]VAE[\\/]/i.test(m.filename) ? 'VAE' : 'TE', cat }; });
   const tickList = (el, items, want = []) => {
     el.innerHTML = catGroups(items, c => catHead({ arch: c.arch })).map(([h, list]) => `<span class="checkhead">${esc(h)}</span>` +
-      list.map(it => `<label><input type="checkbox" value="${esc(it.value)}"${want.includes(it.value) ? ' checked' : ''}> ${esc(it.label)} <span class="hint">${esc(it.tag)}</span></label>`).join('')).join('');
+      list.map(it => { const also = (it.fits || []).filter(a => a !== it.cat.arch).map(archLabel); // the other types it works with: a small +N, named on hover
+      return `<label><input type="checkbox" value="${esc(it.value)}"${want.includes(it.value) ? ' checked' : ''}> <span class="cklabel" title="${esc(it.label)}">${esc(it.label)}</span>${also.length ? `<span class="also" title="Also works with ${esc(also.join(', '))}">+${also.length}</span>` : ''}<span class="hint">${it.tag}</span></label>`; }).join('')).join('');
     if (!items.length) el.want = want;
   };
   const want = f.modules || [];

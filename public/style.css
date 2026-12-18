@@ -1673,6 +1673,30 @@ input.dsmax { width: 90px; flex: none; }
   .fl-box.panel > * { pointer-events: auto; }
   .fl-name { position: absolute; top: -11px; left: 50%; translate: -50% 0; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     padding: 2px 10px; border-radius: 99px; border: 1px solid var(--accent); background: var(--soft); color: var(--accent-ink); font-size: 12px; font-weight: 600; line-height: 16px; cursor: grab; }
+  /* edges: a strip on each side that resizes; a short bar shows on hover */
+  .fl-box > [data-e] { position: absolute; }
+  .fl-box > [data-e="l"], .fl-box > [data-e="r"] { top: 14px; bottom: 14px; width: 12px; cursor: ew-resize; }
+  .fl-box > [data-e="t"], .fl-box > [data-e="b"] { left: 14px; right: 14px; height: 12px; cursor: ns-resize; }
+  .fl-box > [data-e="l"] { left: -7px; } .fl-box > [data-e="r"] { right: -7px; } .fl-box > [data-e="t"] { top: -7px; } .fl-box > [data-e="b"] { bottom: -7px; }
+  .fl-box > [data-e]::after { content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 4px; height: min(40px, 60%); border-radius: 99px; background: var(--accent); opacity: 0; transition: opacity .12s; }
+  .fl-box > :is([data-e="t"], [data-e="b"])::after { width: min(40px, 60%); height: 4px; }
+  .fl-box > [data-e]:hover::after, .fl-box:focus-visible > [data-e]::after, .fl-box.fl-drag > [data-e]::after { opacity: 1; }
+  .fl-box > .fl-name { z-index: 1; }
+  @media (pointer: coarse) {
+    .fl-box > [data-e="l"], .fl-box > [data-e="r"] { width: 24px; } .fl-box > [data-e="t"], .fl-box > [data-e="b"] { height: 24px; }
+    .fl-box > [data-e="l"] { left: -13px; } .fl-box > [data-e="r"] { right: -13px; } .fl-box > [data-e="t"] { top: -13px; } .fl-box > [data-e="b"] { bottom: -13px; }
+  }
+  /* while dragging: the block above the rest, the ghost where it lands, faded blocks that would move, guide lines */
+  :root[data-fl-drag], :root[data-fl-drag] * { cursor: grabbing !important; user-select: none; }
+  :root[data-free] #create > .fl-ghost:not([hidden]) { display: block; align-self: stretch; z-index: 3; pointer-events: none; border-radius: 16px;
+    border: 2px solid var(--accent); background: color-mix(in oklch, var(--accent) 16%, transparent); }
+  :root[data-free] #create > .fl-ghost + .fl-ghost { border-style: dashed; background: color-mix(in oklch, var(--accent) 9%, transparent); }
+  :root[data-free] #create :is(.modebar, .initcard, .promptcard, .preview, .dock, .right, .left, .fl-box).fl-drag { z-index: 4; will-change: transform; }
+  :root[data-free] #create :is(.modebar, .initcard, .promptcard, .preview, .dock, .right, .left).fl-drag { box-shadow: var(--pop); opacity: .94; }
+  :root[data-free] #create .fl-push { opacity: .45; transition: opacity .12s; }
+  :root[data-free] #create > .fl-guide:not([hidden]) { display: block; position: absolute; z-index: 4; pointer-events: none; background: var(--accent); }
+  #create > .fl-guide.x { left: 0; top: 0; bottom: 0; width: 1px; }
+  #create > .fl-guide.y { left: 0; right: 0; top: 0; height: 1px; }
 }
 @media (min-width: 1380px) {
   :root[data-free] #create > .left { grid-column: var(--fx) / span var(--fw); grid-row: var(--fy) / span var(--fh); margin: 8px; min-width: 0; position: relative; top: auto; align-self: start;

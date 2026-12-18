@@ -144,9 +144,10 @@ function setup() {
   const html = document.documentElement, nav = $('header nav'), grid = $('#create');
   const el = id => document.querySelector(BLOCKS[id]), box = id => grid.querySelector(`.fl-box[data-fl="${id}"]`);
   const save = () => store.set('arrange', JSON.stringify(A));
+  const vars = (e, r) => { const s = e.style; s.setProperty('--fx', r[0] + 1); s.setProperty('--fy', r[1] + 1); s.setProperty('--fw', r[2]); s.setProperty('--fh', r[3]); };   // a place on the grid (CSS lines start at 1)
   const on = () => html.hasAttribute('data-arrange');
   // a box over each block while arranging: it takes the pointer and the keys. Library, settings and modes let clicks through (sections, tabs)
-  grid.insertAdjacentHTML('beforeend', IDS.map(id => `<button type="button" class="fl-box${['library', 'settings', 'modes'].includes(id) ? ' panel' : ''}" data-fl="${id}" hidden aria-label="Move ${NAMES[id]}. Arrow keys move it, Shift and the arrow keys resize it."><span class="fl-name">${NAMES[id]}</span></button>`).join('') +
+  grid.insertAdjacentHTML('beforeend', IDS.map(id => `<button type="button" class="fl-box${['library', 'settings', 'modes'].includes(id) ? ' panel' : ''}" data-fl="${id}" hidden aria-label="Move ${NAMES[id]}. Arrow keys move it, Shift and the arrow keys resize it."><span class="fl-name">${NAMES[id]}</span>${[...'lr', ...AUTO.includes(id) ? '' : 'tb'].map(e => `<span data-e="${e}"></span>`).join('')}</button>`).join('') +
     '<div class="fl-ghost" hidden></div><div class="fl-ghost" hidden></div><div class="fl-guide x" hidden></div><div class="fl-guide y" hidden></div><div class="fl-probe"></div>');
   const width = () => $('main').clientWidth - 24;   // #create's width in a free layout (its -8 px margins)
   const opts = () => ({ W: WIDE.matches ? width() + (PINNED.matches ? 0 : 280) : 1600, H: $('.fl-probe').offsetHeight || 860, modesPx: el('modes').offsetHeight || 38, dockPx: el('generate').offsetHeight || 100 });
@@ -180,8 +181,7 @@ function setup() {
     if (!free) return;
     for (const id of IDS) {
       const r = lay[id], b = box(id); b.hidden = !r; if (!r) continue;
-      for (const e of [el(id), b]) { const s = e.style; s.setProperty('--fx', r[0] + 1); s.setProperty('--fy', r[1] + 1); s.setProperty('--fw', r[2]); s.setProperty('--fh', r[3]); }
-      el(id).style.setProperty('--fl-min', MIN[id][1] + 'px');
+      vars(el(id), r); vars(b, r); el(id).style.setProperty('--fl-min', MIN[id][1] + 'px');
     }
     box('library').firstChild.textContent = libOff ? 'Library (hidden)' : 'Library';
     grid.style.setProperty('--fl-n', bottom(lay));
@@ -202,11 +202,12 @@ function setup() {
     });
   }
   // a change of the layout on screen: saved for this mode (it stops following another), then shown. Nothing changed = nothing saved
-  function commit(lay) {
-    if (JSON.stringify(lay) === JSON.stringify(cur.lay)) return false;
+  function keep(lay) {
+    if (!lay || JSON.stringify(lay) === JSON.stringify(cur.lay)) return false;
     if (A.lays) delete A.lays[cur.key];
-    (A.lays ||= {})[cur.key] = lay; save(); flip(place); return true;   // re-added last: the newest layout is the last key
+    (A.lays ||= {})[cur.key] = lay; save(); return true;   // re-added last: the newest layout is the last key
   }
+  const commit = lay => keep(lay) && (flip(place), true);
   // grid units in px now, and the minimum sizes in units (whole grid steps while snap is on)
   function units() {
     const x = grid.getBoundingClientRect().width / NX, y = $('.fl-probe').offsetHeight / NY, up = v => A.snap ? Math.ceil(v / STEP) * STEP : v;
@@ -214,8 +215,8 @@ function setup() {
   }
   const say = id => { const r = cur.lay[id]; $('#arrangeLive').textContent = `${NAMES[id]}: column ${Math.round(r[0] / STEP) + 1}, row ${Math.round(r[1] / STEP) + 1}, ${Math.round(r[2] / STEP)} wide, ${Math.round(r[3] / STEP)} tall`; };
   applyOrder(); place();
-  let raf = 0; addEventListener('resize', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(place); });
-  new MutationObserver(() => place()).observe(html, { attributes: true, attributeFilter: ['data-mode', 'data-vmode', 'data-lib'] });
+  let raf = 0; addEventListener('resize', () => { finish(null); cancelAnimationFrame(raf); raf = requestAnimationFrame(place); });   // a resize or a mode change drops a drag
+  new MutationObserver(() => { finish(null); place(); }).observe(html, { attributes: true, attributeFilter: ['data-mode', 'data-vmode', 'data-lib'] });
 
   // ---------- keyboard: a focused box moves by the arrow keys (one grid step, or one unit with snap off); Shift + arrows resize it ----------
   const step = (v, d) => A.snap ? snapTo(v + d * STEP, STEP) : v + d;   // with snap on, a block off the grid lands back on it
@@ -229,9 +230,74 @@ function setup() {
     if (lay && commit(lay)) say(id);
   });
 
+  // ---------- pointer: drag a box to move its block, an edge to resize it. Nothing reflows while dragging: the block follows the pointer
+  // (transform), a ghost shows where it will land and the blocks that would move fade. One layout on drop, then the settle ----------
+  const [ghost, ghost2] = grid.querySelectorAll('.fl-ghost'), [lineX, lineY] = grid.querySelectorAll('.fl-guide');
+  let D = null;   // the drag in progress
+  grid.addEventListener('pointerdown', e => {
+    const b = e.target.closest('.fl-box'); if (!b || e.button || D || !cur.free) return;
+    const edge = e.target.closest('[data-e]')?.dataset.e, id = b.dataset.fl;
+    e.preventDefault(); b.focus({ preventScroll: true });
+    for (const a of anims.values()) a.cancel(); anims.clear();
+    let cap = true; try { b.setPointerCapture(e.pointerId); } catch { cap = false; }   // made-up events (checks) have no capture
+    const g = grid.getBoundingClientRect(), area = el => { const r = el.getBoundingClientRect(); return { l: r.left - g.left - 8, t: r.top - g.top - 8, r: r.right - g.left + 8, b: r.bottom - g.top + 8 }; };
+    D = { id, edge, b, blk: el(id), cap, g, u: units(), start: cur.lay, R: area(b), x0: e.clientX, y0: e.clientY, px: e.clientX, py: e.clientY, sy: scrollY, top: $('header').getBoundingClientRect().bottom,
+      others: [{ l: 0, t: 0, r: g.width, b: 0, u: [0, 0, NX, 0] }, ...IDS.filter(k => k !== id && cur.lay[k]).map(k => ({ ...area(box(k)), u: cur.lay[k] }))], last: '', lay: cur.lay, raf: 0 };
+    html.toggleAttribute('data-fl-drag', true); b.classList.add('fl-drag'); if (!edge) D.blk.classList.add('fl-drag');
+    for (const [t, f] of [['pointermove', track], ['pointerup', up], ['pointercancel', cancel], ['lostpointercapture', lost]]) b.addEventListener(t, f);
+  });
+  function track(e) { if (!D) return; D.px = e.clientX; D.py = e.clientY; D.raf ||= requestAnimationFrame(frame); }
+  function up(e) { if (!D) return; track(e); cancelAnimationFrame(D.raf); frame(); finish(D.lay); }
+  function cancel() { finish(null); }
+  function lost() { if (D?.cap) finish(null); }   // capture taken away without a pointerup
+  function frame() {   // one per frame at most; measures nothing
+    const d = D; if (!d) return; d.raf = 0;
+    const { u, id, start, R } = d, r = start[id], s = scrollY - d.sy, dx = d.px - d.x0, dy = d.py - d.y0 + s;
+    let lay, swap = null, gx = null, gy = null, tx = dx, ty = dy;
+    if (!d.edge) {
+      let x = r[0] + dx / u.x, y = r[1] + dy / u.y;
+      if (A.snap) { x = snapTo(x, STEP); y = snapTo(y, STEP); }
+      else {   // smart guides: a line shows and the block is pulled when an edge or the middle lines up with another block's
+        const m = guide({ l: R.l + dx, r: R.r + dx, t: R.t + dy, b: R.b + dy }, d.others);
+        if ((gx = m.x)) { x = { l: gx.u, r: gx.u - r[2], c: gx.u - r[2] / 2 }[gx.edge]; tx += gx.d; }
+        if ((gy = m.y)) { y = { t: gy.u, b: gy.u - r[3], c: gy.u - r[3] / 2 }[gy.edge]; ty += gy.d; }
+      }
+      ({ swap, layout: lay } = move(start, id, Math.round(x), Math.round(y), [(d.px - d.g.left) / u.x, (d.py - d.g.top + s) / u.y], u.min, u.ratio));
+      d.blk.style.transform = d.b.style.transform = `translate(${tx}px, ${ty}px)`;
+    } else {
+      const across = 'lr'.includes(d.edge), was = { l: r[0], r: r[0] + r[2], t: r[1], b: r[1] + r[3] }[d.edge];
+      let line = was + (across ? dx / u.x : dy / u.y);
+      if (A.snap) line = snapTo(line, STEP);
+      else { const m = guide({ ...R, [d.edge]: R[d.edge] + (across ? dx : dy) }, d.others, d.edge)[across ? 'x' : 'y']; if (m) { line = m.u; if (across) gx = m; else gy = m; } }
+      lay = resize(start, id, d.edge, line, u.min);
+    }
+    const key = JSON.stringify(lay);
+    if (key !== d.last) {   // the landing place changed: ghost, swap partner, the blocks that would move
+      const g0 = ghost.hidden ? null : ghost.getBoundingClientRect();
+      d.last = key; d.lay = lay; ghost.hidden = false; vars(ghost, lay[id]);
+      ghost2.hidden = !swap; if (swap) vars(ghost2, lay[swap]);
+      for (const k of IDS) if (k !== id) { const moved = !!start[k] && JSON.stringify(lay[k]) !== JSON.stringify(start[k]); el(k).classList.toggle('fl-push', moved); box(k).classList.toggle('fl-push', moved); }
+      if (g0 && !still.matches) { const g1 = ghost.getBoundingClientRect(); ghost.animate([{ transform: `translate(${g0.left - g1.left}px, ${g0.top - g1.top}px)` }, { transform: 'none' }], { duration: 90, easing: 'ease-out' }); }
+    }
+    lineX.hidden = !gx; if (gx) lineX.style.translate = `${gx.at + (gx.edge === 'l' ? 8 : gx.edge === 'r' ? -8 : 0)}px 0`;
+    lineY.hidden = !gy; if (gy) lineY.style.translate = `0 ${gy.at + (gy.edge === 't' ? 8 : gy.edge === 'b' ? -8 : 0)}px`;
+    const edgeY = d.py < d.top + 48 ? -1 : d.py > innerHeight - 48 ? 1 : 0;   // near the top or the bottom of the window: the page scrolls
+    if (edgeY) { scrollBy(0, edgeY * 12); d.raf = requestAnimationFrame(frame); }
+  }
+  function finish(lay) {   // the drag ends: the block settles where the ghost was (or slides back), and the layout is saved if it changed
+    const d = D; if (!d) return; D = null; cancelAnimationFrame(d.raf);
+    for (const [t, f] of [['pointermove', track], ['pointerup', up], ['pointercancel', cancel], ['lostpointercapture', lost]]) d.b.removeEventListener(t, f);
+    flip(() => {
+      for (const k of IDS) { for (const e of [el(k), box(k)]) e.classList.remove('fl-drag', 'fl-push'); }
+      d.blk.style.transform = d.b.style.transform = ''; ghost.hidden = ghost2.hidden = lineX.hidden = lineY.hidden = true; html.removeAttribute('data-fl-drag');
+      if (keep(lay)) say(d.id);
+      place();
+    });
+  }
+
   // ---------- the switch ----------
   function set(v) {
-    if (v) show('create');
+    if (v && !grid.classList.contains('on')) show('create');   // show() also puts back the tab's old scroll position
     flip(() => {
       html.toggleAttribute('data-arrange', v); $('#arrangeBtn').setAttribute('aria-pressed', v); $('#arrangeBar').hidden = !v;
       html.style.setProperty('--head-h', $('header').offsetHeight + 'px');   // the bar changes the header's height: measured now, not a frame later (app.js keeps it up to date)
@@ -246,6 +312,7 @@ function setup() {
   $('#arrangeSnap').checked = A.snap;
   $('#arrangeSnap').onchange = e => { A.snap = e.target.checked; save(); place(); };
   $('#arrangeReset').onclick = () => { A = { ...migrate(null), snap: A.snap }; tmp = {}; save(); flip(() => { applyOrder(); place(); }); toast('Layout back to how it came'); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && D) { e.preventDefault(); e.stopImmediatePropagation(); finish(null); } }, true);   // Esc drops a drag first
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && on() && !$('dialog[open]')) set(false); });
   // a section's title can't be clicked open or shut while being arranged (that click would be a drag's start)
   document.addEventListener('click', e => { if (on() && e.target.closest('.right > [data-sec] > summary')) e.preventDefault(); }, true);

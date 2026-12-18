@@ -2180,3 +2180,20 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   }
   console.log('batch 7 ok');
 }
+
+// ---- Phase 2 of the 18 Dec batch: Make it…, Everyday ideas, Fix a spot ----
+{
+  { // Make it…: two strengths per kind, then nothing more; Zoomed out takes the close-up words out
+    const { MORE, morePrompt } = await import('./public/prompttools.js');
+    for (const [k, v] of Object.entries(MORE)) { assert.equal(v.tags.length, 2, k); assert.equal(v.text.length, 2, k); }
+    const a = morePrompt('1girl, smile', 'cute', 'tags'); assert.ok(a.prompt.endsWith('cute, adorable, big eyes, blush')); assert.equal(a.level, 1); assert.equal(a.added, 'cute, adorable, big eyes, blush');
+    const b = morePrompt(a.prompt, 'cute', 'tags'); assert.ok(b.prompt.endsWith('chibi, very cute, sparkling eyes')); assert.equal(b.level, 2); assert.ok(b.prompt.startsWith('1girl, smile, cute'));
+    const c = morePrompt(b.prompt, 'cute', 'tags'); assert.equal(c.added, ''); assert.equal(c.prompt, b.prompt); assert.equal(c.level, 2);
+    const z = morePrompt('1girl, close-up, upper body, smile', 'zoomout', 'tags').prompt; assert.ok(z.includes('full body')); assert.ok(!/close-up|upper body/.test(z)); assert.ok(z.startsWith('1girl, smile'));
+    assert.ok(morePrompt('a girl smiling.', 'dark', 'text').prompt.endsWith('in dim and moody light with deep shadows'));
+    assert.equal(morePrompt('1girl, ', 'detail', 'tags').prompt, '1girl, highly detailed, intricate details, detailed background', 'trailing comma');
+    assert.equal(morePrompt('', 'cute', 'tags').prompt, 'cute, adorable, big eyes, blush');
+    assert.equal(morePrompt('1girl', 'nope', 'tags'), null);
+  }
+  console.log('batch 8 ok');
+}

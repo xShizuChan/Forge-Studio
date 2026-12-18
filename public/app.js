@@ -1583,6 +1583,24 @@ async function vary(h, kind) {
   start(job);
   if (notes.length) toast(notes.join('. '), 'bad');
 }
+// Make it… (Vary menu): the picture made again in Text → Image with its own settings and seed, a few words added to its prompt
+// (prompttools.js morePrompt). The form on screen is not changed.
+const MORE_NAMES = { cute: 'Cuter', dark: 'Darker', detail: 'More detailed', zoomout: 'Zoomed out' };
+function makeMore(h, kind) {
+  if (!canVary(h)) return;
+  if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
+  const r = window.PngInfo.formOf(h.infotext || ''), f = { ...readForm(), ...r.form };
+  const seed = typeof r.form.seed === 'number' && r.form.seed >= 0 ? r.form.seed : +h.seed;
+  if (!(seed >= 0)) return toast('This picture has no seed stored, so it cannot be made again the same way', 'bad');
+  const m = window.PromptTools.more(h.prompt || '', kind, f); if (!m) return;
+  if (!m.added) return toast('This picture already asks for that as strongly as Studio can. Change the prompt yourself to go further.');
+  const job = withMode('txt2img', () => snapshot({ ...r.form, prompt: m.prompt, negative: h.negative ?? '', seed, subseed: -1, subseedStrength: 0, styles: [], batch: 1, script: '', cn: false, fc: false, ld: false }, 1));
+  if (!job) return;
+  job.body.priv = incog || !!h.incog; // as variations()
+  Object.assign(job, { thumb: stillUrl(h), label: `${MORE_NAMES[kind]} · ${m.prompt.slice(0, 60)}` });
+  start(job);
+  toast([`${MORE_NAMES[kind]}: added "${m.added}", same seed`, ...r.notes].join('. '), r.notes.length ? 'bad' : '');
+}
 // Fix face / hands: ADetailer on the picture as it is (its "Skip img2img": nothing else is redrawn), with the ADetailer tab's settings
 // from the form and the picture's own settings and prompt, a new seed each press. A new picture (server.mjs generate: from); the source stays.
 async function fix(h, what, then) {
@@ -1752,7 +1770,7 @@ function drawPreview() {
   if (isVid(en) && vid.dataset.file !== en.file) { vid.dataset.file = en.file; vid.poster = stillUrl(en); vid.src = imgUrl(en.file, en.time); }
   img.classList.toggle('cut', !!en?.cutout); img.hidden = isVid(en); vid.hidden = !isVid(en); if (!isVid(en) && vid.dataset.file) { vid.dataset.file = ''; vid.removeAttribute('src'); vid.load(); }
   $('#previewBadge').hidden = !uns && !en?.incog && !en?.draft; $('#previewBadge').textContent = [en?.draft && 'Draft', en?.incog ? 'Incognito' : uns && 'Unsaved'].filter(Boolean).join(' · '); $('#previewBadge').classList.toggle('incog', !!en?.incog);
-  $('#pvSave').hidden = !uns; $('#pvFull').hidden = !en; $('#pvSend').hidden = !en; $('#pvVaryRow').hidden = $('#pvFixRow').hidden = !canRedo(en); $('#pvVary').hidden = !canVary(en); $('#pvFinish').hidden = !canFinish(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en); $('#pvSend [data-send="expand"]').hidden = isVid(en); upLabel();
+  $('#pvSave').hidden = !uns; $('#pvFull').hidden = !en; $('#pvSend').hidden = !en; $('#pvVaryRow').hidden = $('#pvFixRow').hidden = !canRedo(en); $('#pvVary').hidden = !canVary(en); $('#pvMoreRow').hidden = !canVary(en); $('#pvFinish').hidden = !canFinish(en); $('#pvUp').hidden = !canUpscale(en); $('#pvSend [data-send="chain"]').hidden = !isVid(en); $('#pvSend [data-send="expand"]').hidden = isVid(en); upLabel();
   $('#pvSaveAll').hidden = n < (uns ? 2 : 1); $('#pvSaveAll').textContent = `Save all unsaved (${n})`;
   const ng = unsaved().filter(h => !isVid(h)).length; $('#pvGrid').hidden = ng < 2; $('#pvGrid').textContent = `Save as grid (${ng})`;
   $('#pvClearUnsaved').hidden = !n; $('#pvClearUnsaved').textContent = `Delete unsaved (${n})…`;
@@ -1827,6 +1845,16 @@ document.addEventListener('click', e => {
   if ($('#lightbox').open) $('#lightbox').close();
   fix(h, b.dataset.fix);
 });
+// Make it… under the preview and in an open image
+document.addEventListener('click', e => {
+  const b = e.target.closest('.libmenu [data-more]'); if (!b) return;
+  const h = b.closest('#lightbox') ? lbItems[lbIndex] : shown; if (!h) return;
+  if ($('#lightbox').open) $('#lightbox').close();
+  makeMore(h, b.dataset.more);
+});
+(window.COMMANDS ||= []).push({ name: 'Make this picture cuter, darker, more detailed or zoomed out', hint: 'Vary menu → Make it', keys: 'make it more cute dark detail zoom out same seed', run: () => {
+  show('create'); if (!canVary(shown)) return toast('Make a picture in Text → Image first');
+  requestAnimationFrame(() => { const b = $('#pvVaryRow .menubtn'); b.scrollIntoView({ block: 'center' }); b.click(); }); } }); // after show() puts the scroll back
 $('#pvSaveAll').onclick = saveAll;
 $('#previewImg').onclick = $('#previewVid').onclick = () => { if (shown) openLb(shown, D.history); };
 $('#previewImg').onerror = e => { e.target.removeAttribute('src'); $('#previewEmpty').hidden = false; };
@@ -2263,7 +2291,7 @@ function drawLb() {
       : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
   window.Video?.drawExports(h);
   $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);
-  $('#lbSave').hidden = !uns; $('#lbAll').classList.toggle('primary', !uns); $('#lbAll').classList.toggle('ghost', uns); $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); requestAnimationFrame(() => firstLook('lbFinish')); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); $('#lbWall').hidden = isVid(h) || !/Windows/.test(navigator.userAgent); upLabel();
+  $('#lbSave').hidden = !uns; $('#lbAll').classList.toggle('primary', !uns); $('#lbAll').classList.toggle('ghost', uns); $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbMoreRow').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); requestAnimationFrame(() => firstLook('lbFinish')); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); $('#lbWall').hidden = isVid(h) || !/Windows/.test(navigator.userAgent); upLabel();
   $('#lbUnsaved').textContent = !h.incog ? 'Not saved yet. It disappears when Studio closes.' : uns ? 'Incognito: not saved. Deleted when Studio closes.' : 'Incognito: the file stays in your folder; the gallery forgets it when Studio closes.';
   $('#lbPrompt').textContent = h.prompt; $('#lbInfo').textContent = h.infotext || h.prompt; window.Explain?.picture(h); window.Lapse?.draw(h);
   $('#lbFile').textContent = uns ? '' : (h.file === justSaved ? 'Saved ✓ ' : '') + fileName(h.file); $('#lbFile').title = uns ? '' : h.file;

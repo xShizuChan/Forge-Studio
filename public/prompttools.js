@@ -3,6 +3,29 @@
 // A module loaded after app.js; uses its helpers ($, esc, icon, store, lists, listed, forgeUp, remember, syncUI). The pure
 // functions touch no DOM (test.mjs).
 
+import { hasParts, removeParts, tidy, poseForm } from './poses.js';
+
+// ---------- Make it… (Vary menu): a few words added to a picture's prompt, a second press adds the stronger ones ----------
+// Two strengths per kind, as tags and as text. drop: words that fight the kind, taken out first.
+export const MORE = {
+  cute: { tags: ['cute, adorable, big eyes, blush', 'chibi, very cute, sparkling eyes'], text: ['cute and adorable, with big eyes and a soft blush', 'drawn in an extra cute chibi style with sparkling eyes'] },
+  dark: { tags: ['dark, dim lighting, deep shadows, moody', 'night, low key, dramatic shadows, dark atmosphere'], text: ['in dim and moody light with deep shadows', 'at night in a dark low-key scene with dramatic shadows'] },
+  detail: { tags: ['highly detailed, intricate details, detailed background', 'extremely detailed, fine textures, sharp focus'], text: ['highly detailed with intricate details and a detailed background', 'with extremely fine textures in sharp focus'] },
+  zoomout: { tags: ['full body, wide shot, zoomed out', 'very wide shot, far away, scenery'], text: ['shown from head to toe in a wide shot', 'seen from far away in a very wide shot of the whole scene'],
+    drop: 'close-up, portrait, upper body, cowboy shot, face focus, head shot, bust shot' },
+};
+// → { prompt, added (the words added, '' when the stronger ones are there already), level (1 or 2) }, or null for an unknown kind
+export function morePrompt(prompt, kind, style) {
+  const k = MORE[kind]; if (!k) return null;
+  const [one, two] = k[style === 'tags' ? 'tags' : 'text'];
+  let p = String(prompt || '');
+  if (hasParts(p, [two])) return { prompt: p, added: '', level: 2 };
+  const words = hasParts(p, [one]) ? two : one;
+  for (const w of (k.drop || '').split(',').map(s => s.trim()).filter(Boolean)) if (hasParts(p, [w])) p = removeParts(p, [w]);
+  p = p.replace(/[\s,]+$/, '');
+  return { prompt: tidy((p ? p + ', ' : '') + words), added: words, level: words === two ? 2 : 1 };
+}
+
 // ---------- LoRA tags ----------
 const LORA = /<lora:([^:>]+)(?::([^:>]*))?((?::[^>]*)?)>/gi;
 // [{ start, end, name, weight, rest }]: weight is undefined when the tag has none; rest keeps any further :parts untouched
@@ -215,7 +238,7 @@ function setup() {
   addEventListener('scroll', () => { if (at && isOpen()) place(); }, true);
   addEventListener('resize', () => { if (at && isOpen()) place(); });
 
-  window.PromptTools = { drawChips, findLoras, weightEdit, setLoraWeight };
+  window.PromptTools = { drawChips, findLoras, weightEdit, setLoraWeight, more: (prompt, kind, f) => morePrompt(prompt, kind, poseForm(f.arch, f.checkpoint)) };
   drawChips();
 }
 

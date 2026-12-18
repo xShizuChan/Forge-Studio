@@ -1688,6 +1688,7 @@ input.dsmax { width: 90px; flex: none; }
   :root[data-free] .promptcard > * { flex: none; }
   :root[data-free] #prompt { flex: 1 1 0; min-height: 96px; resize: none; }   /* the prompt takes the room the block has to spare */
   :root[data-free] .preview .frame { flex: 1 1 0; min-height: 120px; container-type: size; }
+  :root[data-free] .preview > :not(.frame) { flex: none; }   /* the buttons and the strip never shrink under the picture: a short block scrolls */
   :root[data-free] .frame :is(#previewImg, #previewVid) { max-width: 100cqw; max-height: 100cqh; }
   :root[data-free] #initCard .ipview { flex: 1 1 0; min-height: 160px; height: auto; }
   :root[data-free] #initCard:not(.has) .initdrop { height: 100%; }   /* no picture yet: the whole block takes a drop */

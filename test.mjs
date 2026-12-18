@@ -2244,7 +2244,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.equal(follow({ inpaint: 1, txt2img: 1, img2img: 1 }, 'video'), 'img2img'); assert.equal(follow({ inpaint: 1, img2img: 1 }, 'inpaint'), 'inpaint');
   // the standard page as a layout
   assert.deepEqual(P, { library: [0, 0, 70, 360], settings: [400, 0, 80, 360], modes: [70, 0, 140, 30], prompt: [70, 30, 140, 280], generate: [70, 310, 140, 50], picture: [210, 0, 190, 360] });
-  assert.deepEqual(S.start, [210, 0, 190, 360]); assert.deepEqual(S.picture, [70, 360, 140, 140]); assert.ok(clear(P) && clear(S));
+  assert.deepEqual(S.start, [210, 0, 190, 360]); assert.deepEqual(S.picture, [70, 360, 140, 360]); assert.ok(clear(P) && clear(S));
   const X = template('plain', { ...o, order: ['right', 'stage', 'left'], swap: true });
   assert.deepEqual(X.settings, [0, 0, 80, 360]); assert.deepEqual(X.library, [410, 0, 70, 360]); assert.deepEqual(X.picture, [80, 0, 190, 360]); assert.equal(X.prompt[0], 270); assert.ok(clear(X));
   for (const W of [1340, 1880, 2520]) { const t = template('plain', { W }); assert.ok(clear(t), 'clear at ' + W); assert.ok(fits(t, W), 'fits at ' + W); }
@@ -2258,7 +2258,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   // a dropped block lands on the nearest free spot and never pushes a neighbor
   assert.deepEqual(land(P, 'picture', 222, 0), [210, 0, 190, 360]);
   assert.deepEqual(land(P, 'library', 30, 0), [0, 0, 70, 360]);
-  assert.deepEqual(land(S, 'picture', 210, 350), [210, 360, 140, 140]);
+  assert.deepEqual(land(S, 'picture', 210, 350), [210, 360, 140, 360]);
   assert.deepEqual(land(P, 'generate', 70, 40), [70, 310, 140, 50]);
   assert.deepEqual(land(P, 'picture', 210, 130), [210, 130, 190, 360]);
   assert.deepEqual(land(P, 'picture', 9999, 0), [210, 0, 190, 360]);
@@ -2310,6 +2310,10 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.deepEqual(migrate({ v: 1, lays: { bogus: P, txt2img: 'x', inpaint: S, t2v: { ...P, start: [0, 0, 10, 10] } } }).lays, { inpaint: S, t2v: P }); assert.equal(migrate({ v: 1, lays: null }).lays, undefined);
   assert.deepEqual(migrate(null), { v: 1, snap: true, nav: [], secs: {} }); assert.deepEqual(migrate('x'), migrate(null));
   assert.deepEqual(migrate(mg), mg); assert.equal(migrate({ v: 1, snap: false }).snap, false);
+  // final check: in the start modes the Picture block is one screen tall, never shorter than what it holds; every layout still fits
+  for (const W of [1100, 1280, 1440, 1600, 1920, 2560]) for (const kind of ['plain', 'start']) { const L = template(kind, { W: W < 1380 ? W + 280 : W });
+    assert.equal(L.picture[3], 360, kind + ' ' + W); assert.ok(fits(L, W, W < 1380 ? ['library'] : []), 'fits ' + kind + ' ' + W); }
+  for (const H of [650, 794, 974]) assert.ok(template('start', { H }).picture[3] / 360 * H >= FL.MIN.picture[1], 'tall enough for its buttons at ' + H);
   // review fixes: a refused swap leaves the block where it was; a no-op is not a change; nothing lands below the last block
   const { same, NX, NY, MIN } = FL, minAt = (W, H = 800) => Object.fromEntries(Object.entries(MIN).map(([k, [w, h]]) => [k, [Math.ceil(Math.ceil(w / (W / NX)) / 10) * 10, Math.ceil(Math.ceil(h / (H / NY)) / 10) * 10]]));
   const P16 = template('plain', { W: 1600, H: 800 }); assert.deepEqual(nudge(P16, 'generate', -10, 0, minAt(1600)), P16, 'Generate cannot swap with the narrow library: it stays');

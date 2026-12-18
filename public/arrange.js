@@ -7,7 +7,7 @@ export const NX = 480, NY = 360, STEP = 10, TOL = 5, PULL = 6; // ponytail: the 
 export const BLOCKS = { library: '.left', modes: '.modebar', start: '#initCard', prompt: '.promptcard', picture: '.preview', generate: '.dock', settings: '.right' };
 export const NAMES = { library: 'Library', modes: 'Modes', start: 'Start image', prompt: 'Prompt', picture: 'Picture', generate: 'Generate', settings: 'Picture settings' };
 export const AUTO = ['modes', 'generate'];   // as tall as their content
-export const MIN = { library: [180, 150], modes: [280, 40], start: [280, 240], prompt: [280, 220], picture: [220, 200], generate: [280, 40], settings: [230, 200] }; // px: width, height
+export const MIN = { library: [180, 150], modes: [280, 40], start: [280, 240], prompt: [280, 220], picture: [260, 520], generate: [280, 40], settings: [230, 200] }; // px: width, height. picture: the buttons and the strip under it at that width (unsaved pictures: up to 4 rows), and 120 px of picture
 const IDS = Object.keys(BLOCKS);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const hits = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
@@ -32,7 +32,7 @@ export function template(kind, { order = ['left', 'stage', 'right'], left = 264,
   const px = at.stage + (swap ? bw : 0), bx = at.stage + (swap ? 0 : pw);
   const mh = Math.ceil((modesPx + 16) / row), dh = Math.ceil((dockPx + 16) / row), ph = Math.max(10, R - mh - dh);
   const L = { library: [at.left, 0, lw, R], settings: [at.right, 0, rw, R], modes: [px, 0, pw, mh], prompt: [px, mh, pw, ph], generate: [px, mh + ph, pw, dh] };
-  if (kind === 'start') { L.start = [bx, 0, bw, R]; L.picture = [px, mh + ph + dh, pw, 14]; } else L.picture = [bx, 0, bw, R];
+  if (kind === 'start') { L.start = [bx, 0, bw, R]; L.picture = [px, mh + ph + dh, pw, R]; } else L.picture = [bx, 0, bw, R];
   return Object.fromEntries(Object.entries(L).map(([k, r]) => [k, r.map(v => v * STEP)]));
 }
 export function sane(lay, kind) {

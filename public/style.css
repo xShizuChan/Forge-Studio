@@ -1665,7 +1665,7 @@ input.dsmax { width: 90px; flex: none; }
     background-size: calc(100% / 48) calc(var(--fl-row) * 10); }
   /* the boxes over the blocks while arranging: drag one, or focus it and use the arrow keys */
   :root[data-arrange][data-free] #create > .fl-box { display: block; align-self: stretch; z-index: 3; touch-action: none; cursor: grab; padding: 0; transform: none;
-    border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in oklch, var(--accent) 7%, transparent); }
+    border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in oklch, var(--accent) 7%, transparent); transition: none; } /* no lag behind the block (buttons ease their transform) */
   #create > .fl-box[hidden] { display: none !important; }
   .fl-box:hover { background: color-mix(in oklch, var(--accent) 12%, transparent); border-color: var(--accent); }
   .fl-box:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-style: solid; }

@@ -17,6 +17,7 @@ export const keyOf = (mode, vmode) => mode === 'video' && vmode === 't2v' ? 't2v
 export const kindOf = key => KEYS[key] || 'plain';
 // The mode's own layout, else the newest one with the same blocks (lays keeps the newest last), else null: the standard page
 export const follow = (lays, key) => lays?.[key] ? key : Object.keys(lays || {}).reverse().find(k => KEYS[k] === kindOf(key)) || null;
+export const same = (a, b) => !!a && !!b && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => b[k]?.every((v, i) => v === a[k][i]));   // key order does not count
 export const bottom = lay => Math.max(0, ...Object.values(lay).map(r => r[1] + r[3]));
 export function settle(lay, keep) {
   const ids = Object.keys(lay).sort((a, b) => (b === keep) - (a === keep) || lay[a][1] - lay[b][1] || lay[a][0] - lay[b][0]), done = [], out = {};
@@ -38,7 +39,7 @@ export function sane(lay, kind) {
   if (!lay || typeof lay !== 'object') return null;
   const ids = IDS.filter(k => kind === 'start' || k !== 'start'), out = {};
   for (const k of ids) { const r = lay[k]; if (!Array.isArray(r) || r.length !== 4 || !r.every(Number.isFinite)) continue;
-    const w = clamp(Math.round(r[2]), STEP, NX), h = clamp(Math.round(r[3]), STEP, 20 * NY); out[k] = [clamp(Math.round(r[0]), 0, NX - w), Math.max(0, Math.round(r[1])), w, h]; }
+    const w = clamp(Math.round(r[2]), STEP, NX), h = clamp(Math.round(r[3]), STEP, 20 * NY); out[k] = [clamp(Math.round(r[0]), 0, NX - w), clamp(Math.round(r[1]), 0, 20 * NY), w, h]; }
   if (!Object.keys(out).length) return null;
   const def = template(kind); let y = bottom(out);
   for (const k of ids) if (!out[k]) { out[k] = [0, y, def[k][2], def[k][3]]; y += def[k][3]; }
@@ -47,7 +48,7 @@ export function sane(lay, kind) {
 export function land(lay, id, x, y, ratio = 1.6) {   // ratio: how many rows one column is worth (about column px / row px)
   const [, , w, h] = lay[id], os = Object.keys(lay).filter(k => k !== id).map(k => lay[k]);
   const free = (ax, ay) => ax >= 0 && ax + w <= NX && ay >= 0 && !os.some(o => hits([ax, ay, w, h], o));
-  x = clamp(Math.round(x), 0, NX - w); y = Math.max(0, Math.round(y));
+  x = clamp(Math.round(x), 0, NX - w); y = clamp(Math.round(y), 0, Math.max(0, ...os.map(o => o[1] + o[3])));   // at the lowest: flush under the last block
   let best = null;
   for (const ax of [x, ...os.flatMap(o => [o[0] - w, o[0] + o[2]])]) for (const ay of [y, ...os.flatMap(o => [o[1] - h, o[1] + o[3]])]) {
     if (!free(ax, ay)) continue; const cost = Math.abs(ax - x) * ratio + Math.abs(ay - y); if (!best || cost < best[2]) best = [ax, ay, cost]; }
@@ -77,7 +78,8 @@ export function nudge(lay, id, dx, dy, min = {}) {
     const gap = dx > 0 ? o[0] - a[0] - a[2] : dx < 0 ? a[0] - o[0] - o[2] : dy > 0 ? o[1] - a[1] - a[3] : a[1] - o[1] - o[3];
     const share = dx ? Math.min(a[1] + a[3], o[1] + o[3]) - Math.max(a[1], o[1]) : Math.min(a[0] + a[2], o[0] + o[2]) - Math.max(a[0], o[0]);
     if (gap >= 0 && gap <= TOL && share > 0 && (!best || share > best[1])) best = [k, share]; }
-  return best ? move(lay, id, 0, 0, [lay[best[0]][0] + lay[best[0]][2] / 2, lay[best[0]][1] + lay[best[0]][3] / 2], min).layout : r.layout;
+  const m = best && move(lay, id, a[0], a[1], [lay[best[0]][0] + lay[best[0]][2] / 2, lay[best[0]][1] + lay[best[0]][3] / 2], min);
+  return m?.swap ? m.layout : r.layout;   // no neighbor, or a swap refused (too narrow): the block stays
 }
 export function resize(lay, id, edge, to, min = {}) {
   const copy = l => Object.fromEntries(Object.entries(l).map(([k, r]) => [k, [...r]])); to = Math.round(to);
@@ -151,8 +153,11 @@ function setup() {
     '<div class="fl-ghost" hidden></div><div class="fl-ghost" hidden></div><div class="fl-guide x" hidden></div><div class="fl-guide y" hidden></div><div class="fl-probe"></div>');
   const width = () => $('main').clientWidth - 24;   // #create's width in a free layout (its -8 px margins)
   const opts = () => ({ W: WIDE.matches ? width() + (PINNED.matches ? 0 : 280) : 1600, H: $('.fl-probe').offsetHeight || 860, modesPx: el('modes').offsetHeight || 38, dockPx: el('generate').offsetHeight || 100 });
-  let saved = null; try { saved = JSON.parse(store.get('arrange') || 'null'); } catch {}
-  A = migrate(saved, opts()); if (saved && JSON.stringify(A) !== store.get('arrange')) save();
+  function load() {
+    let saved = null; try { saved = JSON.parse(store.get('arrange') || 'null'); } catch {}
+    A = migrate(saved, opts()); if (saved && JSON.stringify(A) !== store.get('arrange')) save();
+  }
+  load();
   base.nav = [...nav.querySelectorAll('[data-view]')].map(b => b.dataset.view);
   for (const p of ['.right', '.left']) base[p] = $$(`${p} > [data-sec]`).map(s => s.dataset.sec);
 
@@ -203,7 +208,7 @@ function setup() {
   }
   // a change of the layout on screen: saved for this mode (it stops following another), then shown. Nothing changed = nothing saved
   function keep(lay) {
-    if (!lay || JSON.stringify(lay) === JSON.stringify(cur.lay)) return false;
+    if (!lay || same(lay, cur.lay)) return false;
     if (A.lays) delete A.lays[cur.key];
     (A.lays ||= {})[cur.key] = lay; save(); return true;   // re-added last: the newest layout is the last key
   }
@@ -216,7 +221,11 @@ function setup() {
   const say = id => { const r = cur.lay[id]; $('#arrangeLive').textContent = `${NAMES[id]}: column ${Math.round(r[0] / STEP) + 1}, row ${Math.round(r[1] / STEP) + 1}, ${Math.round(r[2] / STEP)} wide, ${Math.round(r[3] / STEP)} tall`; };
   applyOrder(); place();
   let raf = 0; addEventListener('resize', () => { finish(null); cancelAnimationFrame(raf); raf = requestAnimationFrame(place); });   // a resize or a mode change drops a drag
-  new MutationObserver(() => { finish(null); place(); }).observe(html, { attributes: true, attributeFilter: ['data-mode', 'data-vmode', 'data-lib'] });
+  new MutationObserver(ms => {
+    finish(null);
+    if (ms.some(m => m.attributeName === 'data-incog') && !html.hasAttribute('data-incog')) { load(); tmp = {}; applyOrder(); $('#arrangeSnap').checked = A.snap; }   // incognito off: what was changed in it is gone
+    place();
+  }).observe(html, { attributes: true, attributeFilter: ['data-mode', 'data-vmode', 'data-lib', 'data-incog'] });
 
   // ---------- keyboard: a focused box moves by the arrow keys (one grid step, or one unit with snap off); Shift + arrows resize it ----------
   const step = (v, d) => A.snap ? snapTo(v + d * STEP, STEP) : v + d;   // with snap on, a block off the grid lands back on it
@@ -241,14 +250,15 @@ function setup() {
     for (const a of anims.values()) a.cancel(); anims.clear();
     let cap = true; try { b.setPointerCapture(e.pointerId); } catch { cap = false; }   // made-up events (checks) have no capture
     const g = grid.getBoundingClientRect(), area = el => { const r = el.getBoundingClientRect(); return { l: r.left - g.left - 8, t: r.top - g.top - 8, r: r.right - g.left + 8, b: r.bottom - g.top + 8 }; };
-    D = { id, edge, b, blk: el(id), cap, g, u: units(), start: cur.lay, R: area(b), x0: e.clientX, y0: e.clientY, px: e.clientX, py: e.clientY, sy: scrollY, top: $('header').getBoundingClientRect().bottom,
+    D = { id, edge, b, blk: el(id), cap, g, pid: e.pointerId, maxY: document.documentElement.scrollHeight - innerHeight, u: units(), start: cur.lay, R: area(b), x0: e.clientX, y0: e.clientY, px: e.clientX, py: e.clientY, sy: scrollY, top: $('header').getBoundingClientRect().bottom,
       others: [{ l: 0, t: 0, r: g.width, b: 0, u: [0, 0, NX, 0] }, ...IDS.filter(k => k !== id && cur.lay[k]).map(k => ({ ...area(box(k)), u: cur.lay[k] }))], last: '', lay: cur.lay, raf: 0 };
     html.toggleAttribute('data-fl-drag', true); b.classList.add('fl-drag'); if (!edge) D.blk.classList.add('fl-drag');
     for (const [t, f] of [['pointermove', track], ['pointerup', up], ['pointercancel', cancel], ['lostpointercapture', lost]]) b.addEventListener(t, f);
   });
-  function track(e) { if (!D) return; D.px = e.clientX; D.py = e.clientY; D.raf ||= requestAnimationFrame(frame); }
-  function up(e) { if (!D) return; track(e); cancelAnimationFrame(D.raf); frame(); finish(D.lay); }
-  function cancel() { finish(null); }
+  function track(e) { if (!D || e.pointerId !== D.pid) return; if (!e.buttons) return up(e); D.px = e.clientX; D.py = e.clientY; D.raf ||= requestAnimationFrame(frame); }   // no button down: the pointerup was missed
+  function up(e) { if (!D || e.pointerId !== D.pid) return; D.px = e.clientX; D.py = e.clientY; cancelAnimationFrame(D.raf); frame(); finish(D.lay); }
+  function cancel(e) { if (D && e.pointerId === D.pid) finish(null); }
+  addEventListener('blur', () => finish(null));   // the window lost the pointer (another app, a dialog)
   function lost() { if (D?.cap) finish(null); }   // capture taken away without a pointerup
   function frame() {   // one per frame at most; measures nothing
     const d = D; if (!d) return; d.raf = 0;
@@ -282,7 +292,7 @@ function setup() {
     lineX.hidden = !gx; if (gx) lineX.style.translate = `${gx.at + (gx.edge === 'l' ? 8 : gx.edge === 'r' ? -8 : 0)}px 0`;
     lineY.hidden = !gy; if (gy) lineY.style.translate = `0 ${gy.at + (gy.edge === 't' ? 8 : gy.edge === 'b' ? -8 : 0)}px`;
     const edgeY = d.py < d.top + 48 ? -1 : d.py > innerHeight - 48 ? 1 : 0;   // near the top or the bottom of the window: the page scrolls
-    if (edgeY) { scrollBy(0, edgeY * 12); d.raf = requestAnimationFrame(frame); }
+    if (edgeY && (edgeY < 0 ? scrollY > 0 : scrollY < d.maxY)) { scrollBy(0, edgeY * 12); d.raf = requestAnimationFrame(frame); }   // never past the page's end, so a held pointer cannot run away
   }
   function finish(lay) {   // the drag ends: the block settles where the ghost was (or slides back), and the layout is saved if it changed
     const d = D; if (!d) return; D = null; cancelAnimationFrame(d.raf);
@@ -290,13 +300,13 @@ function setup() {
     flip(() => {
       for (const k of IDS) { for (const e of [el(k), box(k)]) e.classList.remove('fl-drag', 'fl-push'); }
       d.blk.style.transform = d.b.style.transform = ''; ghost.hidden = ghost2.hidden = lineX.hidden = lineY.hidden = true; html.removeAttribute('data-fl-drag');
-      if (keep(lay)) say(d.id);
-      place();
+      const kept = keep(lay); place(); if (kept) say(d.id);
     });
   }
 
   // ---------- the switch ----------
   function set(v) {
+    const inside = !v && document.activeElement?.closest('.fl-box, #arrangeBar');
     if (v && !grid.classList.contains('on')) show('create');   // show() also puts back the tab's old scroll position
     flip(() => {
       html.toggleAttribute('data-arrange', v); $('#arrangeBtn').setAttribute('aria-pressed', v); $('#arrangeBar').hidden = !v;
@@ -304,6 +314,7 @@ function setup() {
       tmp = {}; place();
     });
     for (const el of movable()) { el.draggable = v; el.classList.toggle('mv', v); }
+    if (inside) $('#arrangeBtn').focus({ preventScroll: true });   // the focused box or button is hidden now
     if (v) toast(WIDE.matches ? 'Drag the blocks, the tabs and the sections. Esc when you are done.' : 'Drag the tabs and the sections.');
   }
   (window.COMMANDS ||= []).push({ name: 'Arrange the layout', hint: 'Move and resize the parts of Create', keys: 'layout move drag grid snap blocks', run: () => { if (!on()) set(true); } }); // Ctrl+K

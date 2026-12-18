@@ -2259,6 +2259,21 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.deepEqual(migrate({ v: 1, lays: { bogus: P, txt2img: 'x', inpaint: S, t2v: { ...P, start: [0, 0, 10, 10] } } }).lays, { inpaint: S, t2v: P }); assert.equal(migrate({ v: 1, lays: null }).lays, undefined);
   assert.deepEqual(migrate(null), { v: 1, snap: true, nav: [], secs: {} }); assert.deepEqual(migrate('x'), migrate(null));
   assert.deepEqual(migrate(mg), mg); assert.equal(migrate({ v: 1, snap: false }).snap, false);
+  // review fixes: a refused swap leaves the block where it was; a no-op is not a change; nothing lands below the last block
+  const { same, NX, NY, MIN } = FL, minAt = (W, H = 800) => Object.fromEntries(Object.entries(MIN).map(([k, [w, h]]) => [k, [Math.ceil(Math.ceil(w / (W / NX)) / 10) * 10, Math.ceil(Math.ceil(h / (H / NY)) / 10) * 10]]));
+  const P16 = template('plain', { W: 1600, H: 800 }); assert.deepEqual(nudge(P16, 'generate', -10, 0, minAt(1600)), P16, 'Generate cannot swap with the narrow library: it stays');
+  const orders = [['left', 'stage', 'right'], ['right', 'stage', 'left'], ['stage', 'left', 'right'], ['left', 'right', 'stage'], ['stage', 'right', 'left'], ['right', 'left', 'stage']];
+  for (const W of [1100, 1200, 1300, 1380, 1440, 1600, 1920, 2560]) for (const kind of ['plain', 'start']) for (const order of orders) for (const swap of [false, true]) {
+    const L = template(kind, { W: W < 1380 ? W + 280 : W, H: 800, order, swap }), mn = minAt(W);
+    for (const id in L) for (const [dx, dy] of [[-10, 0], [10, 0], [0, -10], [0, 10]]) {
+      const N = nudge(L, id, dx, dy, mn), why = `${W} ${kind} ${order} ${swap} ${id} ${dx},${dy}`;
+      assert.ok(clear(N), why);
+      if (Object.keys(L).every(k => k === id || L[k].join() === N[k].join())) assert.ok(Math.abs(N[id][0] - L[id][0]) <= 10 && Math.abs(N[id][1] - L[id][1]) <= 10, 'one step at most unless it swapped: ' + why);
+    }
+  }
+  assert.ok(same(resize(P, 'prompt', 'b', 310), P) && JSON.stringify(resize(P, 'prompt', 'b', 310)) !== JSON.stringify(P), 'same blocks in another key order: the same layout');
+  assert.ok(!same(P, { ...P, picture: [210, 0, 190, 350] })); assert.ok(!same(P, { ...P, start: [0, 0, 10, 10] })); assert.ok(!same(P, null));
+  assert.deepEqual(land(P, 'picture', 210, 99999), [210, 360, 190, 360]); assert.equal(sane({ prompt: [0, 1e9, 100, 100] }, 'plain').prompt[1], 20 * NY);
   // the 2.0.x columns, swap and resize strips are gone
   const page = fs.readFileSync('public/index.html', 'utf8'), css = fs.readFileSync('public/style.css', 'utf8');
   assert.ok(page.includes('id="arrangeSnap"') && !page.includes('arrangeSwap')); assert.ok(!/--cols-nolib|data-swap|\.rsz/.test(css));

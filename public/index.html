@@ -838,7 +838,7 @@
         <div id="piActions" hidden>
           <div class="row"><button class="primary" id="piUseAll" title="Prompt, model, sampler, steps, CFG, seed, size, hires fix and ADetailer go into Create">Use all settings</button>
             <button class="ghost" id="piUsePrompt">Use prompt only</button></div>
-          <div class="row"><button class="ghost" id="piDescribe" title="Asks Forge's WD14 Tagger what is in the picture, as tags you can use as a prompt">Describe this picture</button></div>
+          <div class="row"><button class="ghost" id="piDescribe" title="Asks Forge's WD14 Tagger what is in the picture, as tags you can use as a prompt">Describe this picture</button><button class="ghost" id="piDna" title="Compares this picture with your own gallery and suggests the checkpoint, LoRAs and style words you own that come closest">Find my closest style</button></div>
           <div class="row sendto"><span class="hint">Send picture to</span><button class="ghost sm" data-pisend="img2img">Image → Image</button><button class="ghost sm" data-pisend="inpaint">Inpaint</button><button class="ghost sm" data-pisend="video" title="Bring this picture to life (Video)">Animate</button>
             <button class="ghost sm danger" id="piClear" title="Remove the picture">Clear</button></div>
         </div>
@@ -1829,6 +1829,7 @@
 <script type="module" src="helper.js"></script>
 <script type="module" src="surprise.js"></script>
 <script type="module" src="ideas.js"></script>
+<script type="module" src="kit.js"></script>
 <script type="module" src="spot.js"></script>
 <script type="module" src="train.js"></script>
 <script type="module" src="cmdk.js"></script>

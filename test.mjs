@@ -2330,3 +2330,53 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.ok(page.includes('id="arrangeSnap"') && !page.includes('arrangeSwap')); assert.ok(!/--cols-nolib|data-swap|\.rsz/.test(css));
   console.log('free layout ok');
 }
+// ---- Phase 3 of the 18 Dec batch: a character's whole set, Style DNA ----
+{
+  { // The whole set: pages for the manga, the seven cells, the prompt of one picture
+    const { takePlan } = await import('./public/manga.js');
+    assert.deepEqual(takePlan(6, 'four'), [4, 2]); assert.deepEqual(takePlan(1, 'splash'), [1]); assert.deepEqual(takePlan(0, 'four'), []);
+    assert.deepEqual(takePlan(5, 'nope'), [4, 1], 'an unknown template counts as Four');
+    const { kitCells, withCard, qualityOf } = await import('./public/kit.js');
+    const mika = { id: 'c1', name: 'Mika', trigger: 'mika', negative: '', types: { anima: { lora: 'Mika Test', weight: 0.8 } }, outfits: [], expressions: [] };
+    const k = kitCells(mika, 'anima', 'tags');
+    assert.equal(k.length, 7); assert.equal(new Set(k.map(x => x.key)).size, 7); assert.equal(k.filter(x => x.cut).length, 4);
+    assert.deepEqual(k.map(x => x.shape), ['square', 'tall', 'square', 'square', 'square', 'square', 'portrait']);
+    assert.deepEqual(k.filter(x => x.cut).map(x => x.cap), ['Sticker · Happy', 'Sticker · Sad', 'Sticker · Angry', 'Sticker · Surprised']);
+    assert.ok(k.every(x => !('outfit' in x.pick)), 'no outfit on the card: none picked');
+    const two = { ...mika, outfits: [{ name: 'School', text: 'school uniform', alt: {} }], expressions: [{ name: 'Wink', text: 'wink', alt: {} }, { name: 'Happy', text: 'grin', alt: {} }] };
+    const st = kitCells(two, 'anima', 'tags').filter(x => x.cut);
+    assert.deepEqual(st.map(x => x.pick.expression), [0, 1, undefined, undefined]); assert.deepEqual(st.map(x => x.cap.slice(10)), ['Wink', 'Happy', 'Sad', 'Angry'], 'Happy is the card’s own');
+    assert.ok(kitCells(two, 'anima', 'tags').every(x => x.pick.outfit === 0), 'the first outfit in every picture');
+    assert.ok(!/smile, happy/.test(st[1].words)); assert.ok(/sad, teary eyes/.test(st[2].words));
+    assert.ok(/black and white manga panel/.test(kitCells(mika, 'flux', 'text').at(-1).words));
+    const p = withCard(mika, 'anima', k[2].words, qualityOf('masterpiece, 1girl, cafe'), k[2].pick);
+    assert.ok(p.startsWith('<lora:Mika Test:0.8>, mika, ')); assert.ok(p.endsWith(', masterpiece'));
+    for (const w of ['mika', 'sticker', 'masterpiece', 'smile']) assert.equal(p.split(', ').filter(x => x === w).length, 1, w);
+    assert.equal(withCard(two, 'anima', 'portrait', [], { outfit: 0, expression: 0 }), '<lora:Mika Test:0.8>, mika, school uniform, wink, portrait');
+    assert.equal(withCard(mika, 'xl', 'portrait'), 'mika, portrait', 'no LoRA for that type: the words only');
+    assert.deepEqual(qualityOf('masterpiece, 1girl, cafe'), ['masterpiece']); assert.deepEqual(qualityOf('<lora:Mika Test:0.8>, <lora:Mika Test 2:1>, 1girl, smile'), []);
+  }
+  { // Style DNA: which checkpoints and LoRAs made the most alike gallery pictures, and the style words of a picture
+    const { styleDna, styleWords } = await import('./public/picmath.js');
+    const mine = ['1girl', 'monochrome', 'smile', 'cafe'], row = (tags, model, loras = []) => ({ tags, model, loras });
+    const rows = [row(['1girl', 'monochrome', 'smile'], 'A', ['Mika Test']), row(['1girl', 'monochrome', 'cafe'], 'A'), row(['1girl', 'smile', 'cafe', 'monochrome'], 'A', ['Mika Test', 'ink']),
+      row(['car', 'road', 'city', 'night'], 'B', ['Speed'])];
+    const d = styleDna(mine, rows);
+    assert.equal(d.used, 3, 'the unrelated row is under min'); assert.deepEqual(d.checkpoints.map(x => [x.name, x.n]), [['A', 3]]); assert.equal(d.checkpoints[0].share, 1);
+    assert.deepEqual(d.loras.map(x => [x.name, x.n]), [['Mika Test', 2], ['ink', 1]], 'a row with two LoRAs counts both');
+    assert.ok(Math.abs(d.loras.reduce((t, x) => t + x.share, 0) - (1 + 1 + 0.75) / 2.5) < 1e-9);
+    assert.equal(styleDna(mine, [row(['1girl', 'x', 'y', 'z', 'w', 'v', 'u', 't', 'q'], 'C')]).used, 0, 'a row under min is not counted');
+    assert.deepEqual(styleDna(mine, []), { used: 0, checkpoints: [], loras: [] });
+    assert.deepEqual(styleDna(mine, rows, { has: (k, n) => n !== 'A' && n !== 'ink' }), { used: 3, checkpoints: [], loras: [{ name: 'Mika Test', n: 2, share: 1.75 / 2.5 }] }, 'not installed: left out');
+    assert.deepEqual(styleDna(mine, rows, { top: 1 }).checkpoints.map(x => x.n), [1]);
+    assert.equal(styleDna(mine, [row(mine, 'A', ['Mika Test', 'mika test'])]).loras[0].n, 1, 'one LoRA twice in a picture counts once');
+    assert.deepEqual(styleWords(['1girl', 'monochrome', 'smile', 'Back_Lighting', 'backlighting']), ['monochrome', 'backlighting']);
+    assert.deepEqual(styleWords(['Film Grain', 'NIGHT', 'sunset', 'dark'], 2), ['film grain', 'night']); assert.deepEqual(styleWords([]), []);
+    const { dnaCandidate } = await import('./public/pnginfo.js'), info = '1girl, smile\nSteps: 20, Seed: 7';
+    assert.equal(dnaCandidate({ file: 'a.png', infotext: '1girl\nSteps: 20, Seed: 1' }, info), true);
+    assert.equal(dnaCandidate({ file: 'a.png', infotext: info + '\n' }, info), false, 'the dropped picture itself');
+    for (const k of ['source', 'draft', 'grid', 'sheet']) assert.equal(dnaCandidate({ file: 'a.png', [k]: k === 'draft' ? { steps: 8 } : 'x' }, info), false, k);
+    assert.equal(dnaCandidate({ file: 'a.png', infotext: '' }, ''), true, 'a picture without settings matches nothing by text'); assert.equal(dnaCandidate({}, info), false);
+  }
+  console.log('batch 9 ok');
+}

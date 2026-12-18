@@ -457,6 +457,7 @@ span.row { margin-top: 0; }
 .charpop .lbl { margin: 6px 0 0; }
 .charpop .note { margin-top: 0; }
 .charpop .chip { max-width: 100%; overflow-wrap: anywhere; }
+.charpop .mkrow { flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; white-space: normal; } /* Make…: name, hint under it */
 .list li.cfrom { cursor: default; padding-right: 10px; }
 .list li.cfrom:hover { background: none; }
 .sheetform { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -839,6 +840,7 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .sheet { width: min(780px, 96vw); height: min(700px, 92vh); }
 .sheet.small { width: min(440px, 96vw); height: fit-content; }
 #ideasDlg { height: fit-content; max-height: 92vh; } /* ideas.js: as wide as the size picker, as tall as its ideas */
+#setDlg { height: fit-content; max-height: 92vh; } /* sets.js: as tall as its pictures */
 /* spot.js: the picture with its circles on top */
 #spotDlg { height: fit-content; max-height: 92vh; }
 #spotDlg input { width: 100%; }
@@ -1076,6 +1078,9 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 .pidrop b { color: var(--text); font-size: 13px; }
 .pidrop img { max-height: calc(100vh - var(--top) - 190px); width: 100%; object-fit: contain; }
 #piOut .fieldhead ~ .fieldhead { margin-top: 14px; }
+.dnalist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; } /* Style DNA: a checkpoint or LoRA, why, and Use / Add */
+.dnalist li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dnalist li > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .block.none { color: var(--muted); font-style: italic; }
 .pigrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; margin: 0; }
 .pigrid > div { background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; min-width: 0; }

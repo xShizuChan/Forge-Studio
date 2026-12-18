@@ -42,6 +42,12 @@ export function leaves(n, rtl, out = []) {
   else for (const c of n.split === 'v' && rtl ? [n.b, n.a] : [n.a, n.b]) leaves(c, rtl, out);
   return out;
 }
+// Pages for n pictures in one template: as many panels per page as the template has, the last page with what is left.
+export function takePlan(n, tpl) {
+  const per = leaves((TEMPLATES[tpl] || TEMPLATES.four).make()).length, out = [];
+  for (let left = n; left > 0; left -= per) out.push(Math.min(per, left));
+  return out;
+}
 export const findNode = (n, id) => !n ? null : n.id === id ? n : n.split ? findNode(n.a, id) || findNode(n.b, id) : null;
 export const parentOf = (n, c) => !n?.split ? null : n.a === c || n.b === c ? n : parentOf(n.a, c) || parentOf(n.b, c);
 // A new layout keeps the panels (pictures, characters, words) in reading order. lost: the ones that did not fit.
@@ -265,16 +271,17 @@ function setup() {
   // Jobs for a panel still waiting or running (app.js's queue): the panel shows it, and Draw all skips it.
   const busyCount = id => [running, ...queue].filter(j => j?.manga?.leaf === id).reduce((s, j) => s + Math.max(0, j.count - j.done), 0);
   let incogTold = false;
-  async function place(ids, en, job = false) {
-    if (en.saved === false && !en.incog && !await saveImage(en, true)) return; // a panel keeps its picture: it must not be dropped as unsaved
+  async function place(ids, en, job = false) { // → true when the picture is in the panel (else a message said why)
+    if (en.saved === false && !en.incog && !await saveImage(en, true)) return false; // a panel keeps its picture: it must not be dropped as unsaved
     const b = books().find(x => x.id === ids.book), pg = b?.pages.find(p => p.id === ids.page), lf = pg && findNode(pg.root, ids.leaf);
-    if (!lf || lf.split) return toast('That panel is gone: the picture is in the Gallery');
+    if (!lf || lf.split) { toast('That panel is gone: the picture is in the Gallery'); return false; }
     const old = lf.pic && D.history.find(h => h.file === lf.pic.file), tk = takes.get(lf.id) || [];
     if (old && !tk.includes(old)) takes.set(lf.id, [old, ...tk]); // the one it had stays a click away
     if (!job) mark(b); // a picture from Forge is not an undo step (see undo)
     lf.pic = { file: en.file, time: en.time, x: 0, y: 0, s: 1, ...(job && { landed: Date.now() }) };
     if (en.incog && !incogTold) { incogTold = true; toast('Incognito: this picture is not saved, so the panel is empty again after Studio restarts'); }
     save(); if (b === book() && pg === page(b)) { draw(); if (sel?.id === lf.id) { syncPic(); syncTakes(); } }
+    return true;
   }
   async function got(ids, entries, first) {
     const ens = entries.filter(en => en.file && !en.error && !isVid(en)); if (!ens.length) return;
@@ -911,5 +918,36 @@ function setup() {
   $('#mkPickGrid').onclick = e => { const btn = e.target.closest('[data-i]'); if (!btn) return; $('#mkPickDlg').close(); place(pickFor, pickList[+btn.dataset.i]); };
   $('#mkFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f && pickFor) fromFile(f, pickFor); };
 
-  window.Manga = { shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); } };
+  // Pictures made elsewhere (a character's whole set, Story mode) as new pages: items [{ en, caption? }], in reading order.
+  // name: a new book of that name; else the pages go at the end of the current book (one undo step). A page whose pictures could not
+  // go in is left out (place() said why). → { book, pages (how many were added) }
+  async function take({ name, tpl = 'four', items }) {
+    if (!TEMPLATES[tpl]) tpl = 'four';
+    ensure();
+    let b;
+    if (name) { b = newBook(name); b.pages = []; books().push(b); } else { b = book(); mark(b); }
+    const made = [], list = [...items];
+    for (const n of takePlan(list.length, tpl)) {
+      const pg = newPage(b, tpl), L = layOf(b, pg); b.pages.push(pg); made.push(pg);
+      let got = 0;
+      for (const lf of leaves(pg.root, rtl(b)).slice(0, n)) {
+        const it = list.shift();
+        if (!await place({ book: b.id, page: pg.id, leaf: lf.id }, it.en, true)) continue; // saves an unsaved picture; the incognito sentence once
+        got++; if (!it.caption) continue;
+        const bx = bbox(L.panels.find(p => p.leaf === lf).poly), w = Math.round(Math.min(320, bx.w * .9));
+        pg.bubbles.push({ id: uid(), kind: 'box', x: Math.round(bx.x + bx.w / 2), y: Math.round(bx.y + bx.h * .12), w, text: String(it.caption),
+          font: '', size: 26, bold: false, italic: false, color: '#111111', tail: null, rot: 0 }); // the fields addBubble('box') makes
+      }
+      if (!got) { b.pages.splice(b.pages.indexOf(pg), 1); made.pop(); }
+    }
+    if (!made.length) { // nothing went in: a new book goes again, the current book stays as it was
+      if (name) books().splice(books().indexOf(b), 1); else { const h = stack(b); h.back.pop(); syncUndo(); }
+      save(); return { book: b.name, pages: 0 };
+    }
+    curBook = b.id; store.set('mkBook', curBook); curPage = (made[0] || b.pages[0]).id; sel = null;
+    save(); if (shownNow()) renderAll();
+    return { book: b.name, pages: made.length };
+  }
+
+  window.Manga = { shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); }, take };
 }

@@ -73,7 +73,7 @@ function setup() {
   // ---------- the helper ----------
   // cells: [{ over, cap, data, draft? }]. over: form fields for that picture; draft: the whole form of a draft (Finish makes it in full).
   // opts: { mode, shot (the Draft switch counts), keep (pictures are saved, not left unsaved), quiet (finish even with a dialog open),
-  //   hint, cell(cell, set), finish(set, madeCells) }. → the set, or null (a toast says why).
+  //   hint, cols (grid columns on a wide window), cell(cell, set), finish(set, madeCells) }. → the set, or null (a toast says why).
   function make(kind, title, cells, opts = {}) {
     if (!cells.length) return null;
     if (queue.length + cells.length > Q_MAX) { toast(`The queue holds ${Q_MAX} waiting jobs at most: ${title} needs ${plural(cells.length, 'place')}`, 'bad'); return null; }
@@ -121,7 +121,7 @@ function setup() {
   function drawSet() {
     if (!cur) return;
     const { s, made } = cur;
-    $('#setGrid').style.setProperty('--cols', Math.min(3, made.length));
+    $('#setGrid').style.setProperty('--cols', Math.min(s.cols && innerWidth >= 700 ? s.cols : 3, made.length)); // s.cols: a wider grid on a wide window
     $('#setGrid').innerHTML = made.map((c, i) => `<figure><button class="setpic" data-pic="${i}" title="Open it big"><img src="${esc(stillUrl(shownOf(c)))}" alt="${esc(c.cap)}"></button>` +
       `<figcaption><span>${esc(c.cap)}</span><span class="row tight">${s.btns(c, i)}</span></figcaption></figure>`).join('');
   }
@@ -354,5 +354,5 @@ function setup() {
     { name: 'Compare checkpoints', hint: 'One picture per checkpoint, same prompt and seed', keys: 'shootout models compare', run: () => { show('create'); shootout(); } },
     { name: 'Make missing LoRA previews', hint: 'One picture for each LoRA that has none', keys: 'lora preview pictures', run: () => { show('create'); previews(); } },
     { name: 'Styles', hint: 'Looks you can click into the prompt', keys: 'style catalog artist tags', run: () => { show('create'); catalog(); } });
-  window.Sets = { make, done, tick, nine, shootout, previews, catalog, formType };
+  window.Sets = { make, done, tick, nine, shootout, previews, catalog, formType, open: openSet, redraw: () => { if (dlg.open) drawSet(); } };
 }

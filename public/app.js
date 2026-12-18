@@ -1409,7 +1409,7 @@ async function run(job, queued) {
     const x = fail(e); msg = x.title;
     // Forge went away: the job waits at the front and the queue carries on when Forge is back. Else it is dropped, and
     // the waiting ones pause so nothing starts by surprise.
-    if (x.offline && !stopReq) { queue.unshift(job); qRound(job, job.done); } else qPaused = queue.length > 0; // stopped or skipped: not again
+    if (x.offline && !stopReq) { queue.unshift(job); qRound(job, job.done); } else if (!job.soft) qPaused = queue.length > 0; // stopped or skipped: not again
     // a Generate forever round that failed would fail the same way next round, over and over: forever stops (Forge gone: it waits instead)
     if (forever && !queued && !x.offline) { forever = false; msg += ' · Generate forever stopped'; }
   } finally {
@@ -1548,10 +1548,10 @@ $('#pvUpMore').onclick = e => openUp(e.currentTarget, shown);
 // birefnet-general: the cleanest edges on anything, but ~10 s a picture on the processor, and Forge downloads it (about 1 GB) the first time
 const CUT_MODELS = [['birefnet-general', 'Best quality, any picture (slower)'], ['isnet-anime', 'Anime pictures (fast)'], ['u2net_human_seg', 'Photos of people (fast)'], ['isnet-general-use', 'Anything else (fast)'], ['u2net', 'Anything else (older model)']];
 const cutModel = () => { const m = store.get('cutModel'); return CUT_MODELS.some(x => x[0] === m) ? m : 'birefnet-general'; };
-function cutJob(h, model = cutModel(), then) {
+function cutJob(h, model = cutModel(), then, soft = false) { // soft: if it fails, the waiting jobs go on (a whole set's stickers)
   if (!canUpscale(h)) return;
   const job = { id: ++qid, kind: 'upscale', busy: 'Removing background…', url: '/studio/rembg', body: { file: h.file, time: h.time, model, priv: incog || !!h.incog },
-    count: 1, per: 0, seed: -1, what: 'Cutout', done: 0, thumb: stillUrl(h), label: `Remove background · ${CUT_MODELS.find(x => x[0] === model)[1].toLowerCase()}`, onDone: then, pageOnly: true };
+    count: 1, per: 0, seed: -1, what: 'Cutout', done: 0, thumb: stillUrl(h), label: `Remove background · ${CUT_MODELS.find(x => x[0] === model)[1].toLowerCase()}`, onDone: then, pageOnly: true, ...(soft && { soft }) };
   start(job); if (running === job) toast('Removing the background…');
 }
 async function openCut(btn, h) {

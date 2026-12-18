@@ -2,6 +2,7 @@
 // JPEG / WebP EXIF and more; without Forge, the PNG "parameters" chunk is read here), shows them, and puts them back
 // into the form ("Use all settings"), also from the gallery's open image. A module loaded after app.js; the helpers at
 // the top touch no DOM, so test.mjs can import them.
+import { promptAsTags, styleDna, styleWords } from './picmath.js';
 
 // ---------- infotext: "prompt\nNegative prompt: …\nSteps: 20, Sampler: …, Lora hashes: "a: 1, b: 2"" ----------
 const RE_PARAM = /\s*([\w][\w \-/]*?):\s*("(?:\\.|[^\\"])+"|[^,]*)(?:,|$)/g; // like A1111's re_param
@@ -181,6 +182,11 @@ export async function pngChunks(bytes) {
   return out;
 }
 
+// Style DNA: may a gallery entry count as evidence for the dropped picture (text: its infotext)? Not a copy of another picture
+// (upscale, cut-out, fix: source), a draft, a grid or a sheet, and not the picture itself (the same stored text).
+export const dnaCandidate = (h, text) => !!h?.file && !h.source && !h.draft && !h.grid && !h.sheet
+  && !(String(text || '').trim() && String(h.infotext || '').trim() === String(text).trim());
+
 // WD14 Tagger's answer as a prompt: the surest tags first, at most max; long_hair → long hair, but not ^_^ or :d (short or
 // letterless tags are faces); brackets escaped so they don't read as weights.
 export function tagsToPrompt(caption, max = 40) {
@@ -227,7 +233,8 @@ function setup() {
       : block('Tags', tg.text, 't') + (tg.text ? '<div class="row"><button class="ghost sm" data-tags="use">Use as prompt</button><button class="ghost sm" data-tags="add">Add to prompt</button></div>' : '') +
         '<p class="hint">These are tags: what a tagger sees in the picture. Models that read tags (Illustrious, NoobAI, Pony, Anima) can use them as they are. Flux, Krea and other models that read sentences follow full sentences better: use the tags as a list of what to mention.</p>' +
         (r.empty ? '' : '<p class="hint">This picture still has its own prompt (above). The tags are a second opinion.</p>');
-    if (r.empty) { out.innerHTML = `<div class="empty">${icon('image')}<b>No settings in this picture</b><span>It has no generation data. Screenshots, edited pictures and many downloads lose it. The picture itself can still go to Image → Image or Inpaint.</span></div>` + tags; out._copy = { t: tg?.text }; return; }
+    const dn = dnaHtml(cur.dna);
+    if (r.empty) { out.innerHTML = `<div class="empty">${icon('image')}<b>No settings in this picture</b><span>It has no generation data. Screenshots, edited pictures and many downloads lose it. The picture itself can still go to Image → Image or Inpaint.</span></div>` + tags + dn; out._copy = { t: tg?.text }; return; }
     const { prompt, negative, params: p } = parseInfo(cur.text);
     const groups = [['Generation', k => !/^(Hires|ADetailer|ControlNet|Lora hashes|Denoising strength)/.test(k)], ['Hires fix', k => /^Hires|^Denoising strength/.test(k)],
       ['ADetailer', k => k.startsWith('ADetailer')], ['ControlNet', k => k.startsWith('ControlNet')]];
@@ -236,7 +243,7 @@ function setup() {
       `<div${k === 'Model' && ck && !ck.found ? ' class="miss"' : ''}><dt>${esc(k)}</dt><dd>${esc(p[k])}${k === 'Model' && ck ? (ck.found ? ' <span class="ok">✓ installed</span>' : ' <span class="no">not installed</span>') : ''}</dd></div>`).join('') + '</dl>'; }).join('');
     const loras = r.loras.length ? `<h3>LoRAs</h3><div class="chips">${r.loras.map(l => `<span class="chip${l.installed === false ? ' miss' : ''}" title="${l.installed === false ? 'Not installed' : l.installed ? 'Installed' : ''}">${esc(l.name)}${l.weight !== undefined ? ` <b>${l.weight}</b>` : ''}${l.installed === false ? ' · missing' : l.installed ? ' ✓' : ''}</span>`).join('')}</div>` : '';
     const why = window.Explain?.html(r, r.form.i2iDenoise !== undefined && !r.form.hr ? 'img2img' : 'txt2img');
-    out.innerHTML = block('Prompt', prompt, 'p') + block('Negative prompt', negative, 'n') + tags + loras + grid +
+    out.innerHTML = block('Prompt', prompt, 'p') + block('Negative prompt', negative, 'n') + tags + dn + loras + grid +
       (r.notes.length ? `<p class="note">${r.notes.map(esc).join('<br>')}</p>` : '') +
       (why ? `<h3>Why it looks this way</h3><ul class="whylist">${why}</ul>` : '') +
       `<details class="more"><summary>Raw text (read by ${esc(cur.how)})</summary><pre class="block">${esc(cur.text)}</pre></details>`;
@@ -257,6 +264,69 @@ function setup() {
     if (cur === c) draw();
   }
   $('#piDescribe').onclick = describe;
+  // Style DNA: the gallery pictures most like this one (by tags), and which of your checkpoints and LoRAs made them. All in the page.
+  function dnaHtml(d) {
+    if (!d) return '';
+    const ev = n => d.used === 1 ? 'made your one similar picture' : `made ${n} of your ${d.used} most similar pictures`;
+    const row = (kind, x) => `<li><span><b>${esc(x.name)}</b><span class="hint">${kind === 'ckpt' ? 'Checkpoint' : 'LoRA'} · ${ev(x.n)}${x.clash ? ` · made for ${esc(x.clash)}, not the model in Create` : ''}</span></span>` +
+      `<button class="mini" data-dna="${kind}" data-name="${esc(x.name)}">${kind === 'ckpt' ? 'Use' : 'Add'}</button></li>`;
+    const own = [d.own.ckpt, ...d.own.loras].filter(Boolean), found = d.checkpoints.length + d.loras.length;
+    return '<div id="piDnaBox"><h3>Closest style you own</h3>' +
+      (own.length ? `<span class="lbl">Stored in this picture</span><div class="chips">${own.map(n => `<span class="chip">${esc(n)} ✓</span>`).join('')}</div>` : '') +
+      (found ? `<span class="lbl">From your gallery</span><ul class="dnalist">${d.checkpoints.map(x => row('ckpt', x)).join('')}${d.loras.map(x => row('lora', x)).join('')}</ul>`
+        : '<p class="hint">Nothing in your gallery is close to this picture yet. The more pictures you make, the better this gets.</p>') +
+      (d.words.length ? `<span class="lbl">Style words</span><div class="chips">${d.words.map(w => `<span class="chip">${esc(w)}</span>`).join('')}<button class="mini" data-dna="words">Add to prompt</button></div>` : '') +
+      (found && !d.listed ? '<p class="note">Forge is not connected, so Studio cannot check that these are still installed.</p>' : '') +
+      '<p class="hint">A guess from tags: Studio compared what this picture shows with your own gallery and counted which checkpoint and LoRAs made the most similar pictures. It cannot see a drawing style itself.</p></div>';
+  }
+  const ckptOf = name => lists.models.find(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === name || m.model_name === name);
+  async function dna() {
+    const c = cur; if (!c) return toast('Drop a picture into PNG Info first');
+    const tagsNow = () => [...(c.res.empty ? [] : promptAsTags(parseInfo(c.text).prompt)), ...(c.tags?.text ? promptAsTags(c.tags.text) : [])];
+    let tags = tagsNow();
+    if (tags.length < 3) { await describe(); if (cur !== c) return; tags = tagsNow(); } // describe() says what is missing (Forge off, no tagger)
+    if (!tags.length) return;
+    const rows = D.history.filter(h => dnaCandidate(h, c.text) && !isVid(h)).map(h => ({ tags: [...(picTags.get(h.file)?.split(', ') || []), ...promptAsTags(h.prompt)],
+      model: window.GalFilter.modelOf(h), loras: window.GalFilter.loraNames(h) })); // as Find similar sees them (pics.js)
+    const has = (kind, name) => !listed || (kind === 'ckpt' ? !!ckptOf(name) : lists.loras.some(l => l.name.toLowerCase() === name.toLowerCase()));
+    const r = c.res, own = { ckpt: !r.empty && r.checkpoint?.found ? r.form.checkpoint : '', loras: r.empty ? [] : r.loras.filter(l => l.installed).map(l => l.name) };
+    c.dna = { ...styleDna(tags, rows, { has }), words: styleWords(tags), own, listed };
+    for (const x of c.dna.loras) { const k = await loraClashOf(x.name); if (k) x.clash = k.map(archLabel).join(' or '); }
+    if (cur === c) { draw(); $('#piDnaBox')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  }
+  $('#piDna').onclick = dna;
+  // The model types a LoRA is made for when the checkpoint in Create is none of them (prompttools.js loraClash), else null.
+  async function loraClashOf(name) {
+    const l = lists.loras.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!l) return null;
+    const { sureType, loraClash } = await import('./prompttools.js'), f = readForm(); // loaded by the page already
+    return loraClash(modelCat(l.path), sureType(modelCat(ckptOf(f.checkpoint)?.filename), f.arch));
+  }
+  async function dnaUse(kind, name) {
+    if (kind === 'ckpt') { // as Compare checkpoints → Use this checkpoint: another model type brings its type, defaults and VAE / text encoder
+      const m = ckptOf(name), f = readForm();
+      if (!m) { window.Undo?.mark('Style DNA'); writeForm({ checkpoint: name }); return toast(`Checkpoint in Create: ${name}`); } // Forge's list not loaded
+      const { shootoutForm } = await import('./sets.js'); // loaded by the page already
+      const value = m.title.replace(/ \[[0-9a-f]+\]$/, ''), now = ckptOf(f.checkpoint), formA = f.arch || (now && modelCat(now.filename).arch) || '';
+      const arch = modelCat(m.filename).arch || formA, vt = netMeta(m.filename).json?.vae_te, memory = D.settings.ckptMemory !== false ? D.ckptSettings || {} : {};
+      const use = shootoutForm({ ...f, arch: formA }, value, arch, arch ? typeDefaults(arch) : {}, memory[value] || (({ how, ...s }) => s)(window.CkptMem?.seed(value) || {}), Array.isArray(vt) ? vt.map(fileName) : []);
+      if (!use) return toast(`${value} needs a text encoder and VAE, and none is set for ${archLabel(arch)}. Pick them once in Create with that type, or in Browse.`, 'bad');
+      window.Undo?.mark('Style DNA');
+      writeForm(use);
+      const other = use.arch && use.arch !== f.arch; if (other) { selPreset = null; renderPresets(); } // a new model type, as the type box does
+      return toast(`Checkpoint in Create: ${value}${other ? `, with the ${archLabel(use.arch)} model type and its settings` : ''}`);
+    }
+    if (kind === 'lora') { // as a click in Browse → LoRAs: its usual weight and trigger words come along
+      if (window.LoraPick.hasLora($('#prompt').value, name)) return toast(`${name} is in the prompt already`);
+      const k = await loraClashOf(name);
+      if (k) return toast(`${name} is made for ${k.map(archLabel).join(' or ')}, not for the checkpoint in Create, so it was not added`, 'bad');
+      const l = lists.loras.find(x => x.name.toLowerCase() === name.toLowerCase()), j = l ? netMeta(l.path).json || {} : {};
+      return window.LoraPick.pick({ name: l?.name || name, neg: j['negative text'] || '', weight: +j['preferred weight'] || 0 });
+    }
+    const p = readForm().prompt.trim().replace(/,$/, ''), have = new Set(promptAsTags(p).map(t => t.toLowerCase()));
+    const add = cur.dna.words.filter(w => !have.has(w)); if (!add.length) return toast('The prompt has these words already');
+    window.Undo?.mark('Style DNA');
+    writeForm({ prompt: p ? `${p}, ${add.join(', ')}` : add.join(', ') }); toast(`Added to the prompt: ${add.join(', ')}`);
+  }
   // Put the settings into the form. Shared with the gallery's open image.
   function useAll(text, only) {
     const r = infotextToForm(text, ctx());
@@ -286,6 +356,7 @@ function setup() {
     if (file) { e.preventDefault(); read(file); }
   });
   $('#piOut').addEventListener('click', e => {
+    const d = e.target.closest('[data-dna]'); if (d && cur?.dna) return dnaUse(d.dataset.dna, d.dataset.name);
     const b = e.target.closest('[data-copy]'); if (b) return copy($('#piOut')._copy[b.dataset.copy], { p: 'Prompt', n: 'Negative prompt', t: 'Tags' }[b.dataset.copy]);
     const u = e.target.closest('[data-tags]'), t = cur?.tags?.text; if (!u || !t) return;
     const add = u.dataset.tags === 'add', p = readForm().prompt.trim().replace(/,$/, '');
@@ -304,5 +375,7 @@ function setup() {
   $('#lbAll').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); useAll(h.infotext || h.prompt); };
   $('#lbInfoOpen').onclick = () => { const h = lbItems[lbIndex]; $('#lightbox').close(); show('pnginfo'); read(stillUrl(h)); };
   draw();
+  (window.COMMANDS ||= []).push({ name: 'Style DNA: find my closest style', hint: 'PNG Info: the checkpoint, LoRAs and style words you own that come closest',
+    keys: 'style dna closest checkpoint lora match picture', run: () => { show('pnginfo'); dna(); } });
   window.PngInfo = { read, parseInfo, infoDiff, formOf: t => infotextToForm(t, ctx()), varySize, useAll };
 }

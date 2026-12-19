@@ -1,0 +1,17 @@
+# Presets, undo and backups
+~ 3 min
+audio: 28-presets-backups.mp3
+Set things up once, and never lose them.
+
+## Presets
+A preset is the whole form: model, size, settings, prompt and the **Then** boxes. In the Presets list, **+ New** saves what is on screen; click one to load it; **Update** overwrites it with what is on screen now; **Folder** keeps them tidy.
+
+## Undo
+**Ctrl+Z** undoes and **Ctrl+Y** redoes changes to the prompt and settings (or the arrows next to Generate).
+
+## Backups
+**Settings → Saving & privacy → Backups**: Studio backs up your presets, characters and settings every day and keeps the last 14. **Back up now** makes one right away. **Share presets and characters** on the same page exports them to a file, or imports a friend's.
+
+## When Studio opens
+**Settings → General → When Studio opens**: continue where you left off, or start with a blank form.
+[go: Open Settings | settings]

@@ -2,7 +2,7 @@
 ~ 6 min
 audio: 17-manga.mp3
 video: 17-manga.mp4
-The **Manga** tab (in the **Tools** menu) lays out a page of panels, draws each panel with Forge, and puts speech bubbles and sound effects on top. Your books are kept by Studio; every picture stays in the Gallery too.
+The **Manga** tab (in the **Tools** menu) lays out a page of panels, draws each panel with Forge, and puts speech bubbles and sound effects on top. Your books are kept by Studio. Pictures drawn for panels wait unsaved in the Gallery until you save the ones you like; the ones in a panel are kept when Studio restarts.
 
 ## Start a book
 Press **+ New** at the top left. Under **Book settings**, choose the page size (manga page, comic page, social post or a long webtoon strip), the reading order (**Right to left** for Japanese manga, **Left to right** for comics) and the look: **Screentone**, **Gray** or **Color**. **Style words** are added to the start of every panel's prompt, so the whole book looks alike.
@@ -20,5 +20,8 @@ Under **Who is in it**, press **+ Character** and pick a Character card. The car
 Above the page: **Speech**, **Thought**, **Shout**, **Whisper**, **Narration** and **SFX** (big lettering like BAM!). Press one to put it on the page; the right side then lets you type the words and pick a **Font**, size and color. **Use this font for all text** makes the whole book match. Drag the round handle to point a tail at who is talking.
 
 ## Export
-**Export** saves the page or all pages to the Gallery, or downloads them as a PNG or one .zip.
+**Export** saves the page or all pages to the Gallery, or downloads them as a PNG or one .zip. **Choose pages…** does it for just the pages you select.
+
+## From a story
+**From a story…** (in the sidebar) turns a few sentences into a whole manga: one panel per scene, each scene’s line as a caption. Lesson 23 shows how.
 [go: Open Manga | manga]

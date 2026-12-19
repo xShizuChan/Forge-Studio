@@ -18,6 +18,9 @@ Wrap it: `(red dress:1.3)` is stronger, `(red dress:0.7)` weaker. Stay between 0
 ## Suggested tags
 Settings → General → Prompt box has a switch, **Suggest tags from my prompt**: as you type, chips appear under the prompt with tags that usually go with the last ones you wrote. Click one to add it. It asks Danbooru, so it is off until you turn it on. Next to it, **Tag suggestions while typing** (on from the start) offers matching tags as you type a word.
 
+## Saved and Recent
+**Saved** above the prompt box keeps prompts you want to reuse; **Recent** lists the ones you used lately (the **×** on one removes it).
+
 ## Quality tags
 Tag models want a few at the end: `masterpiece, best quality, very aesthetic, absurdres`. The Styles list keeps sets like these so you don't retype them.
 [try: Put a tag prompt in | {"prompt":"1girl, silver hair, blue eyes, smile, school uniform, cherry blossoms, outdoors, masterpiece, best quality","negative":"lowres, bad anatomy, bad hands, extra fingers, watermark"}]

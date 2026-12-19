@@ -1,55 +1,61 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:06.574
-A LoRA is a small add-on that teaches a model one thing: a character, an art style,
+00:00:00.000 --> 00:00:09.250
+A LoRA is a small add-on that teaches a model one thing: a character, an art style, an outfit, or a pose.
 
-00:00:06.624 --> 00:00:08.250
-an outfit, or a pose.
-
-00:00:08.300 --> 00:00:14.750
+00:00:09.300 --> 00:00:16.150
 It has to match the model type, so an Illustrious LoRA goes on an Illustrious model.
 
-00:00:14.800 --> 00:00:18.350
+00:00:16.200 --> 00:00:18.750
 Press Add a LoRA under the prompt, or the L key.
 
-00:00:18.400 --> 00:00:22.050
+00:00:18.800 --> 00:00:24.250
 Click a card, and the LoRA goes into the prompt.
 
-00:00:22.100 --> 00:00:23.950
+00:00:24.300 --> 00:00:26.550
 Click it again to take it out.
 
-00:00:24.000 --> 00:00:31.650
+00:00:26.600 --> 00:00:31.850
 A chip appears under the prompt, where you can change its weight or remove it.
 
-00:00:31.700 --> 00:00:32.250
+00:00:31.900 --> 00:00:34.650
 Point six to one is usual.
 
-00:00:32.300 --> 00:00:35.550
+00:00:34.700 --> 00:00:38.850
 Many LoRAs need a trigger word in the prompt to wake up.
 
-00:00:35.600 --> 00:00:36.985
-The card shows them,
+00:00:38.900 --> 00:00:45.850
+The card shows them, and the pencil on a card lets you pick which words always go in with it.
 
-00:00:37.035 --> 00:00:42.150
-and the pencil on a card lets you pick which words always go in with it.
+00:00:45.900 --> 00:00:51.950
+A Character card, on the left under Presets, keeps one character together.
 
-00:00:42.200 --> 00:00:48.522
-A Character card, on the left under Presets, keeps a character's LoRA,
+00:00:52.000 --> 00:00:59.650
+Its first box, Looks and trigger words, holds what never changes: the trigger word, hair, eyes and body.
 
-00:00:48.572 --> 00:00:55.350
-trigger words, outfits and expressions, and the negative that goes with it.
+00:00:59.700 --> 00:01:06.750
+Then a LoRA for each model type, so the same card works on Anima and on Illustrious.
 
-00:00:55.400 --> 00:00:58.750
-Click it and press Insert, and it all lands in the prompt in one go.
+00:01:06.800 --> 00:01:09.050
+Then outfits and expressions.
 
-00:00:58.800 --> 00:01:04.550
-Pick an outfit or an expression to add those.
+00:01:09.100 --> 00:01:14.150
+Click the card and press Insert, and it all lands in the prompt in one go.
 
-00:01:04.600 --> 00:01:09.050
+00:01:14.200 --> 00:01:17.050
+The quickest way to make one is From presets.
+
+00:01:17.100 --> 00:01:26.250
+Select the presets you already have for that character, and Studio drafts the card for you to check.
+
+00:01:26.300 --> 00:01:28.650
+Lesson twenty-two goes deeper.
+
+00:01:28.700 --> 00:01:35.150
 A preset is the whole form: model, size, steps, prompt, everything.
 
-00:01:09.100 --> 00:01:13.850
+00:01:35.200 --> 00:01:39.850
 Plus New saves what's on screen, and clicking a preset loads it.
 
-00:01:13.900 --> 00:01:15.570
+00:01:39.900 --> 00:01:41.640
 Folders keep them tidy.

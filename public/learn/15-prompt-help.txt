@@ -2,7 +2,7 @@
 ~ 4 min
 audio: 15-prompt-help.mp3
 video: 15-prompt-help.mp4
-Four helpers sit around the prompt box. None of them is needed, and all are quick to try.
+Helpers sit around the prompt box. None of them is needed, and all are quick to try.
 
 ## Speak
 **Speak** lets you say the prompt out loud. Press it, talk, press it again. Your browser turns the speech into text with an online service (Microsoft in Edge, Google in Chrome), so Studio asks first. Studio itself sends nothing and keeps no recording. The button shows only if your browser supports it.
@@ -12,7 +12,7 @@ Four helpers sit around the prompt box. None of them is needed, and all are quic
 [go: Open Settings | settings]
 
 ## Surprise me
-**Surprise me** adds a random pose, outfit, place and mood to the prompt. Press it again and the last surprise is swapped for a new one. Good when you have no idea what to draw. With the Prompt Helper ready, it words the four as one scene.
+**Surprise me** adds a random pose, outfit, place and mood to the prompt. Press it again and the last surprise is swapped for a new one. Good when you have no idea what to draw. With the Prompt Helper ready, it words the four as one scene. The small ▾ next to it opens the **slot machine**: three reels (character, place, style), **Lock** the ones you like, **Pull the lever** for the rest, then **Put in the prompt**.
 
 ## Styles
 **Styles…** opens a catalog of looks: artist tags, style words and LoRAs, each shown as a picture made from the same test prompt and seed. Click one to add it to the prompt; click again to take it out. **Add styles…** makes pictures for your own.

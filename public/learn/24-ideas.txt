@@ -1,0 +1,17 @@
+# Ideas and starting points
+~ 3 min
+audio: 24-ideas.mp3
+Stuck for what to make? These get you going.
+
+## Ideas…
+**Ideas…** at the top of the Presets list (also **See ideas** in the empty picture area) has seasonal ideas (Halloween, Christmas, summer) and everyday ones (profile picture, phone wallpaper, sticker pack). Pick one: it sets the size and adds the words. Picking another swaps them; **Ctrl+Z** undoes it.
+
+## The slot machine
+The small **▾** next to **Surprise me** (under the prompt) opens it: three reels, a character, a place and a style. **Lock** the ones you like, **Pull the lever** to spin the rest, then **Put in the prompt**.
+
+## Saved and Recent
+Above the prompt box, **Saved** keeps prompts you want to reuse and **Recent** lists the ones you used lately. The **×** on a recent prompt removes it.
+
+## Good settings
+**Recommended settings** (under Sampling) fills in the settings for your model type, and the **Starter presets** are ready-made setups for SDXL / Illustrious, SD 1.5, Flux.1 and Anima.
+[go: Open Create | create]

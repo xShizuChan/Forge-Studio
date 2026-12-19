@@ -1,0 +1,17 @@
+# Why a picture looks the way it does
+~ 3 min
+audio: 26-understand.mp3
+Studio can tell you why a picture came out like it did, and how to get closer to one you like.
+
+## Why it looks this way
+Open a picture and unfold **Why it looks this way**: plain words about the settings that shaped it (size, steps, CFG, LoRAs, Hires fix…).
+
+## Why was it slow?
+When a picture takes much longer than usual, a note under it says so and why: Forge had to load the checkpoint first, Hires fix or ADetailer was on, the size or steps went up.
+
+## PNG Info
+Drop any picture on **Tools → PNG Info**:
+- its prompt and settings, with a button that loads them into Create;
+- **Describe this picture**: the tags that fit what is in it;
+- **Find my closest style**: which of your own checkpoints, LoRAs and style words come closest to its look.
+[go: Open PNG Info | pnginfo]

@@ -1,0 +1,21 @@
+# A manga from a story
+~ 4 min
+audio: 23-manga-story.mp3
+Write a few sentences and Studio turns them into manga pages: one panel per scene, each scene's line as a small caption.
+
+## Start
+Open **Tools → Manga** and press **From a story…**, or open a Character card and pick **Make… → A story…**.
+
+## Write it
+- **The story**: a few sentences. Each can become a scene, up to 30.
+- **Title**, and **Who is it about**: a Character card, or type their looks. **+ LoRA** adds a LoRA to that line.
+- **Other characters (optional, one a line)**: `best friend: blond hair, white armor`. They then look the same in every panel.
+
+## Make it
+Press **Split into scenes**. Studio shows the scenes and how many pages they make; change any you like, then **Make the manga**. Every picture is drawn to the shape of its panel, with the book's page size, reading order, look, style words and negative.
+
+## Finish
+- Don't like a panel? Click it and draw it again (lesson 17 has the panel tools).
+- The pictures wait **unsaved** in the Gallery until you save the ones you like, so your folder doesn't fill up with tries.
+- **Export → Choose pages…** saves or downloads just the pages you select.
+[go: Open Manga | manga]

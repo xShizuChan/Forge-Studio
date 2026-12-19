@@ -1,82 +1,73 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:03.050
+00:00:00.000 --> 00:00:03.150
 Both of these tools are in the Tools menu.
 
-00:00:03.100 --> 00:00:08.450
+00:00:03.200 --> 00:00:08.650
 Both keep your graphics card busy, so nothing else can be made while they run.
 
-00:00:08.500 --> 00:00:14.050
+00:00:08.700 --> 00:00:14.350
 Train a LoRA teaches a LoRA a character or a style from your own pictures.
 
-00:00:14.100 --> 00:00:20.850
+00:00:14.400 --> 00:00:19.050
 You need maybe fifteen to forty good pictures of the same thing.
 
-00:00:20.900 --> 00:00:26.850
+00:00:19.100 --> 00:00:25.250
 The work is done by OneTrainer, a free program that Studio does not include.
 
-00:00:26.900 --> 00:00:29.336
-Install it from its own page,
+00:00:25.300 --> 00:00:32.050
+Install it from its own page, then type its folder into Train a LoRA and press Check.
 
-00:00:29.386 --> 00:00:34.050
-then type its folder into Train a LoRA and press Check.
-
-00:00:34.100 --> 00:00:35.150
+00:00:32.100 --> 00:00:34.450
 First, make the dataset.
 
-00:00:35.200 --> 00:00:39.750
+00:00:34.500 --> 00:00:39.950
 In the Gallery, press Select, pick your pictures, then LoRA dataset.
 
-00:00:39.800 --> 00:00:43.450
+00:00:40.000 --> 00:00:43.250
 Choose a new empty folder, and a trigger word.
 
-00:00:43.500 --> 00:00:47.050
+00:00:43.300 --> 00:00:46.650
 That's the word you'll type later to call the LoRA.
 
-00:00:47.100 --> 00:00:53.125
-Studio copies the pictures and writes a text file for each one,
+00:00:46.700 --> 00:00:52.650
+Studio copies the pictures and writes a text file for each one, saying what is in it.
 
-00:00:53.175 --> 00:00:55.150
-saying what is in it.
+00:00:52.700 --> 00:01:00.350
+In Leave out these tags, list what the trigger word should stand for, like pink hair, or blue eyes.
 
-00:00:55.200 --> 00:00:59.304
-In Leave out these tags, list what the trigger word should stand for,
+00:01:00.400 --> 00:01:09.550
+Then, in Train a LoRA, set the dataset folder, pick a base checkpoint, name the LoRA and type the same trigger word.
 
-00:00:59.354 --> 00:01:01.050
-like pink hair, or blue eyes.
-
-00:01:01.100 --> 00:01:07.076
-Then, in Train a LoRA, set the dataset folder, pick a base checkpoint,
-
-00:01:07.126 --> 00:01:10.950
-name the LoRA and type the same trigger word.
-
-00:01:11.000 --> 00:01:13.150
+00:01:09.600 --> 00:01:11.750
 The defaults are a good start.
 
-00:01:13.200 --> 00:01:14.350
+00:01:11.800 --> 00:01:18.150
+Studio shows about how long it will take on your graphics card before you start.
+
+00:01:18.200 --> 00:01:19.350
 Press Start.
 
-00:01:14.400 --> 00:01:20.750
-It takes an hour or more, and closing Studio ends the training, so keep a tab open.
+00:01:19.400 --> 00:01:22.350
+Closing Studio ends the training, so keep a tab open.
 
-00:01:20.800 --> 00:01:24.250
+00:01:22.400 --> 00:01:25.950
 The new LoRA lands in Forge's Lora folder.
 
-00:01:24.300 --> 00:01:29.850
+00:01:26.000 --> 00:01:31.650
 Merge mixes two checkpoints into a new one, and the originals stay as they are.
 
-00:01:29.900 --> 00:01:32.650
+00:01:31.700 --> 00:01:34.350
 Both must be the same kind of model.
 
-00:01:32.700 --> 00:01:36.350
+00:01:34.400 --> 00:01:38.150
 Pick checkpoint A and B, and a multiplier.
 
-00:01:36.400 --> 00:01:39.250
+00:01:38.200 --> 00:01:41.150
 Zero point five is half and half.
 
-00:01:39.300 --> 00:01:42.150
+00:01:41.200 --> 00:01:44.350
 Name the result, and press Merge.
 
-00:01:42.200 --> 00:01:45.690
+00:01:44.400 --> 00:01:47.910
 It takes a few minutes, and Forge can even be off.

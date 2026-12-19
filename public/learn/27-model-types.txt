@@ -1,0 +1,21 @@
+# Settings for each model type
+~ 4 min
+audio: 27-model-types.mp3
+Every model type (SDXL / Illustrious, Anima, Flux, Krea 2, Klein, Z-Image…) wants its own settings. That's where most first pictures go wrong.
+
+## Pick the type first
+In **Model**, pick the **Model type**; the checkpoint list then shows only that type. **Recommended settings** (under Sampling) fills in the sampler, steps, CFG and shift its makers suggest. When it looks right, **Save as default** next to Model type keeps it.
+
+## VAE and text encoder
+Some types need a VAE and a text encoder. Studio picks a matching one and warns you at Generate if the one you chose is made for another type.
+
+## Which tools work where
+- **ADetailer** and **Hires fix**: made for SD 1.5 and SDXL / Illustrious / NoobAI (ADetailer usually works on Anima).
+- On **Flux, Krea 2 and Klein**, Studio shows a note under those sections: use **Detail Daemon** and **Upscale** instead.
+
+## Each checkpoint remembers
+Studio remembers the settings you used with each checkpoint and puts them back. A new checkpoint starts with its creator's settings when CivitAI has them, else with the recommended ones. **CivitAI notes** (in Model) shows the creator's advice; **Apply these** puts it in; **Forget** drops what Studio remembered.
+
+## Your files
+**Settings → Models** lists your model files: set a file's type, **Rename** it, or **Delete** it (to the Recycle Bin).
+[go: Open Create | create]

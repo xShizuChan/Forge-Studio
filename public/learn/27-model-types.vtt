@@ -1,0 +1,46 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.950
+Every model type wants its own settings, and that's where most first pictures go wrong.
+
+00:00:06.000 --> 00:00:08.550
+Here's how Studio keeps it simple.
+
+00:00:08.600 --> 00:00:12.150
+In the Model section, pick the Model type first.
+
+00:00:12.200 --> 00:00:17.250
+The checkpoint list then shows only that type.
+
+00:00:17.300 --> 00:00:24.650
+Under Sampling, Recommended settings fills in the sampler, steps, CFG and shift that the makers suggest.
+
+00:00:24.700 --> 00:00:29.450
+When it looks right, Save as default keeps it for that model type.
+
+00:00:29.500 --> 00:00:34.350
+Some model types also need a VAE and a text encoder.
+
+00:00:34.400 --> 00:00:41.150
+Studio picks a matching one, and warns you at Generate if the one you chose is made for another type.
+
+00:00:41.200 --> 00:00:44.150
+Not every tool works with every type.
+
+00:00:44.200 --> 00:00:51.550
+ADetailer and Hires fix are made for SD one point five, SDXL and Illustrious.
+
+00:00:51.600 --> 00:00:58.950
+On Flux, Krea two and Klein, Studio shows a note, and Detail Daemon is the safe choice.
+
+00:00:59.000 --> 00:01:03.450
+Studio also remembers the settings you used with each checkpoint.
+
+00:01:03.500 --> 00:01:10.750
+A new checkpoint starts with its creator's settings, if CivitAI has them, or with the recommended ones.
+
+00:01:10.800 --> 00:01:18.250
+CivitAI notes, in the Model section, shows the creator's advice, and Apply these puts it in.
+
+00:01:18.300 --> 00:01:24.010
+And Settings, Models lets you sort, rename or delete your model files.

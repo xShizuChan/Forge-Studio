@@ -13,8 +13,8 @@ Forge Studio is a friendlier front for Forge, the program that actually makes th
 - **Settings** is the gear at the end: where pictures are saved, how things look, Forge itself.
 
 ## Simple or Advanced
-At the top of the settings panel, **Simple** shows only the sections most people need: Model, Size, Seed, Hires fix and ADetailer. **Advanced** shows everything. Start with Simple; switch when a lesson asks for a section you don't see. Customize lets you hide any section you never use.
+At the top of the settings panel, **Simple** shows only the sections most people need: Model, Size, Seed, Hires fix, ADetailer and Detail Daemon (plus the section of the mode you are in). **Advanced** shows everything. Start with Simple; switch when a lesson asks for a section you don't see. Customize lets you hide any section you never use.
 
 ## Help is one click away
-The **?** button at the top is the **Help** menu: **Show me around this tab** is a short guided tour (each tab also offers it the first time you open it), and the menu also has **Keyboard shortcuts**, **Lessons** and the **Set-up guide**. Every number that matters has its own small **?** next to it: press it to read what it does and a value to try. **Ctrl+K** opens one search box for every tab, tool and setting. The **Syntax** button next to the prompt inserts prompt tricks for you, and the **grip** button at the top lets you drag the tabs and sections wherever you like.
+The **?** button at the top is the **Help** menu: **Show me around this tab** is a short guided tour (each tab also offers it the first time you open it), and the menu also has **What’s new** (what changed in each version), **Keyboard shortcuts**, **Lessons** and the **Set-up guide**. Every number that matters has its own small **?** next to it: press it to read what it does and a value to try. **Ctrl+K** opens one search box for every tab, tool and setting. The **Syntax** button next to the prompt inserts prompt tricks for you, and the **grip** button at the top lets you drag the tabs and sections wherever you like.
 [go: Open Create | create]

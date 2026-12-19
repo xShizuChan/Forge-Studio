@@ -1,18 +1,17 @@
 # Bigger and sharper
 ~ 4 min
 audio: 06-bigger-sharper.mp3
-video: 06-bigger-sharper.mp4
 Models draw best at their native size. To get a big, detailed picture, draw small and then grow it. The four sections marked **Fix & polish** in the settings panel all do a version of this.
 
 ## Hires fix
-Draws the picture at the normal size, then enlarges it and draws over it once more. Scale 1.5 to 2, denoise 0.3 to 0.5 (higher changes more), 10 to 15 steps. The best general answer to "make it bigger".
+Draws the picture at the normal size, then enlarges it and draws over it once more. Scale 1.5 to 2, denoise 0.3 to 0.5 (higher changes more), 10 to 15 steps. Works with SD 1.5, SDXL / Illustrious / NoobAI and Anima. On Flux, Krea 2 and Klein it can break Forge (rainbow noise until a restart), so Studio warns you: use Upscale or Detail Daemon there.
 [try: A gentle Hires fix | {"hr":true,"hrScale":1.5,"hrDenoise":0.4,"hrSteps":12}]
 
 ## Upscale
 Under any finished picture, **Upscale ×2** makes a bigger copy with an upscaler model, without redrawing. Fast, faithful, no new detail. The small ▾ picks the upscaler and scale.
 
 ## Detail Daemon
-Adds fine detail during drawing (or softens, with a negative amount). 0.1 to 0.3 is plenty. An extension; its section offers to install it.
+Adds fine detail during drawing (or softens, with a negative amount). 0.1 to 0.3 is plenty. It works with every model type, so it is the detail tool for Flux, Krea 2 and Klein, and it is in the **Simple** view too. **Also during hires fix** runs it on the second pass as well. An extension; its section offers to install it.
 
 ## Refiner
 Lets a second model finish the last part of the drawing. Mostly for the original SDXL base + refiner pair; most people never need it.

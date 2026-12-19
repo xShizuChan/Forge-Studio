@@ -1,0 +1,26 @@
+# Characters in depth
+~ 5 min
+audio: 22-characters.mp3
+A **Character card** keeps everything about one character in one place, so you never retype her. The cards are on the left, under Presets.
+
+## The quick way: From presets
+Press **From presets…** on the Characters card. Your presets are listed by folder: select the ones of that character (one per outfit or model type is fine) and press **Make a draft**. Studio puts hair, eyes and body tags in her looks, leaves out framing and background (full body, solo, simple background…) and puts the rest in an outfit. Check it, fix anything, **Save**. Your presets stay as they are.
+
+## Or by hand: + New
+- **Looks and trigger words**: what never changes: the LoRA's trigger word, hair, eyes, body. For example `Aria, long silver hair, pink eyes`.
+- **Negative**: added to the negative box with her.
+- **LoRA per model type**: add a row for each model type you use, with its weight. **Insert** uses the row of the model type picked in Model; a type without a row gets the words only.
+- **Outfits and expressions**: write each one once in **Words**. If you use both kinds of checkpoints, give a model type its **own words** too: Anima, Flux and Krea like whole sentences ("She wears a black dress with a red ribbon."), Illustrious likes tags ("black dress, red ribbon"). Studio picks the right wording for the checkpoint.
+
+## Use it
+Click the card and press **Insert**: the LoRA, looks and negative go into the prompt. Click an outfit or an expression to add it; clicking another one swaps it. **Ctrl+Z** undoes.
+
+## Make more of her
+- **Make… → A sheet…**: one picture per outfit and expression, on one seed, put together in a grid.
+- **Make… → The whole set…**: a profile picture, a phone wallpaper, 4 stickers and a manga cameo.
+- **Make… → A story…**: a short story, a picture per scene (lesson 23).
+- **Pictures (n)** shows everything made with her; the Gallery's **Filters** can also pick a character, outfit or expression.
+
+## Keep them safe
+**Settings → Saving & privacy → Share presets and characters** exports your cards to a file (a backup, or for a friend) and imports them again.
+[go: Open Create | create]

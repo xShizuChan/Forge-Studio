@@ -1,18 +1,17 @@
 # Faces and hands
 ~ 3 min
 audio: 07-faces-hands.mp3
-video: 07-faces-hands.mp4
 Small faces and hands come out wrong because the model draws them with too few pixels. The fix is to draw them again, bigger, in place.
 
 ## ADetailer
-The **ADetailer** section finds faces (and hands, with the second unit) after the picture is made and redraws them in detail. Switch it on and leave the defaults; it just works. It is an extension; the section offers to install it if your Forge lacks it.
+The **ADetailer** section finds faces (and hands, with the second unit) after the picture is made and redraws them in detail. Switch it on and leave the defaults. It works best with SD 1.5 and SDXL / Illustrious / NoobAI, and usually with Anima. On Flux, Krea 2, Klein and Qwen it gives black or broken faces: Studio shows a note under the section, and **Detail Daemon** (lesson 6) is the better choice there. It is an extension; the section offers to install it if your Forge lacks it.
 
 ## Fix one picture
-Under a finished picture, open **Vary**: **Fix → Face** and **Fix → Hands** run ADetailer on that picture only. The rest of the picture stays exactly as it is. A new picture is made; the old one is kept.
+Under a finished picture, open **Vary**: **Fix → Face** and **Fix → Hands** run ADetailer on that picture only. **Fix → A spot…** lets you circle any part that went wrong (more than one if you like) and say what is wrong; only that part is redrawn. The rest of the picture stays exactly as it is. A new picture is made; the old one is kept.
 
 ## Recipes: do it every time
-The **Then** boxes next to Generate run steps on every new picture, in order: Fix face, Fix hands, Upscale, Remove background. Select Fix face and Upscale and every picture comes out fixed and big without another click. The boxes are saved with presets, so a preset can carry its own recipe.
+The **Then** boxes next to Generate run steps on every new picture, in order: Fix face, Fix hands, Upscale, Remove background. Select Fix face and Upscale and every picture comes out fixed and big without another click. The boxes are saved with presets, so a preset can carry its own recipe. If the model type can’t use Fix face or Fix hands, a note under the boxes says so; those steps are skipped and the rest still run.
 [try: Turn on Fix face → Upscale | {"recFace":true,"recUp":true}]
 
 ## When a hand is still wrong
-Open the picture, send it to **Inpaint**, paint over the hand and generate with the prompt saying what the hand should do: `hand on hip`, `holding a cup`. Lesson 9 covers inpainting.
+Try **Fix → A spot…** first. Or open the picture, send it to **Inpaint**, paint over the hand and generate with the prompt saying what the hand should do: `hand on hip`, `holding a cup`. Lesson 9 covers inpainting.

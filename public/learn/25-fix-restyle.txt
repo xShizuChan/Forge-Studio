@@ -1,0 +1,18 @@
+# Fix or restyle a picture
+~ 3 min
+audio: 25-fix-restyle.mp3
+A picture is almost right? Don't start over. Everything here is under a finished picture or in an open one, and each makes a new picture: the old one is kept.
+
+## Make it…
+**Vary → Make it…**: **Cuter**, **Darker**, **More detailed** or **Zoomed out**. The picture is made again with the same seed and a few words added, so it stays the same picture.
+
+## Fix
+- **Vary → Fix → A spot…**: circle the part that went wrong (more than one if you like), say what is wrong (`extra finger`, `messy hair`) and only that part is redrawn.
+- **Fix → Face** and **Fix → Hands** redraw faces or hands (lesson 7; best on SD 1.5 and SDXL-type models).
+
+## Time-lapse
+Just made one you love? **Save time-lapse** in the open picture turns its preview steps into a short clip of it forming.
+
+## Start-image tools
+In **Image → Image** and **Inpaint** the start picture has **Rotate**, **Flip**, **Crop…** and **Back to the original**. **Use in → Expand** adds room on the sides, so a portrait can become a wide picture (lesson 9).
+[go: Open the Gallery | gallery]

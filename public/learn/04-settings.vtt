@@ -1,76 +1,82 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:02.750
+00:00:00.000 --> 00:00:02.550
 Four numbers do most of the work.
 
-00:00:02.800 --> 00:00:10.650
-They live in the Sampling section, so switch the panel to Advanced to see them,
+00:00:02.600 --> 00:00:08.150
+They live in the Sampling section, so switch the panel to Advanced to see them.
 
-00:00:10.700 --> 00:00:16.050
-and each one has a question mark with the same advice.
+00:00:08.200 --> 00:00:11.850
+Each one has a question mark with the same advice.
 
-00:00:16.100 --> 00:00:18.950
+00:00:11.900 --> 00:00:22.750
+And the quickest way to get all four right is the Recommended settings button under Sampling.
+
+00:00:22.800 --> 00:00:26.450
+It fills them in the way the makers of your model type suggest.
+
+00:00:26.500 --> 00:00:29.350
 Steps is how many passes the model takes.
 
-00:00:19.000 --> 00:00:20.750
-Twenty to thirty is normal.
+00:00:29.400 --> 00:00:34.750
+For SDXL and Illustrious, twenty to thirty is normal.
 
-00:00:20.800 --> 00:00:23.650
-Fewer is blurry, and more than forty rarely helps.
+00:00:34.800 --> 00:00:36.950
+Newer model types differ a lot.
 
-00:00:23.700 --> 00:00:30.550
-Fast models, with names like Lightning, Turbo or Hyper, want four to eight.
+00:00:37.000 --> 00:00:40.150
+Krea two wants about eight, Klein four, and Anima about thirty.
 
-00:00:30.600 --> 00:00:35.050
+00:00:40.200 --> 00:00:48.950
+Fast models, with names like Lightning or Turbo, want four to eight.
+
+00:00:49.000 --> 00:00:51.350
 CFG is how strictly the model follows the prompt.
 
-00:00:35.100 --> 00:00:38.050
-Four to seven suits most models.
+00:00:51.400 --> 00:00:53.550
+Four to seven suits SDXL and SD one point five.
 
-00:00:38.100 --> 00:00:42.250
+00:00:53.600 --> 00:00:57.350
 Too high, and colors burn and shapes break.
 
-00:00:42.300 --> 00:00:49.969
-Flux and Krea use one here, and listen to Shift instead, also called distilled CFG,
+00:00:57.400 --> 00:01:04.050
+Flux, Krea and Z-Image keep CFG at one, and use a second number instead.
 
-00:00:50.019 --> 00:00:51.550
-at three to four.
+00:01:04.100 --> 00:01:09.450
+On Flux one it's called Distilled CFG, at about three and a half.
 
-00:00:51.600 --> 00:00:56.250
+00:01:09.500 --> 00:01:12.050
+On the others it's called Shift.
+
+00:01:12.100 --> 00:01:15.850
+Krea two likes about one point one five.
+
+00:01:15.900 --> 00:01:20.450
 The sampler is the method, and the scheduler is its schedule.
 
-00:00:56.300 --> 00:01:00.750
-Euler a with Automatic is a safe start everywhere.
+00:01:20.500 --> 00:01:27.150
+For SDXL-type models, Euler a with Automatic is a safe start.
 
-00:01:00.800 --> 00:01:05.250
-Changing these changes the look a little, not the content.
+00:01:27.200 --> 00:01:31.450
+Recommended settings picks the right pair for the others.
 
-00:01:05.300 --> 00:01:07.350
+00:01:31.500 --> 00:01:33.550
 Size matters too.
 
-00:01:07.400 --> 00:01:10.150
+00:01:33.600 --> 00:01:36.050
 Every model has a native size.
 
-00:01:10.200 --> 00:01:15.550
+00:01:36.100 --> 00:01:39.050
 SD one point five likes five twelve by seven sixty-eight.
 
-00:01:15.600 --> 00:01:22.350
-SDXL, Illustrious and Anima like eight thirty-two by twelve sixteen.
+00:01:39.100 --> 00:01:44.050
+SDXL and Illustrious like eight thirty-two by twelve sixteen.
 
-00:01:22.400 --> 00:01:27.140
-Going far above the native size gives doubled heads and extra limbs,
+00:01:44.100 --> 00:01:52.350
+Going far above the native size gives doubled heads and extra limbs, so use Hires fix or Upscale to get big instead.
 
-00:01:27.190 --> 00:01:30.450
-so use Hires fix or Upscale to get big instead.
+00:01:52.400 --> 00:02:01.450
+Once a model type looks right, Save as default, next to Model type, keeps those settings for it.
 
-00:01:30.500 --> 00:01:34.699
-And when a setting usually spoils the picture,
-
-00:01:34.749 --> 00:01:38.763
-Studio shows a note when you press Generate,
-
-00:01:38.813 --> 00:01:42.550
-with a fix button and a Keep mine button.
-
-00:01:42.600 --> 00:01:48.230
-You can switch that check off in Settings, General, under Prompt box.
+00:02:01.500 --> 00:02:12.680
+And when a setting usually spoils the picture, Studio shows a note when you press Generate, with a fix button and a Keep mine button.

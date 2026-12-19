@@ -1,7 +1,6 @@
 # LoRAs, characters and presets
 ~ 5 min
 audio: 08-loras-characters.mp3
-video: 08-loras-characters.mp4
 A LoRA is a small add-on that teaches a model one thing: a character, an art style, an outfit, a pose. It must match the model type (an Illustrious LoRA on an Illustrious model).
 
 ## Adding a LoRA
@@ -11,7 +10,12 @@ Press **Add a LoRA…** under the prompt (or L). Click a card and `<lora:name:0.
 Many LoRAs need a word in the prompt to wake up. The card shows them; they are not added for you. The **pencil** on a card opens the LoRA editor: give it a shorter name, a default weight, and select which of its words go in with it, every time.
 
 ## Characters
-A **Character card** (on the left, under Presets) keeps a character's LoRA, trigger words, outfits and expressions, and the negative that goes with it. Click it and press **Insert**, and the LoRA, words and negative land in the prompt in one go; pick an outfit or expression to add those. Make one from a preset you already have, or from scratch.
+A **Character card** (on the left, under Presets) keeps one character together:
+- **Looks and trigger words**: what never changes (the LoRA's trigger word, hair, eyes, body).
+- A **LoRA for each model type**, so one card works on Anima and on Illustrious.
+- **Outfits** and **expressions**, and the negative that goes with her.
+
+Click it and press **Insert**, and it all lands in the prompt in one go; pick an outfit or expression to add those. **From presets…** makes a card from presets you already have: select them in the list and check the draft. Lesson 22 goes deeper.
 
 ## Presets
 A **preset** is the whole form: model, size, steps, prompt, everything. **+ New** saves what is on screen; clicking a preset loads it. Folders keep them tidy. The Starter presets are a good base for each model type.

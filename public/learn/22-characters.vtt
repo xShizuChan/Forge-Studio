@@ -1,0 +1,73 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:07.250
+A Character card keeps everything about one character in one place, so you never retype her.
+
+00:00:07.300 --> 00:00:10.550
+The cards live on the left, under Presets.
+
+00:00:10.600 --> 00:00:14.350
+The easiest way to make one is From presets.
+
+00:00:14.400 --> 00:00:17.450
+It lists your presets by folder.
+
+00:00:17.500 --> 00:00:26.150
+Select the ones for that character, like one per outfit or one per model type, and press Make a draft.
+
+00:00:26.200 --> 00:00:36.350
+Studio puts the hair, eyes and body tags in her looks, leaves out framing and background, and puts the rest in an outfit.
+
+00:00:36.400 --> 00:00:40.550
+Check it, fix anything, and press Save.
+
+00:00:40.600 --> 00:00:44.350
+Or press Plus New and fill it in yourself.
+
+00:00:44.400 --> 00:00:47.850
+The first box is Looks and trigger words.
+
+00:00:47.900 --> 00:00:52.550
+That's what never changes: the LoRA's trigger word, hair, eyes and body.
+
+00:00:52.600 --> 00:01:00.250
+Below it, add a LoRA row for each model type you use, with its weight.
+
+00:01:00.300 --> 00:01:06.850
+When you press Insert, Studio uses the row that matches the model type picked in Model.
+
+00:01:06.900 --> 00:01:09.550
+Then outfits and expressions.
+
+00:01:09.600 --> 00:01:10.450
+Write each one once in Words.
+
+00:01:10.500 --> 00:01:18.150
+If you use both kinds of checkpoints, give a model type its own words too.
+
+00:01:18.200 --> 00:01:20.150
+Anima, Flux and Krea like whole sentences.
+
+00:01:20.200 --> 00:01:22.250
+Illustrious likes tags.
+
+00:01:22.300 --> 00:01:24.850
+Studio picks the right wording for the checkpoint.
+
+00:01:24.900 --> 00:01:29.650
+To use the card, click it and press Insert.
+
+00:01:29.700 --> 00:01:32.150
+Then click an outfit or an expression to add it.
+
+00:01:32.200 --> 00:01:35.650
+Clicking another one swaps it.
+
+00:01:35.700 --> 00:01:50.950
+The Make menu on a card draws a sheet of every outfit and expression, the whole set, which is a profile picture, a phone wallpaper, stickers and a manga cameo, or a short story.
+
+00:01:51.000 --> 00:01:56.250
+Pictures shows everything you've made with her.
+
+00:01:56.300 --> 00:02:05.470
+And in Settings, Saving and privacy, Share presets and characters exports your cards to a file, for a backup or a friend.

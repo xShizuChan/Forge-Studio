@@ -3,62 +3,59 @@ WEBVTT
 00:00:00.000 --> 00:00:02.850
 Models draw best at their native size.
 
-00:00:02.900 --> 00:00:08.550
+00:00:02.900 --> 00:00:08.250
 So to get a big, detailed picture, draw small first, then grow it.
 
-00:00:08.600 --> 00:00:13.850
+00:00:08.300 --> 00:00:13.150
 The four sections marked Fix and polish all do a version of that.
 
-00:00:13.900 --> 00:00:17.550
-Hires fix is the best general answer.
+00:00:13.200 --> 00:00:20.150
+Hires fix draws the picture at normal size, enlarges it, and draws over it once more.
 
-00:00:17.600 --> 00:00:24.150
-It draws the picture at normal size, enlarges it, and draws over it once more.
-
-00:00:24.200 --> 00:00:30.650
+00:00:20.200 --> 00:00:26.550
 Scale one and a half to two, denoise around point four, ten to fifteen steps.
 
-00:00:30.700 --> 00:00:37.328
-Under any finished picture, Upscale makes a bigger copy with an upscaler model,
+00:00:26.600 --> 00:00:33.050
+It works with SD one point five, SDXL, Illustrious and Anima.
 
-00:00:37.378 --> 00:00:38.850
-without redrawing.
+00:00:33.100 --> 00:00:39.750
+On Flux, Krea two and Klein it can break Forge, so Studio warns you there.
 
-00:00:38.900 --> 00:00:43.050
+00:00:39.800 --> 00:00:43.750
+Use Upscale or Detail Daemon with those instead.
+
+00:00:43.800 --> 00:00:50.850
+Under any finished picture, Upscale makes a bigger copy with an upscaler model, without redrawing.
+
+00:00:50.900 --> 00:00:55.150
 It's fast and faithful, but it adds no new detail.
 
-00:00:43.100 --> 00:00:47.550
+00:00:55.200 --> 00:00:59.750
 The small arrow next to it picks the upscaler and the scale.
 
-00:00:47.600 --> 00:00:52.150
-Detail Daemon adds fine detail while the picture is drawn.
+00:00:59.800 --> 00:01:06.550
+Detail Daemon adds fine detail while the picture is drawn, and it works with every model type.
 
-00:00:52.200 --> 00:00:56.250
+00:01:06.600 --> 00:01:09.350
+That's why it's in the Simple view too.
+
+00:01:09.400 --> 00:01:13.450
 Zero point one to zero point three is plenty.
 
-00:00:56.300 --> 00:01:01.050
+00:01:13.500 --> 00:01:18.250
 The Refiner lets a second model finish the last part of the drawing.
 
-00:01:01.100 --> 00:01:03.250
+00:01:18.300 --> 00:01:20.850
 Most people never need it.
 
-00:01:03.300 --> 00:01:06.450
+00:01:20.900 --> 00:01:24.450
 Last, the Draft switch under Generate.
 
-00:01:06.500 --> 00:01:12.150
+00:01:24.500 --> 00:01:30.750
 It skips Hires fix and ADetailer, so you see a rough result fast.
 
-00:01:12.200 --> 00:01:14.850
-It works in Text to Image.
+00:01:30.800 --> 00:01:37.950
+When you like one, press Finish under it, and it is made again in full with the same seed.
 
-00:01:14.900 --> 00:01:17.983
-When you like one, press Finish under it,
-
-00:01:18.033 --> 00:01:21.650
-and it is made again in full with the same seed.
-
-00:01:21.700 --> 00:01:27.350
-In the Gallery, drafts are marked, and a Drafts filter lists them.
-
-00:01:27.400 --> 00:01:30.570
+00:01:38.000 --> 00:01:41.280
 Lesson fourteen has more quick ways to work.

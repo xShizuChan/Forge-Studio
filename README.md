@@ -9,7 +9,7 @@ Forge Studio is a separate project. It is not made by, affiliated with or endors
 ## What you get
 
 - One clean page for Text → Image, Image → Image, Inpaint and Video (Wan 2.2), with presets, a prompt library and character cards.
-- A **Simple** view for newcomers (Model, Size, Seed, Hires fix, ADetailer) and an **Advanced** view with everything from Forge's txt2img tab.
+- A **Simple** view for newcomers (Model, Size, Seed, Hires fix, ADetailer, Detail Daemon) and an **Advanced** view with everything from Forge's txt2img tab.
 - Your Forge extensions in plain panels: ADetailer, ControlNet, Dynamic Prompts, Forge Couple, Detail Daemon, Never OOM, X/Y/Z plot and more.
 - A queue, undo / redo, LoRA chips with weight sliders, tag suggestions, recent prompts and a pose library.
 - A gallery with favorites, albums, compare, export and PNG Info; a CivitAI browser that downloads straight into the right Forge folder.

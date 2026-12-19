@@ -748,7 +748,7 @@ body:has(.minilive:not([hidden])) .totop { right: 252px; }
 .chgrel > summary::before { content: ""; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .15s var(--ease); margin-right: 2px; }
 .chgrel[open] > summary::before { transform: rotate(45deg); }
 .chgsum { margin-left: auto; display: flex; gap: 6px; }
-.chgnow { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--accent); color: #fff; }
+.chgnow { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--accent); color: var(--cta-text, #fff); }
 .chgbody { padding: 0 16px 12px; border-top: 1px solid var(--line); }
 .chgbody h4 { font: 600 14px var(--display); margin: 16px 0 6px; color: var(--accent-ink); }
 .chgbody p { margin: 10px 0; color: var(--muted); }
@@ -1657,7 +1657,7 @@ header .arrangebar > span { flex: 1 1 320px; }
 .pixels { image-rendering: pixelated; }
 .frame .zoombtn, .cowrap .zoombtn, .cowrap .lbfull { position: absolute; background: rgba(0, 0, 0, .35); }
 :is(.lbstage, .frame, .cvstage, .dbstage, .cowrap):hover :is(.zoombtn, .lbfull), .zoombtn:focus-visible, .zoombtn.on { opacity: 1; }
-.zoombtn.on { background: var(--accent); color: var(--accent-ink, #fff); }
+.zoombtn.on { background: var(--accent); color: var(--cta-text, #fff); } /* not --accent-ink: on dark themes it is the same pink as --accent, so the icon vanished */
 .frame .zoombtn { top: 54px; }
 .cowrap .lbfull { top: 12px; right: 12px; }
 .cowrap .lbnav { z-index: 5; }

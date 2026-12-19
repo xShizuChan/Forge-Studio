@@ -1393,7 +1393,7 @@ async function run(job, queued) {
         if (isVid(en) && !stopReq) window.Video.done(en.secs);
       }
       if (fix) break; // job.done stays: this picture is made again once Forge is back
-      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); window.Explain?.timed(job, entries); window.Lapse?.done(job, entries); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
+      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); mlAdd(job, entries); window.Explain?.timed(job, entries); window.Lapse?.done(job, entries); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
     }
     if (fix) { // the job waits at the front; the queue goes on when Forge is back (setForge → pump)
       msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);
@@ -1423,7 +1423,7 @@ async function run(job, queued) {
     clearInterval(poll); running = null; busy = false; curJob = ''; liveBtn();
     $('#bar').style.width = '0'; document.body.style.setProperty('--p', 0); document.body.classList.remove('busy');
     document.title = 'Forge Studio'; status(msg); if (!queue.length) announce(msg); // chime once, when the queue runs empty
-    pump();
+    pump(); miniLive();
   }
 }
 // Recipes (recipe.js, the "Then" boxes under Generate): after a new picture, the selected steps run on it in turn, each on the
@@ -1718,10 +1718,31 @@ async function progress() {
     const left = (v && v.eta(ms)) ?? (p.eta_relative && (!v || st.sampling_step > 0) ? Math.round(p.eta_relative) : 0); // Forge's guess is wild while models load
     $('#bar').style.width = pct + '%'; document.body.style.setProperty('--p', pct / 100); document.title = `${pct}% · Forge Studio`; // --p: the Generate button's fill and the line under the picture
     status(`${curWhat} ${curJob} · ${st.job === 'comfy' ? p.textinfo || '' : `${v ? v.what() + ' · ' : ''}step ${st.sampling_step ?? 0}/${st.sampling_steps ?? '?'}`}${left ? ` · ~${dur(left * 1000)} left` : ''} · ${dur(ms)}`);
-    window.Lapse?.frame(p.current_image, st);
+    window.Lapse?.frame(p.current_image, st); miniLive(p.current_image, pct);
     if (p.current_image && !pinned) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
   } catch {}
 }
+// ---------- the mini viewer: on any page but Create, while pictures are made, a corner card shows the one taking shape, how far
+// its group is (a Story, Draw all in Manga, Pick from 9…) and the last ones made, so a long run never looks stuck ----------
+const ml = { group: null, thumbs: [], hid: false, title: '' };
+const mlGroup = j => j?.set?.id || (j?.manga ? 'manga' : j?.id);
+function mlAdd(job, entries) {
+  if (mlGroup(job) !== ml.group) return;
+  for (const en of entries) if (!en.grid) ml.thumbs.push(stillUrl(en));
+  $('#mlThumbs').innerHTML = ml.thumbs.slice(-6).map(u => `<img src="${esc(u)}" alt="">`).join('');
+  $('#mlImg').src = ml.thumbs.at(-1) || ''; // until the next one shows its first steps
+}
+function miniLive(img, pct) {
+  const box = $('#miniLive'), next = running || (!qPaused && forgeUp && queue[0]);
+  if (next && mlGroup(next) !== ml.group) Object.assign(ml, { group: mlGroup(next), thumbs: [], hid: false }), $('#mlThumbs').innerHTML = '', $('#mlImg').removeAttribute('src');
+  box.hidden = !next || ml.hid || $('.view.on')?.id === 'create'; if (box.hidden) return;
+  const left = [running, ...queue].filter(j => j && mlGroup(j) === ml.group).reduce((s, j) => s + Math.max(0, j.count - j.done), 0), made = ml.thumbs.length;
+  $('#mlTitle').textContent = next.label || next.what || 'Picture';
+  $('#mlStep').textContent = (made + left > 1 ? `Picture ${made + 1} of ${made + left}` : 'Making it') + (running ? (pct ? ` · ${pct}%` : ' · starting') : ' · next one starting');
+  if (img) $('#mlImg').src = 'data:image/png;base64,' + img;
+}
+$('#mlPic').onclick = () => show('create');
+$('#mlHide').onclick = () => { ml.hid = true; $('#miniLive').hidden = true; };
 $('#generate').onclick = generate;
 $('#generate').oncontextmenu = e => { e.preventDefault(); setForever(!forever); };
 $('#forever').onclick = () => setForever(!forever);
@@ -2937,7 +2958,7 @@ function show(v) {
   $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
   if (v === 'gallery') renderGallery(); if (v === 'settings') renderSettings(); if (v === 'civitai') window.Civitai?.shown(); if (v === 'danbooru') window.Danbooru?.shown(); if (v === 'extbrowse') window.ExtBrowse?.shown(); if (v === 'learn') window.Learn?.shown(); if (v === 'merge') window.Merge?.shown(); if (v === 'manga') window.Manga?.shown(); if (v === 'train') window.Train?.shown();
   window.Tour?.shown(v); // the first visit offers a tour
-  store.set('view', v);
+  store.set('view', v); miniLive();
   requestAnimationFrame(() => scrollTo(0, viewScroll[v] || 0));
 }
 addEventListener('resize', () => { for (const p of $$('.navpop:popover-open, .forgepop:popover-open, .libmenu:not(.tagpop):popover-open')) try { p.hidePopover(); } catch {} });

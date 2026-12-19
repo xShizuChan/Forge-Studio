@@ -1485,6 +1485,13 @@
   <div class="sheetbody"><p class="hint" id="setHint"></p><div class="setgrid" id="setGrid"></div></div>
   <div class="sheetfoot row" id="setFoot"></div>
 </dialog>
+<!-- The mini viewer (app.js miniLive): pictures being made, seen from any page but Create -->
+<aside id="miniLive" class="minilive" hidden aria-live="polite">
+  <button class="mlpic" id="mlPic" type="button" title="Open Create to watch it big"><img id="mlImg" alt="The picture being made"></button>
+  <div class="mltext"><b id="mlTitle"></b><span class="hint" id="mlStep"></span></div>
+  <div class="mlthumbs" id="mlThumbs"></div>
+  <button class="icon ghost mlx" id="mlHide" type="button" aria-label="Hide until the next pictures" title="Hide until the next pictures"><svg class="i"><use href="#i-x"/></svg></button>
+</aside>
 <!-- Story mode (story.js): a short story → scenes → one picture each, then a manga -->
 <dialog id="storyDlg" class="sheet" aria-labelledby="storyTitle" data-tint="manga">
   <div class="sheethead"><h2 id="storyTitle">From a story</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>

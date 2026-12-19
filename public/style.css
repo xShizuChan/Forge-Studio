@@ -1734,3 +1734,18 @@ input.dsmax { width: 90px; flex: none; }
   :root[data-free] #create > .left { grid-column: var(--fx) / span var(--fw); grid-row: var(--fy) / span var(--fh); margin: 8px; min-width: 0; position: relative; top: auto; align-self: start;
     max-height: calc(var(--fh) * var(--fl-row) - 16px); overflow: auto; scrollbar-width: thin; }
 }
+
+/* The mini viewer (app.js miniLive): pictures being made, in a corner of every page but Create */
+.minilive { position: fixed; right: 16px; bottom: 16px; z-index: 40; width: 220px; padding: 10px; display: grid; gap: 8px;
+  background: var(--card); border: 1px solid var(--line-2); border-radius: 16px; box-shadow: var(--pop); }
+.minilive[hidden] { display: none; }
+.mlpic { padding: 0; border: 0; background: var(--field); border-radius: 10px; overflow: hidden; aspect-ratio: 1; cursor: zoom-in; display: grid; place-items: center; }
+.mlpic img { width: 100%; height: 100%; object-fit: contain; }
+.mlpic img:not([src]) { visibility: hidden; }
+.mltext { display: grid; gap: 2px; min-width: 0; font-size: 12px; }
+.mltext b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mlthumbs { display: flex; gap: 4px; }
+.mlthumbs:empty { display: none; }
+.mlthumbs img { width: 30px; height: 30px; object-fit: cover; border-radius: 6px; }
+.mlx { position: absolute; right: 14px; top: 14px; background: var(--card); border-radius: 99px; }
+@media (max-width: 600px) { .minilive { width: 160px; right: 8px; bottom: 8px; } }

@@ -2026,6 +2026,13 @@ $('#grid').addEventListener('error', e => {
     catch {} finally { setTimeout(() => { missTimer = 0; }, 2000); }
   }, 300);
 }, true);
+// Date headings fold: a click folds or opens that day (remembered). Days past the newest ~300 pictures start folded.
+// In a search, filter or album the folds are for that view only (everything starts by the same rule) and are not remembered.
+const DAY_PAGE = 300; let dayShown = {}, dayView = '', viewOpen = {}; // dayShown: day → tiles drawn so far (Show more adds a page)
+const plainView = () => gFilter === 'all' && !gAlbum && !gSimilar && !$('#gSearch').value.trim() && !window.GalFilter.active(gF);
+const foldsNow = () => plainView() ? gOpen : viewOpen;
+let gOpen = {}; try { gOpen = JSON.parse(localStorage.getItem('studio.galDays') || '{}'); } catch {}
+const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 function renderGallery() {
   const n = unsaved().length;
   if (!n && gFilter === 'unsaved') { setGFilter('all'); if (selNote) { gSel.clear(); selNote = ''; } } // "Delete unsaved…" picks that got saved meanwhile: not picked any more
@@ -2033,18 +2040,20 @@ function renderGallery() {
   $('#gClearUnsaved').textContent = `Delete unsaved (${n})…`;
   const drafts = D.history.some(h => h.draft); $('#gDrafts').hidden = !drafts; if (!drafts && gFilter === 'draft') setGFilter('all');
   drawFilters();
-  const all = galleryItems(), items = all.slice(0, 400), days = new Map(), q = $('#gSearch').value;
-  // by day; Find similar: one list in its own order
-  items.forEach((h, i) => { const d = gSimilar ? 'Most alike first' : dayOf(h.time); if (!days.has(d)) days.set(d, []); days.get(d).push([h, i]); });
-  $('#grid').innerHTML = [...days].map(([day, list]) => `<h3 class="day">${esc(day)}<span>${list.every(([h]) => isVid(h)) ? plural(list.length, 'video') : plural(list.length, 'picture')}</span></h3><div class="grid">` + list.map(([h, i]) => { const [w, hh] = dims(h); return (
-    `<figure data-i="${i}" tabindex="0" data-tint="${MODES[h.mode] ? h.mode : 'txt2img'}" class="${isVid(h) ? 'vid' : ''}${gSel.has(h) ? ' sel' : ''}"${isVid(h) ? ` data-file="${esc(h.file)}"` : ''}` +
-    `${gSelMode ? ` role="checkbox" aria-checked="${gSel.has(h)}"` : ''} style="--r:${(w / hh).toFixed(3)}" title="${esc([(h.prompt || '').split('\n')[0].slice(0, 140), h.seed != null && 'seed ' + h.seed].filter(Boolean).join(' · '))}"><img loading="lazy" src="${stillUrl(h)}" alt="">` +
-    `<span class="tag mode">${MODES[h.mode] || MODES.txt2img}${h.draft ? ' · Draft' : ''}</span>` +
-    (isVid(h) ? `<span class="vbadge" data-tint="video">${icon('play')}Video · ${+((h.frames - 1) / h.fps).toFixed(2)} s</span>` : '') +
-    (h.incog ? '<span class="badge incog">Incognito</span>' : h.saved === false ? '<span class="badge">Unsaved</span>' : '') +
-    `<button class="heart" aria-pressed="${!!h.fav}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>` +
-    `<figcaption>${modeName(h) ? `${esc(modeName(h))} · ` : ''}${esc(h.preset)} · seed ${esc(h.seed)}</figcaption></figure>`); }).join('') + '</div>').join('');
-  $('#gCount').textContent = all.length ? plural(all.length, 'picture') + (all.length > 400 ? ' · showing the newest 400' : '') : '';
+  const all = galleryItems(), days = new Map(), q = $('#gSearch').value;
+  // by day; Find similar: one list in its own order. Folded days draw no tiles, so thousands of pictures stay quick.
+  all.forEach((h, i) => { const k = gSimilar ? 'alike' : dayKey(h.time); let d = days.get(k); if (!d) days.set(k, d = { label: gSimilar ? 'Most alike first' : dayOf(h.time), list: [] }); d.list.push([h, i]); });
+  const view = JSON.stringify([gFilter, gAlbum, gSimilar, q, gF]); if (view !== dayView) { dayView = view; dayShown = {}; viewOpen = {}; }
+  const folds = foldsNow(); let before = 0;
+  $('#grid').innerHTML = [...days].map(([k, { label, list }]) => {
+    const open = gSimilar || (folds[k] ?? before < DAY_PAGE), n = Math.min(list.length, dayShown[k] || DAY_PAGE), left = list.length - n; before += list.length;
+    const count = `<span>${list.every(([h]) => isVid(h)) ? plural(list.length, 'video') : plural(list.length, 'picture')}</span>`;
+    return (gSimilar ? `<h3 class="day">${esc(label)}${count}</h3>`
+      : `<h3 class="day"><button type="button" class="dayfold" data-day="${k}" aria-expanded="${open}" title="${open ? 'Fold this day' : 'Show this day'}">${icon('down')}${esc(label)}${count}</button></h3>`)
+      + (!open ? '' : `<div class="grid">${list.slice(0, n).map(tile).join('')}</div>`
+        + (left ? `<div class="row daymore"><button class="ghost sm" type="button" data-daymore="${k}">Show ${Math.min(left, DAY_PAGE)} more (${left} left this day)</button></div>` : ''));
+  }).join('');
+  $('#gCount').textContent = all.length ? plural(all.length, 'picture') : '';
   $('#gEmpty').hidden = all.length > 0;
   const nf = window.GalFilter.active(gF); $('#gEmptyClear').hidden = !nf;
   $('#gEmptyTitle').textContent = q ? 'Nothing matches that' : nf ? 'No pictures match those filters' : gFilter === 'fav' ? 'No favorites yet' : gFilter === 'video' ? 'No videos yet' : gAlbum ? 'This album is empty' : 'Nothing here yet';
@@ -2054,6 +2063,14 @@ function renderGallery() {
   drawAlbums(); drawSel(); window.Pics?.pull(); // pics.js: the tags for the search (once per 30 s at most)
   if (document.activeElement !== $('#gSize')) $('#gSize').value = parseInt(getComputedStyle($('#grid')).getPropertyValue('--gh')) || 250; // the stored size, or the default for this width
 }
+function tile([h, i]) { const [w, hh] = dims(h); return (
+    `<figure data-i="${i}" tabindex="0" data-tint="${MODES[h.mode] ? h.mode : 'txt2img'}" class="${isVid(h) ? 'vid' : ''}${gSel.has(h) ? ' sel' : ''}"${isVid(h) ? ` data-file="${esc(h.file)}"` : ''}` +
+    `${gSelMode ? ` role="checkbox" aria-checked="${gSel.has(h)}"` : ''} style="--r:${(w / hh).toFixed(3)}" title="${esc([(h.prompt || '').split('\n')[0].slice(0, 140), h.seed != null && 'seed ' + h.seed].filter(Boolean).join(' · '))}"><img loading="lazy" src="${stillUrl(h)}" alt="">` +
+    `<span class="tag mode">${MODES[h.mode] || MODES.txt2img}${h.draft ? ' · Draft' : ''}</span>` +
+    (isVid(h) ? `<span class="vbadge" data-tint="video">${icon('play')}Video · ${+((h.frames - 1) / h.fps).toFixed(2)} s</span>` : '') +
+    (h.incog ? '<span class="badge incog">Incognito</span>' : h.saved === false ? '<span class="badge">Unsaved</span>' : '') +
+    `<button class="heart" aria-pressed="${!!h.fav}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>` +
+    `<figcaption>${modeName(h) ? `${esc(modeName(h))} · ` : ''}${esc(h.preset)} · seed ${esc(h.seed)}</figcaption></figure>`); }
 // Filters row (galfilter.js): a menu for each choice, built from what the gallery holds now, with how many pictures each has.
 const SHAPES = { portrait: 'Portrait', landscape: 'Landscape', square: 'Square' }, DATES = { today: 'Today', week: 'Last 7 days', month: 'Last 30 days' };
 function setGFilter(f) { gFilter = f; $$('[data-filter]').forEach(x => x.classList.toggle('on', x.dataset.filter === f)); }
@@ -2133,7 +2150,7 @@ $('#gAlbum').onchange = async e => {
   renderGallery();
 };
 // Select mode: a click picks a picture instead of opening it, Shift+click the ones between, Esc leaves.
-const selected = () => { const on = new Set(galleryItems().slice(0, 400)); return [...gSel].filter(h => on.has(h)); }; // what is on show only (the 400 drawn tiles): not one removed meanwhile, nor one another album, filter or search hides
+const selected = () => { const on = new Set(galleryItems()); return [...gSel].filter(h => on.has(h)); }; // what is in this view only: not one removed meanwhile, nor one another album, filter or search hides
 function setSelMode(on) {
   gSelMode = on; gSel.clear(); gAnchor = null; selNote = '';
   $('#gallery').toggleAttribute('data-sel', on); $('#gSelect').setAttribute('aria-pressed', on); $('#gSelect').classList.toggle('on', on);
@@ -2155,7 +2172,7 @@ function markSel(items = galleryItems()) {
 }
 function pick(items, i, range) {
   const h = items[i], a = items.indexOf(gAnchor);
-  if (range && a >= 0 && a < 400) for (const x of items.slice(Math.min(a, i), Math.max(a, i) + 1)) gSel.add(x);
+  if (range && a >= 0) for (const x of items.slice(Math.min(a, i), Math.max(a, i) + 1)) gSel.add(x);
   else { if (gSel.has(h)) gSel.delete(h); else gSel.add(h); gAnchor = h; }
   markSel(items);
 }
@@ -2169,14 +2186,14 @@ const neverSaved = n => !n ? '' : `\n\n${n === 1 ? 'One of them was' : `${n} of 
 const someNames = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
 $('#gSelect').onclick = () => setSelMode(!gSelMode);
 $('#selDone').onclick = () => setSelMode(false);
-const pickShown = () => { for (const h of galleryItems().slice(0, 400)) gSel.add(h); }; // the tiles drawn (the newest 400)
+const pickShown = () => { for (const h of galleryItems()) gSel.add(h); }; // every picture in this view, folded days too
 $('#selAll').onclick = () => { pickShown(); markSel(); };
 $('#selNone').onclick = () => { gSel.clear(); gAnchor = null; markSel(); };
 // Delete unsaved: Select mode on, every unsaved picture picked (nothing is deleted yet: the person unpicks the ones to keep, then presses Delete).
 $('#gClearUnsaved').onclick = () => {
   gAlbum = ''; $('#gSearch').value = ''; gF = { ...window.GalFilter.BLANK }; setGFilter('unsaved');
   setSelMode(true); pickShown();
-  selNote = 'Unselect any you want to keep, then press Delete.' + (unsaved().length > 400 ? ' Only the newest 400 are picked.' : '');
+  selNote = 'Unselect any you want to keep, then press Delete.';
   renderGallery();
 };
 $('#selFav').onclick = async () => {
@@ -2288,6 +2305,9 @@ async function toggleFav(h, btn) {
   try { await api('/studio/fav', { method: 'POST', body: { file: h.file, time: h.time, fav: h.fav } }); } catch (e) { toast('Could not save the favorite: ' + e.message, 'bad'); }
 }
 $('#grid').onclick = e => {
+  const fold = e.target.closest('[data-day]'), more = e.target.closest('[data-daymore]');
+  if (fold) { const k = fold.dataset.day, f = foldsNow(); f[k] = fold.getAttribute('aria-expanded') !== 'true'; if (f === gOpen) localStorage.setItem('studio.galDays', JSON.stringify(gOpen)); renderGallery(); return $(`#grid [data-day="${k}"]`)?.focus(); }
+  if (more) { const k = more.dataset.daymore; dayShown[k] = (dayShown[k] || DAY_PAGE) + DAY_PAGE; return renderGallery(); }
   const fg = e.target.closest('figure'); if (!fg) return;
   const items = galleryItems(), h = items[+fg.dataset.i], heart = e.target.closest('.heart');
   if (!h) return renderGallery(); // a stale tile (e.g. "Today" past midnight): draw again
@@ -3093,7 +3113,7 @@ $('#helpPop').addEventListener('toggle', e => $('#helpBtn').setAttribute('aria-e
 $('#helpPop').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   $('#helpPop').hidePopover();
-  if (b.id === 'hpKeys') $('#helpDlg').showModal(); else if (b.id === 'hpLearn') show('learn'); else if (b.id === 'hpWelcome') openWelcome(); else window.Tour?.start();
+  if (b.id === 'hpKeys') $('#helpDlg').showModal(); else if (b.id === 'hpChanges') window.Changes?.open(); else if (b.id === 'hpLearn') show('learn'); else if (b.id === 'hpWelcome') openWelcome(); else window.Tour?.start();
 };
 $$('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 // click on the dimmed area closes; a dialog that answers (dlgResult) hears it as Esc, without waiting for 'close'

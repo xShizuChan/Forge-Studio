@@ -92,7 +92,7 @@
   <button class="icon ghost" id="arrangeBtn" aria-pressed="false" title="Arrange: move and resize the parts of this page, and put the tabs and sections in your own order" aria-label="Arrange the layout"><svg class="i"><use href="#i-grip"/></svg></button>
   <button class="icon ghost" id="helpBtn" aria-haspopup="menu" aria-expanded="false" title="Help: a guided look at this tab, the keyboard shortcuts, the lessons" aria-label="Help">?</button>
   <!-- Help (app.js): the tour of the tab on show (tour.js), the shortcuts (the ? key opens them straight away), Learn, the set-up guide -->
-  <div class="card libmenu" id="helpPop" popover aria-label="Help"><button data-tour title="Points out the parts of this tab one at a time">Show me around this tab</button><button id="hpKeys">Keyboard shortcuts</button><button id="hpLearn" title="Short lessons, in the Learn tab">Lessons</button><button id="hpWelcome" title="Forge’s folder, the save folder and a first picture">Set-up guide</button></div>
+  <div class="card libmenu" id="helpPop" popover aria-label="Help"><button data-tour title="Points out the parts of this tab one at a time">Show me around this tab</button><button id="hpChanges" title="The patch notes of every version: what is new, fixed and better">What’s new</button><button id="hpKeys">Keyboard shortcuts</button><button id="hpLearn" title="Short lessons, in the Learn tab">Lessons</button><button id="hpWelcome" title="Forge’s folder, the save folder and a first picture">Set-up guide</button></div>
   <button class="icon ghost" id="incogBtn" aria-pressed="false" aria-label="Incognito" title="Incognito: Studio remembers nothing new"><svg class="i"><use href="#i-incog"/></svg></button>
   <button class="icon ghost" id="themeBtn" title="Theme and colors (Settings → Appearance)" aria-label="Theme and colors"><svg class="i"><use href="#i-palette"/></svg></button>
   <button class="icon ghost" id="settingsBtn" data-view="settings" data-tint="settings" title="Settings  ( 9 )" aria-label="Settings"><svg class="i"><use href="#i-gear"/></svg></button>
@@ -1173,6 +1173,7 @@
           <p class="hint" id="sUpdState"></p>
           <div class="row"><button class="ghost" id="sUpdCheck">Check now</button><button class="ghost" id="sUpdShow" hidden>What’s new</button></div>
         </div>
+        <div class="row"><button class="ghost" type="button" data-changes title="What changed in every version">Patch notes</button></div>
         <div class="row"><button class="ghost" id="sWelcome">Open the welcome guide</button></div>
       </details>
     </div>
@@ -1628,6 +1629,12 @@
 </dialog>
 
 <!-- Keyboard shortcuts -->
+<dialog id="chgDlg" class="sheet" aria-labelledby="chgTitle" data-tint="about">
+  <div class="sheethead wrap"><h2 id="chgTitle">What’s new</h2>
+    <div class="seg" id="chgKinds" role="group" aria-label="Show"><button type="button" data-k="all" class="on">Everything</button><button type="button" data-k="new">New</button><button type="button" data-k="fixed">Fixed</button><button type="button" data-k="better">Better</button></div>
+    <span class="row tight" style="margin:0"><button class="ghost sm" type="button" id="chgAll">Open all</button><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></span></div>
+  <div class="sheetbody" id="chgList"></div>
+</dialog>
 <dialog id="helpDlg" class="sheet small" aria-label="Keyboard shortcuts">
   <div class="sheethead"><h2>Keyboard shortcuts</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="sheetbody keys">
@@ -1868,5 +1875,6 @@
 <script type="module" src="train.js"></script>
 <script type="module" src="cmdk.js"></script>
 <script type="module" src="tour.js"></script>
+<script type="module" src="changes.js"></script>
 </body>
 </html>

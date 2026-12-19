@@ -1362,6 +1362,16 @@
     <div class="row"><button class="primary" value="ok" id="sheetGo">Make the sheet</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
   </form>
 </dialog>
+<!-- Characters → From presets… (cards.js fromPresets): pick the presets of one character -->
+<dialog id="fromDlg" class="sheet small ask" aria-labelledby="fromTitle" data-tint="characters">
+  <form method="dialog" class="sheetbody">
+    <h2 id="fromTitle">Make a card from presets</h2>
+    <p class="hint">Select a preset of the character (or several, such as one per outfit or model type). Studio takes the LoRA, the looks (hair, eyes…) and the outfit from them, and you check the draft before saving. Your presets stay as they are.</p>
+    <div class="checks fromlist" id="fromList"></div>
+    <label class="lbl" for="fromName">Name of the character</label><input id="fromName" maxlength="80" spellcheck="false">
+    <div class="row"><button class="primary" value="ok" id="fromGo">Make a draft</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
 <!-- Export (cards.js): select what goes into the file -->
 <dialog id="exportDlg" class="sheet small ask" aria-labelledby="exportTitle" data-tint="share">
   <form method="dialog" class="sheetbody">

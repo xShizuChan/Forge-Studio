@@ -485,12 +485,16 @@ assert.deepEqual(draft.types.anima, { lora: 'S Anima', weight: 1.1 });
 assert.deepEqual(draft.types.xl, { lora: 'S XL', weight: 0.9, negative: 'bad, worse' });
 assert.deepEqual(draft.types.krea, { lora: '', weight: 1, trigger: 'A photo of a woman', negative: '3d' });
 assert.equal(draft.trigger, 'S'); assert.equal(draft.negative, 'bad');
-assert.deepEqual(draft.outfits, [{ name: 'From presets', text: 'best, solo, She wears a top.', alt: { xl: 'best, {a|b}, black top', krea: 'she smiles' } }]);
+assert.deepEqual(draft.outfits, [{ name: 'From presets', text: 'best, She wears a top.', alt: { xl: 'best, {a|b}, black top', krea: 'she smiles' } }]);
 // quality / style tags every preset shares stay out of the outfit (and never become the trigger)
 const qd = cardFromPresets([
   { name: 'Q 1', arch: 'xl', prompt: '<lora:Q:1>, Q, masterpiece, best quality, score_9, score_8_up, absurdres, very aesthetic, newest, anime coloring, 1girl, red dress, smile', negative: 'bad' },
   { name: 'Q 2', arch: 'xl', prompt: '<lora:Q:1>, Q, masterpiece, best quality, score_9, score_8_up, absurdres, very aesthetic, newest, anime coloring, 1girl, red dress, angry', negative: 'bad' }], 'Q');
-assert.equal(qd.trigger, 'Q'); assert.deepEqual(qd.outfits, [{ name: 'From presets', text: '1girl, red dress', alt: {} }]);
+assert.equal(qd.trigger, 'Q'); assert.deepEqual(qd.outfits, [{ name: 'From presets', text: 'red dress', alt: {} }]);
+// one preset: hair, eyes and body tags become the looks; framing and background are left out; a sentence stays in the outfit
+const one = cardFromPresets([{ name: 'Z full', arch: 'anima', prompt: '<lora:Z:1>, Z, masterpiece, solo, 1girl, full body, looking at viewer, long hair, silver hair, pink eyes, medium breasts, She wears a dress with long sleeves and a hair ribbon on her back., black dress, simple background, pastel pink background', negative: '' }], 'Z');
+assert.equal(one.trigger, 'Z, long hair, silver hair, pink eyes, medium breasts');
+assert.equal(one.outfits[0].text, 'She wears a dress with long sleeves and a hair ribbon on her back., black dress');
 assert.equal(cardFromPresets([{ name: 'Q 3', arch: 'xl', prompt: 'masterpiece, best quality, a cat', negative: '' }], 'Q').trigger, '');
 assert.ok(isQuality('Best Quality') && isQuality('score_7_up') && !isQuality('red dress') && !isQuality('quality control'));
 // cleaners: only known keys and types, a fresh id, no paths, nothing spread from the file

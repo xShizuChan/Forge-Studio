@@ -128,8 +128,11 @@ const shared = lists => lists.length ? [...new Set(lists[0])].filter(p => lists.
 // the prompt, not to a character, and a card has no field for them, so a draft leaves them out (your presets keep them).
 const QUALITY = /^(masterpiece|(best|amazing|high|good|normal|low|worst|medium) quality|score_\d+(_up)?|source_\w+|absurdres|highres|(very )?aesthetic|newest|recent|(very )?awa|year \d{4}|anime coloring|detailed shading|soft lighting|ultra[- ]detailed|extremely detailed|(4|8)k)$/i;
 export const isQuality = tag => QUALITY.test(String(tag).trim());
-// Simplification: a guess by shared comma parts (whatever every preset of a type has in common, minus quality tags, becomes one outfit
-// "From presets", looks included); telling looks from clothes would need a tag dictionary. The editor fixes it.
+// Looks (hair, eyes, body: short tags) join the name as the card's looks; framing, background and the like belong to the picture.
+const LOOK = /\b(hair|eyes?|pupils|bangs|braids?|ponytails?|twintails|ahoge|breasts|skin|ears|tail|horns?|wings|freckles|fangs?|eyebrows|eyelashes|petite|muscular|curvy)\b/i;
+const SCENE = /^(solo|\d\+?(girl|boy)s?|(full|upper|lower) body|cowboy shot|portrait|close-?up|wide shot|looking at (the )?viewer|from (above|below|side|behind)|on (left|right) side|.*\bbackground)$/i;
+// ponytail: a guess by shared comma parts and the two word lists above (whatever every preset of a type has in common: looks, the rest one
+// outfit "From presets"); a sentence stays in the outfit. The editor fixes the rest.
 // presets of one character → { name, trigger, negative, types, outfits: [From presets], expressions: [] }. Never changes them.
 export function cardFromPresets(presets, name) {
   const by = new Map();
@@ -138,8 +141,8 @@ export function cardFromPresets(presets, name) {
     const tag = findLoras(ps[0].prompt || '')[0], lora = tag ? tag.name.trim() : '', w = Number(tag?.weight);
     const lists = ps.map(p => splitParts(p.prompt).filter(x => !(lora && findLoras(x).some(l => l.name.trim() === lora) && x.startsWith('<lora:'))));
     const firsts = new Set(lists.map(l => l[0] || '')), trigger = firsts.size === 1 && !isQuality([...firsts][0]) ? [...firsts][0] : '';
-    const parts = shared(lists).filter(x => x !== trigger && !isQuality(x));
-    return { arch, n: ps.length, lora, weight: Number.isFinite(w) && tag.weight !== '' ? w : 1, trigger, outfit: parts.join(', '),
+    const parts = shared(lists).filter(x => x !== trigger && !isQuality(x) && !SCENE.test(x)), look = x => LOOK.test(x) && x.split(' ').length <= 4;
+    return { arch, n: ps.length, lora, weight: Number.isFinite(w) && tag.weight !== '' ? w : 1, trigger: [trigger, ...parts.filter(look)].filter(Boolean).join(', '), outfit: parts.filter(x => !look(x)).join(', '),
       negative: shared(ps.map(p => splitParts(p.negative))).join(', ') };
   });
   const main = per.reduce((a, b) => b.n > a.n ? b : a, per[0]) || {}; // the type with the most presets gives the general wording
@@ -331,7 +334,7 @@ function setup() {
         `<label class="cwl"><span class="lbl">Weight</span><span class="cw"><input type="range" min="0" max="2" step="0.05" data-w="${t}" value="${esc(x.weight)}" aria-label="Weight slider for ${esc(archLabel(t))}"><input type="number" step="0.05" min="-5" max="5" data-f="types.${t}.weight" value="${esc(x.weight)}"></span></label>` +
         `<button type="button" class="mini crm" data-rmtype="${t}" title="Remove ${esc(archLabel(t))} from this card">Remove</button>` +
         `<details class="more"${x.trigger || x.negative ? ' open' : ''}><summary>Different words for ${esc(archLabel(t))}</summary>` +
-        `<label><span class="lbl">Trigger words (empty: the general ones)</span><input data-f="types.${t}.trigger" value="${esc(x.trigger || '')}" spellcheck="false"></label>` +
+        `<label><span class="lbl">Looks and trigger words (empty: the general ones)</span><input data-f="types.${t}.trigger" value="${esc(x.trigger || '')}" spellcheck="false"></label>` +
         `<label><span class="lbl">Negative (empty: the general one)</span><textarea data-f="types.${t}.negative" rows="2" spellcheck="false">${esc(x.negative || '')}</textarea></label></details></div>`; };
     const blockRow = (kind, b, i) => `<div class="cblock"><label><span class="lbl">Name</span><input data-f="${kind}.${i}.name" value="${esc(b.name)}" maxlength="80"></label>` +
       `<button type="button" class="mini crm" data-rmblock="${kind}.${i}">Remove</button>` +
@@ -339,7 +342,7 @@ function setup() {
       (wt ? `<label><span class="lbl">Words for ${esc(archLabel(wt))} (empty: the ones above)</span><textarea data-f="${kind}.${i}.alt" rows="2" spellcheck="false">${esc(b.alt?.[wt] || '')}</textarea></label>` : '') + '</div>';
     $('#charBody').innerHTML =
       `<div class="two"><label><span class="lbl">Name</span><input data-f="name" value="${esc(draft.name)}" maxlength="80" required></label>` +
-      `<label><span class="lbl">Trigger words</span><input data-f="trigger" value="${esc(draft.trigger)}" spellcheck="false" placeholder="e.g. Aria"></label></div>` +
+      `<label title="What never changes about them: the LoRA's trigger word, hair, eyes, body. Outfits and expressions go below"><span class="lbl">Looks and trigger words</span><input data-f="trigger" value="${esc(draft.trigger)}" spellcheck="false" placeholder="e.g. Aria, long silver hair, pink eyes"></label></div>` +
       `<label><span class="lbl">Negative (added to the negative box)</span><textarea data-f="negative" rows="2" spellcheck="false">${esc(draft.negative)}</textarea></label>` +
       `<h3>LoRA per model type</h3><p class="hint">Insert uses the row of the model type picked in Model. A type without a row gets the words only.</p>` +
       types.map(typeRow).join('') +
@@ -384,14 +387,20 @@ function setup() {
       if (await save(`Character “${c.name}” saved`)) return;
     }
   }
-  // A draft from the presets of one folder, or whose names start with the same words. The presets themselves stay as they are.
-  async function fromPresets(v) {
-    if (v == null) {
-      v = await ask('Make a card from the presets in this folder, or from those whose names start with this:', { input: true, value: presetFolder(), title: 'Card from presets', ok: 'Make a draft' });
-      if (v == null) return;
-    }
-    const low = v.trim().toLowerCase(), ps = low ? D.presets.filter(p => p.arch && (p.folder?.toLowerCase() === low || p.name.toLowerCase().startsWith(low))) : [];
-    if (!ps.length) return toast(`No presets with a model type in a folder “${v.trim()}” or with names starting with it`, 'bad');
+  // A draft from presets you pick in a list (grouped by folder; folder: that folder's are picked already). The presets stay as they are.
+  async function fromPresets(folder) {
+    const all = D.presets.filter(p => p.arch); if (!all.length) return toast('No presets with a model type yet: save one in the Presets list first', 'bad');
+    const groups = new Map(); for (const p of all) { const g = p.folder || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
+    const low = (folder || '').toLowerCase();
+    $('#fromList').innerHTML = [...groups].sort(([a], [b]) => !a - !b || a.localeCompare(b)).map(([g, ps]) => `<div class="checkhead">${esc(g || 'Not in a folder')}</div>` +
+      ps.map(p => `<label><input type="checkbox" value="${D.presets.indexOf(p)}"${low && g.toLowerCase() === low ? ' checked' : ''}><span class="cklabel">${esc(p.name)}</span><span class="hint">${esc(archLabel(p.arch) || p.arch)}</span></label>`).join('')).join('');
+    const picked = () => [...$('#fromList').querySelectorAll('input:checked')].map(x => D.presets[+x.value]).filter(Boolean);
+    let typed = false; $('#fromName').value = folder || '';
+    const sync = () => { const ps = picked(); $('#fromGo').disabled = !ps.length; $('#fromGo').textContent = ps.length > 1 ? `Make a draft from ${ps.length} presets` : 'Make a draft';
+      if (!typed && ps.length) $('#fromName').value = ps[0].folder || ps[0].name.split(/[\s\-–—_·:]+/)[0]; };
+    $('#fromList').onchange = sync; $('#fromName').oninput = () => { typed = true; }; sync();
+    if (await dlgResult($('#fromDlg')) !== 'ok') return;
+    const ps = picked(), v = $('#fromName').value.trim() || ps[0].name; if (!ps.length) return;
     const left = [...new Set(ps.flatMap(p => splitParts(p.prompt)).filter(isQuality))];
     toast(`Draft from ${plural(ps.length, 'preset')}: check it, then Save. Your presets stay as they are.${left.length ? ` Quality tags (${left.slice(0, 3).join(', ')}${left.length > 3 ? '…' : ''}) are left out of the card: they stay in your presets.` : ''}`);
     editCard(cleanCard(cardFromPresets(ps, v.trim()), knownArchs()), true);

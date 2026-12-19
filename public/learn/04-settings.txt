@@ -1,6 +1,7 @@
 # The settings that matter
 ~ 5 min
 audio: 04-settings.mp3
+video: 04-settings.mp4
 Four numbers do most of the work. Each has a **?** next to it in the **Sampling** section with the same advice (switch the panel to **Advanced** to see it). The quick way to get them all right: **Recommended settings** under Sampling fills them in the way your model type's makers suggest.
 
 ## Steps

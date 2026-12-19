@@ -1,6 +1,7 @@
 # Settings for each model type
 ~ 4 min
 audio: 27-model-types.mp3
+video: 27-model-types.mp4
 Every model type (SDXL / Illustrious, Anima, Flux, Krea 2, Klein, Z-Image…) wants its own settings. That's where most first pictures go wrong.
 
 ## Pick the type first

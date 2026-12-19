@@ -1,6 +1,7 @@
 # Characters in depth
 ~ 5 min
 audio: 22-characters.mp3
+video: 22-characters.mp4
 A **Character card** keeps everything about one character in one place, so you never retype her. The cards are on the left, under Presets.
 
 ## The quick way: From presets

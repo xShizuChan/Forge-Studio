@@ -1,6 +1,7 @@
 # Why a picture looks the way it does
 ~ 3 min
 audio: 26-understand.mp3
+video: 26-understand.mp4
 Studio can tell you why a picture came out like it did, and how to get closer to one you like.
 
 ## Why it looks this way

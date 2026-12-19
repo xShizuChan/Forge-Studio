@@ -1,6 +1,7 @@
 # A manga from a story
 ~ 4 min
 audio: 23-manga-story.mp3
+video: 23-manga-story.mp4
 Write a few sentences and Studio turns them into manga pages: one panel per scene, each scene's line as a small caption.
 
 ## Start

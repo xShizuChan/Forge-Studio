@@ -1,6 +1,7 @@
 # LoRAs, characters and presets
 ~ 5 min
 audio: 08-loras-characters.mp3
+video: 08-loras-characters.mp4
 A LoRA is a small add-on that teaches a model one thing: a character, an art style, an outfit, a pose. It must match the model type (an Illustrious LoRA on an Illustrious model).
 
 ## Adding a LoRA

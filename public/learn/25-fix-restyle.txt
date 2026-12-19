@@ -1,6 +1,7 @@
 # Fix or restyle a picture
 ~ 3 min
 audio: 25-fix-restyle.mp3
+video: 25-fix-restyle.mp4
 A picture is almost right? Don't start over. Everything here is under a finished picture or in an open one, and each makes a new picture: the old one is kept.
 
 ## Make it…

@@ -369,6 +369,11 @@ function extSync(f) {
     el.hidden = !msg; el.textContent = msg || '';
     if (!$(`#${id}Works`).textContent) $(`#${id}Works`).textContent = A.worksWith(tool, archLabel);
   }
+  // The "Then" boxes Fix face / Fix hands are ADetailer too: say so under them when this model type can't use it (never blocks).
+  const rec = [f.recFace && 'Fix face', f.recHands && 'Fix hands'].filter(Boolean), rc = A && rec.length ? A.compat(fam, 'adetailer') : '', what = rec.join(' and ');
+  const rmsg = rc === 'bad' ? `${what} use${rec.length > 1 ? '' : 's'} ADetailer, which doesn’t work with this model type (${archLabel(fam)}): ${rec.length > 1 ? 'they are' : 'it is'} skipped after each picture. ${rec.length > 1 ? 'They work' : 'It works'} with SD 1.5 and SDXL / Illustrious / NoobAI checkpoints.`
+    : rc === 'some' ? `${what} use${rec.length > 1 ? '' : 's'} ADetailer, which usually works with ${archLabel(fam)}, but some people get black or noisy faces.` : '';
+  $('#recWhy').hidden = !rmsg; $('#recWhy').textContent = rmsg;
   if (A && !$('#ddWorks').textContent) $('#ddWorks').textContent = `${A.worksWith('daemon', archLabel)} The best detail option for Flux, Krea 2 and Klein.`;
   const ok = coupleOk(f); $('#fcWhy').hidden = ok; $('#fcWhy').textContent = ok ? '' : `Forge Couple works with SD 1.5, SDXL / Illustrious / NoobAI and Anima only, not ${archLabel(f.arch) || 'this model'}, so nothing is sent.`;
   const box = $('#fcPreview'); box.style.setProperty('--w', f.width || 1); box.style.setProperty('--h', f.height || 1);

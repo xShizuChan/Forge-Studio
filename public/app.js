@@ -1654,8 +1654,9 @@ async function fix(h, what, then) {
   let src; try { src = await window.Inpaint.read(stillUrl(h)); } catch { return toast('Could not read that picture', 'bad'); }
   const f = readForm(), r = window.PngInfo.formOf(h.infotext || ''), [width, height] = window.PngInfo.varySize(h.infotext || '', src.w, src.h);
   const own = { ...r.form, ...(!r.form.checkpoint && h.model && { checkpoint: h.model }) }, fam = family({ ...f, ...own }), face = what !== 'hands';
-  if (window.AutoExt?.compat(fam, 'adetailer') === 'bad') return toast(`Fix ${face ? 'face' : 'hands'} uses ADetailer, which doesn't work with this picture's model type (${archLabel(fam)}): the result would be black.`, 'bad');
-  if (!withMode('img2img', () => scriptName('ad'))) return toast('ADetailer is not installed in this Forge: open the ADetailer section in Create to install it.', 'bad');
+  const skip = msg => { toast(msg + (then ? ' Skipped; the next “Then” step still runs.' : ''), 'bad'); then?.([h]); }; // a recipe goes on to Upscale / Remove background
+  if (window.AutoExt?.compat(fam, 'adetailer') === 'bad') return skip(`Fix ${face ? 'face' : 'hands'} uses ADetailer, which doesn't work with this picture's model type (${archLabel(fam)}): the result would be black.`);
+  if (!withMode('img2img', () => scriptName('ad'))) return skip('ADetailer is not installed in this Forge: open the ADetailer section in Create to install it.');
   const prompt = h.prompt?.trim() ? h.prompt : f.prompt; if (!prompt.trim()) return toast('This picture has no prompt stored: write one first, it guides the fix');
   const over = { ...own, ...Object.fromEntries(Object.entries(f).filter(([k]) => /^ad\d/.test(k))), prompt, negative: h.negative ?? '', seed: -1, subseed: -1, subseedStrength: 0, styles: [],
     batch: 1, script: '', ad: true, adSkip: true, cn: false, fc: false, ld: false, dd: false, i2iSizeMode: 'size', width, height, i2iResize: '0',

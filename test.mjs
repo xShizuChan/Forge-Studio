@@ -1184,7 +1184,8 @@ console.log('ok');
   const card = { id: 'c1', name: 'Mia', trigger: 'mia', negative: 'extra fingers', types: { sdxl: { lora: 'mia_v1', weight: 0.8 } }, outfits: [{ name: 'School', text: 'school uniform' }], expressions: [{ name: 'Smile', text: 'smile' }] };
   const bk = { style: 'monochrome, greyscale', negative: 'color' }, lf = { who: [{ id: 'c1', outfit: 0, expr: 0 }], frame: 'upper body', angle: '', text: 'waving' };
   assert.equal(panelPrompt(bk, lf, [card], 'sdxl'), 'monochrome, greyscale, <lora:mia_v1:0.8>, mia, school uniform, smile, upper body, waving');
-  assert.equal(panelNegative(bk, lf, [card], 'sdxl', 'lowres'), 'lowres, color, extra fingers');
+  assert.equal(panelNegative(bk, lf, [card], 'sdxl', 'lowres'), 'color, extra fingers'); // the manga's own negative instead of Create's
+  assert.equal(panelNegative({ ...bk, negative: '' }, lf, [card], 'sdxl', 'lowres'), 'lowres, extra fingers'); // none: Create's
   assert.equal(panelPrompt(bk, { ...lf, who: [{ id: 'gone' }] }, [card], 'sdxl'), 'monochrome, greyscale, upper body, waving'); // a deleted card is left out
   const ten = { measureText: s => ({ width: s.length * 10 }) };
   assert.deepEqual(wrap(ten, 'aa bb cc', 50), ['aa bb', 'cc']); assert.deepEqual(wrap(ten, 'abcdefgh', 30), ['abc', 'def', 'gh']); assert.deepEqual(wrap(ten, 'a\n\nb', 50), ['a', '', 'b']);
@@ -2392,7 +2393,10 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
 }
 // Story mode (public/story.js, ollama.mjs task 'story'): scenes by sentences or from the helper, the page template, the name
 {
-  const { splitStory, parseScenes, storyTpl, storyName } = await import('./public/story.js');
+  const { splitStory, parseScenes, storyTpl, storyName, parseCast, castIn } = await import('./public/story.js');
+  const cast = parseCast('best friend: blond hair, white armor\nmage: blue robe\nno colon here\n: no name');
+  assert.deepEqual(cast.map(c => c.name), ['best friend', 'mage']);
+  assert.deepEqual(castIn('His Best Friend charged', cast), ['blond hair, white armor']); assert.deepEqual(castIn('the magenta sky', cast), [], 'whole words only');
   const three = splitStory('She woke up. She ran to school! It rained…');
   assert.deepEqual(three.map(s => s.prompt), ['She woke up', 'She ran to school', 'It rained']); assert.equal(three[1].caption, 'She ran to school!');
   const long = Array.from({ length: 75 }, (_, i) => `Line ${i + 1} happens.`).join(' '), twelve = splitStory(long);

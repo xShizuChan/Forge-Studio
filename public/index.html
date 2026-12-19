@@ -755,7 +755,7 @@
           <div class="seg" data-b="dir"><button type="button" data-v="rtl" title="Japanese manga: panels and pages read from the right">Right to left</button><button type="button" data-v="ltr" title="Western comics: panels read from the left">Left to right</button></div>
           <span class="lbl">Look</span>
           <div class="seg" data-b="look"><button type="button" data-v="tone" title="Black and white with dot screentone, like printed manga">Screentone</button><button type="button" data-v="gray" title="Shades of gray">Gray</button><button type="button" data-v="color" title="The pictures as they are">Color</button></div>
-          <label class="lbl" for="mkStyle">Style words (every panel's prompt starts with them)</label><textarea id="mkStyle" data-b="style" rows="2" maxlength="600" spellcheck="false"></textarea>
+          <span class="row tight"><label class="lbl" for="mkStyle">Style words (every panel's prompt starts with them)</label><button type="button" class="mini" data-lora-into="mkStyle" title="Add one of your LoRAs to the style words: every panel uses it">+ LoRA</button></span><textarea id="mkStyle" data-b="style" rows="2" maxlength="600" spellcheck="false"></textarea>
           <label class="lbl" for="mkNeg">Avoid (added to Create's negative prompt)</label><textarea id="mkNeg" data-b="negative" rows="2" maxlength="600" spellcheck="false"></textarea>
           <label class="lbl" for="mk_margin">Page margin <output class="slval">40</output></label><input type="range" id="mk_margin" data-b="margin" min="0" max="120" step="2">
           <label class="lbl" for="mk_gap">Gap between panels <output class="slval">18</output></label><input type="range" id="mk_gap" data-b="gap" min="0" max="60" step="1">
@@ -1506,14 +1506,17 @@
   <div class="sheethead"><h2 id="storyTitle">From a story</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="sheetbody">
     <label><span class="lbl">The story</span><textarea id="storyText" maxlength="8000" rows="4" placeholder="Write a short story. A few sentences are enough: each scene becomes one picture."></textarea></label>
+    <label><span class="lbl">Title</span><input id="storyName" maxlength="60" placeholder="The manga's name"></label>
     <label><span class="lbl">Who is it about</span><select id="storyWho"></select></label>
     <p class="hint" id="storyWhoNote" hidden></p>
-    <label id="storyLooksRow" hidden><span class="lbl">What the main character looks like</span><input id="storyLooks" maxlength="300" placeholder="such as: 1girl, short red hair, green eyes, school uniform"></label>
+    <label id="storyLooksRow" hidden><span class="lbl">What the main character looks like</span><span class="row tight"><input id="storyLooks" maxlength="300" placeholder="such as: 1girl, short red hair, green eyes, school uniform"><button type="button" class="mini" data-lora-into="storyLooks" title="Add one of your LoRAs to this line: it goes in every panel the main character is in">+ LoRA</button></span></label>
+    <label><span class="lbl">Other characters (optional, one a line)</span><textarea id="storyCast" rows="2" maxlength="1000" spellcheck="false" placeholder="best friend: blond hair, white armor&#10;mage: long blue hair, blue robe"></textarea></label>
+    <p class="hint">A scene that names one gets their looks, so they stay the same from panel to panel.</p>
     <div class="row storysplit"><button class="ghost" id="storySplit">Split into scenes</button><p class="hint" id="storyNote" aria-live="polite"></p></div>
     <p class="hint storyplan" id="storyPlan" aria-live="polite" hidden></p>
     <ol id="storyScenes" class="storyscenes" hidden></ol>
   </div>
-  <div class="sheetfoot row"><button class="ghost" data-close>Cancel</button><button class="primary" id="storyGo" disabled>Draw the pictures</button></div>
+  <div class="sheetfoot row"><button class="ghost" data-close>Cancel</button><button class="primary" id="storyGo" disabled>Make the manga</button></div>
 </dialog>
 <!-- Fix a spot (spot.js): circle the part that went wrong; only that part is redrawn -->
 <dialog id="spotDlg" class="sheet" aria-labelledby="spotTitle" data-tint="gallery">

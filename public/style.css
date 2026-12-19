@@ -862,11 +862,14 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .storysplit .hint { flex: 1; min-width: 200px; margin: 0; }
 .storyscenes { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; counter-reset: scene; }
 .storyscenes li { display: grid; grid-template-columns: 1.2em 1fr 1fr auto; gap: 8px; align-items: end; }
+.storyscenes li .storyhero { grid-row: 2; grid-column: 2 / 4; margin-top: -4px; font-size: .9em; color: var(--muted); }
+.storyscenes li [data-scene="del"] { grid-row: 1; grid-column: 4; }
 .storyscenes li::before { counter-increment: scene; content: counter(scene); color: var(--muted); align-self: end; padding-bottom: 22px; text-align: right; } /* level with the middle of a box */
 .storyscenes li:not(:first-child) .lbl { display: none; } /* the first scene's labels head both columns */
 @media (max-width: 700px) { /* stacked: number and remove beside the line of the story, what the picture shows under it */
   .storyscenes { gap: 18px; } .storyscenes li { grid-template-columns: 1.2em 1fr auto; }
-  .storyscenes li label:nth-of-type(2) { grid-row: 2; grid-column: 2 / -1; } }
+  .storyscenes li label:nth-of-type(2) { grid-row: 2; grid-column: 2 / -1; }
+  .storyscenes li .storyhero { grid-row: 3; grid-column: 2 / -1; } .storyscenes li [data-scene="del"] { grid-column: 3; } }
 .ask .sheetbody { display: flex; flex-direction: column; gap: 12px; }
 .ask h2 { margin: 0; }
 .ask p { margin: 0; white-space: pre-line; line-height: 1.5; }

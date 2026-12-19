@@ -27,18 +27,22 @@ function setup() {
   const weightFor = it => $('#netWeight').value !== '' ? +$('#netWeight').value : pref(it).weight || it.weight || 1;
   const shownName = it => pref(it).name || it.name;
 
+  // into: another box the picker writes in until it closes (a + LoRA button: the story's looks, the manga's style words, a panel)
+  let into = null;
+  $('#netDlg').addEventListener('close', () => { into = null; });
+  const told = ta => { if (ta !== $('#prompt')) ta.dispatchEvent(new Event('input', { bubbles: true })); }; // the box's own page keeps it
   function pick(it) {
-    const ta = $('#prompt'), p = pref(it), name = shownName(it);
+    const ta = into?.isConnected ? into : $('#prompt'), p = pref(it), name = shownName(it);
     if (hasLora(ta.value, it.name)) {
       window.Undo?.mark(`Removed LoRA ${name}`);
-      ta.value = removeLoraText(ta.value, it.name, [...(p.tags || []), ...String(p.extra || '').split(',')]); remember(); syncUI();
+      ta.value = removeLoraText(ta.value, it.name, [...(p.tags || []), ...String(p.extra || '').split(',')]); remember(); syncUI(); told(ta);
       renderNet(); return toast(`Removed ${name}`);
     }
     const w = weightFor(it);
     window.Undo?.mark(`Added LoRA ${name}`);
     const before = ta.value.slice(0, ta.selectionStart ?? ta.value.length); // a comma first unless the text before ends with one (or is empty / a new line)
-    insertAt(ta, (before.trim() && !/[,\n]\s*$/.test(before) ? ', ' : '') + loraText(it.name, w, p));
-    if (p.neg && it.neg && !$('#negative').value.includes(it.neg)) { const n = $('#negative'); n.value = n.value.replace(/[,\s]*$/, n.value.trim() ? ', ' : '') + it.neg; remember(); }
+    insertAt(ta, (before.trim() && !/[,\n]\s*$/.test(before) ? ', ' : '') + loraText(it.name, w, p)); told(ta);
+    if (ta === $('#prompt') && p.neg && it.neg && !$('#negative').value.includes(it.neg)) { const n = $('#negative'); n.value = n.value.replace(/[,\s]*$/, n.value.trim() ? ', ' : '') + it.neg; remember(); }
     renderNet(); toast(`Added ${name} (weight ${w})${p.tags?.length || p.extra ? ' with its tags' : ''}. Click it again to take it out.`);
   }
 
@@ -74,5 +78,5 @@ function setup() {
     renderNet();
     try { await persist('loraPrefs'); } catch (e) { toast('Could not save the favorite: ' + e.message, 'bad'); }
   }
-  window.LoraPick = { pick, edit, pref, shownName, hasLora, fav };
+  window.LoraPick = { into: el => { into = el; }, pick, edit, pref, shownName, hasLora, fav };
 }

@@ -136,7 +136,7 @@ export function panelPrompt(b, lf, cards, arch) {
   return words([b.style, ...who, lf.frame, lf.angle, lf.text]).join(', ');
 }
 export const panelNegative = (b, lf, cards, arch, base = '') =>
-  words([base, b.negative, ...lf.who.map(w => { const c = cards.find(x => x.id === w.id); return c && cardNegative(c, arch); })]).join(', ');
+  words([b.negative ? '' : base, b.negative, ...lf.who.map(w => { const c = cards.find(x => x.id === w.id); return c && cardNegative(c, arch); })]).join(', ');
 // Average over a square of 2r+1 pixels, cut off at the edges.
 function boxBlur(src, w, h, r) {
   const pass = (from, n, lines, step, next) => {
@@ -281,7 +281,7 @@ function setup() {
   const busyCount = id => [running, ...queue].filter(j => j?.manga?.leaf === id).reduce((s, j) => s + Math.max(0, j.count - j.done), 0);
   let incogTold = false;
   async function place(ids, en, job = false) { // → true when the picture is in the panel (else a message said why)
-    if (en.saved === false && !en.incog && !await saveImage(en, true)) return false; // a panel keeps its picture: it must not be dropped as unsaved
+    // an unsaved picture stays unsaved (save the ones you like in the Gallery): Studio keeps those in a panel when it restarts (server.mjs)
     const b = books().find(x => x.id === ids.book), pg = b?.pages.find(p => p.id === ids.page), lf = pg && findNode(pg.root, ids.leaf);
     if (!lf || lf.split) { toast('That panel is gone: the picture is in the Gallery'); return false; }
     const old = lf.pic && D.history.find(h => h.file === lf.pic.file), tk = takes.get(lf.id) || [];
@@ -607,9 +607,9 @@ function setup() {
   // ---------- drawing panels with Forge ----------
   // n rounds of one picture (Make 4: four); the first goes in the panel, the others wait in the panel's row to be picked.
   // bulk (Draw all): straight into the queue, one toast for all.
-  function drawPanel(lf, n = 1, bulk = false) {
+  function drawPanel(lf, n = 1, bulk = false, on = null) { // on: the page it is on (else the page on show)
     if (mode === 'video') { toast('Create is set to Video: switch it to Text → Image to draw panels', 'bad'); return false; }
-    const b = book(), pg = page(b), cards = D.characters || [], arch = $('#arch').value, prompt = panelPrompt(b, lf, cards, arch);
+    const b = book(), pg = on || page(b), cards = D.characters || [], arch = $('#arch').value, prompt = panelPrompt(b, lf, cards, arch);
     if (!lf.text.trim() && !lf.who.length) { if (!bulk) { toast('Say what happens in this panel, or pick who is in it'); $('#mkText')?.focus(); } return false; }
     if (!prompt) { toast('This panel has no words for the picture yet'); return false; }
     const p = layOf(b, pg).panels.find(q => q.leaf === lf); if (!p) return false;
@@ -621,6 +621,7 @@ function setup() {
     for (const k of Object.keys(f)) if (/^ad\d+(Prompt|Neg)$/.test(k)) own[k] = '';
     const job = withMode('txt2img', () => snapshot({ ...own, prompt, negative: panelNegative(b, lf, cards, arch, f.negative), width, height, seed: -1, batch: 1, script: '' }, n));
     if (!job) return false;
+    job.body.autoSave = false; // a panel's pictures wait in the Gallery as unsaved: you save the ones you like
     const ids = { book: b.id, page: pg.id, leaf: lf.id };
     Object.assign(job, { kind: 'manga', manga: ids, onDone: (ens, j) => got(ids, ens, j.done === 0), // kind: not 'gen', so Create's "Then" steps leave it alone
       label: `Manga · ${b.name} · page ${b.pages.indexOf(pg) + 1} · panel ${leaves(pg.root, rtl(b)).indexOf(lf) + 1}${n > 1 ? ` × ${n}` : ''}` });
@@ -770,7 +771,7 @@ function setup() {
   // Choose pages…: the book's pages with a box each (all selected at first), then the gallery or a download (one page: a PNG, more: a .zip)
   function pickPages(b) {
     const H = pageH(b);
-    $('#mkPgsList').innerHTML = b.pages.map((p, i) => `<label><input type="checkbox" value="${esc(p.id)}" checked><canvas width="96" height="${Math.round(96 * H / W)}"></canvas><span>Page ${i + 1}</span></label>`).join('');
+    $('#mkPgsList').innerHTML = b.pages.map((p, i) => `<label><input type="checkbox" value="${esc(p.id)}" aria-label="Page ${i + 1}" checked><canvas width="96" height="${Math.round(96 * H / W)}"></canvas><span>Page ${i + 1}</span></label>`).join('');
     for (const c of $$('#mkPgsList canvas')) { const pg = b.pages.find(p => p.id === c.previousElementSibling.value); paint(c.getContext('2d'), b, pg, c.width / W, { look: b.look === 'tone' ? 'gray' : b.look }); }
     const sync = () => { const n = $$('#mkPgsList input:checked').length; $('#mkPgsN').textContent = plural(n, 'page') + ' selected'; $$('#mkPgsDlg [data-pex]').forEach(x => x.disabled = !n); };
     $('#mkPgsList').onchange = sync; sync();
@@ -836,7 +837,7 @@ function setup() {
       <div class="row tight"><button type="button" class="ghost sm" data-act="splitv" title="Cut this panel in two, side by side">Split ⇆</button><button type="button" class="ghost sm" data-act="splith" title="Cut this panel in two, one above the other">Split ⇅</button>
         <button type="button" class="ghost sm danger" data-act="rmpanel" title="Remove this panel: the one next to it grows into its place"${pg.root === lf ? ' disabled' : ''}>Remove</button></div>
       <span class="lbl">Who is in it</span>${whoRows(lf, cards, arch)}
-      <label class="lbl" for="mkText">What happens</label><textarea id="mkText" data-p="text" rows="3" maxlength="1000" placeholder="She opens the door, surprised, rain outside">${esc(lf.text)}</textarea>
+      <span class="row tight"><label class="lbl" for="mkText">What happens</label><button type="button" class="mini" data-lora-into="mkText" title="Add one of your LoRAs to this panel only">+ LoRA</button></span><textarea id="mkText" data-p="text" rows="3" maxlength="1000" placeholder="She opens the door, surprised, rain outside">${esc(lf.text)}</textarea>
       <div class="two"><label><span class="lbl">Framing</span><select data-p="frame">${opts(FRAMES, lf.frame)}</select></label><label><span class="lbl">Camera</span><select data-p="angle">${opts(ANGLES, lf.angle)}</select></label></div>
       <div class="row"><button type="button" class="primary" data-act="gen" id="mkGen">Draw it</button><button type="button" class="ghost" data-act="gen4" title="Draws 4 versions: the first goes in, click another below to use it instead">Make 4, pick one</button></div>
       <p class="hint" id="mkBusy" hidden></p><div class="mktakes" id="mkTakes"></div>
@@ -960,17 +961,20 @@ function setup() {
       if (src) for (const k of ['size', 'dir', 'look', 'style', 'negative', 'font', 'margin', 'gap', 'border']) if (src[k] !== undefined) b[k] = structuredClone(src[k]);
       books().push(b);
     } else { b = book(); mark(b); }
-    const made = [], list = [...items];
+    const made = [], list = [...items], todo = [];
     for (const { n, tpl: t } of takePlan(list.length, tpl)) {
       const pg = newPage(b, t), L = layOf(b, pg); b.pages.push(pg); made.push(pg);
       let got = 0;
       for (const lf of leaves(pg.root, rtl(b)).slice(0, n)) {
         const it = list.shift();
-        if (!await place({ book: b.id, page: pg.id, leaf: lf.id }, it.en, true)) continue; // saves an unsaved picture; the incognito sentence once
+        if (it.en) { if (!await place({ book: b.id, page: pg.id, leaf: lf.id }, it.en, true)) continue; } // the incognito sentence once
+        else { lf.text = String(it.text || ''); lf.who = it.who || []; todo.push([lf, pg]); } // a scene: drawn below, like Draw all
         got++; if (!it.caption) continue;
-        const bx = bbox(L.panels.find(p => p.leaf === lf).poly), w = Math.round(Math.min(320, bx.w * .9));
-        pg.bubbles.push({ id: uid(), kind: 'box', x: Math.round(bx.x + bx.w / 2), y: Math.round(bx.y + bx.h * .12), w, text: String(it.caption),
-          font: '', size: 26, bold: false, italic: false, color: '#111111', tail: null, rot: 0 }); // the fields addBubble('box') makes
+        // a small narration box in the panel's top left corner, inside the panel and the page
+        const bx = bbox(L.panels.find(p => p.leaf === lf).poly), pad = 10, bb = { id: uid(), kind: 'box', x: 0, y: 0, w: Math.round(Math.max(140, Math.min(300, bx.w * .45))), text: String(it.caption),
+          font: '', size: 18, bold: false, italic: false, color: '#111111', tail: null, rot: 0 }, m = shape(bb, b); // the fields addBubble('box') makes
+        bb.x = Math.round(bx.x + pad + m.w / 2); bb.y = Math.round(bx.y + pad + m.h / 2); // top left: the editor shows the panel number top right
+        pg.bubbles.push(bb);
       }
       if (!got) { b.pages.splice(b.pages.indexOf(pg), 1); made.pop(); }
     }
@@ -979,15 +983,21 @@ function setup() {
       save(); return { book: b.name, pages: 0 };
     }
     curBook = b.id; store.set('mkBook', curBook); curPage = (made[0] || b.pages[0]).id; sel = null;
+    let queued = 0, full = 0;
+    for (const [lf, pg] of todo) { const r = drawPanel(lf, 1, true, pg); if (r === true) queued++; else if (r === 'full') full++; }
+    if (queued) pump();
     save(); if (shownNow()) renderAll();
-    return { book: b.name, pages: made.length };
+    return { book: b.name, pages: made.length, queued, full };
   }
 
   // Story mode: how its pages will look, from the open manga (null: none yet) → { book, tpl, layout, size, dir }
   function like() {
     const b = book(), pg = page(b); if (!pg) return null;
     const tpl = tplLike(pg.root, rtl(b));
-    return { book: b.name, tpl, layout: TEMPLATES[tpl]?.name || '', size: (SIZES[b.size] || SIZES.manga).name, dir: rtl(b) ? 'right to left' : 'left to right' };
+    return { book: b.name, style: b.style || '', tpl, layout: TEMPLATES[tpl]?.name || '', size: (SIZES[b.size] || SIZES.manga).name, dir: rtl(b) ? 'right to left' : 'left to right' };
   }
-  window.Manga = { like, plan: takePlan, shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); }, take };
+  // The panel pictures' files: an unsaved one that was saved has a new file (app.js saveImage); used: every file in a panel.
+  const allPics = () => books().flatMap(x => x.pages.flatMap(pg => leaves(pg.root))).map(l => l.pic).filter(Boolean);
+  function moved(old, en) { let n = 0; for (const pc of allPics()) if (pc.file === old) { pc.file = en.file; pc.time = en.time; n++; } if (n) { save(); if (shownNow()) renderAll(); } }
+  window.Manga = { like, plan: takePlan, shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); }, take, moved, used: () => new Set(allPics().map(p => p.file)) };
 }

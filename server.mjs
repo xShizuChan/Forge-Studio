@@ -281,9 +281,12 @@ function wipeIncog() {
   try { fs.rmdirSync(INCOG); } catch {}
 }
 // At start: delete the files of unsaved gallery entries (and Studio's forge-* temp folders), and the incognito folder.
+// An unsaved picture in a manga's panel stays (until you save or delete it), else the panel would be empty after the restart.
 function clearUnsaved() {
-  const gone = data.history.filter(h => h.saved === false);
-  data.history = data.history.filter(h => h.saved !== false);
+  const used = new Set(), walk = n => { if (!n || typeof n !== 'object') return; if (n.pic?.file) used.add(n.pic.file); for (const v of Object.values(n)) if (v && typeof v === 'object' && v !== n.pic) walk(v); };
+  for (const b of data.manga || []) for (const pg of b.pages || []) walk(pg.root);
+  const gone = data.history.filter(h => h.saved === false && !(used.has(h.file) && !h.incog));
+  data.history = data.history.filter(h => !gone.includes(h));
   for (const h of gone) dropFiles(h);
   wipeIncog();
   let names = []; try { names = fs.readdirSync(UNSAVED); } catch {}

@@ -1,10 +1,9 @@
 // Forge Studio: Story mode. A short story becomes scenes, one picture each, of a character card (or of a looks line), and then, on
 // one more click, a manga with each line of the story as a caption. The prompt helper (helper.js; ollama.mjs task 'story') splits
-// the story when it is ready, else each sentence is a scene. The pictures go through Sets.make (sets.js) and its result dialog, the
-// manga through Manga.take (manga.js). A module loaded after app.js (uses $, esc, D, mode, incog, readForm, toast, plural, show,
+// the story when it is ready, else each sentence is a scene. Manga.take (manga.js) makes the manga's panels, one per scene, and
+// draws them like Draw all: each picture the panel's shape, with the manga's style words, redone from the panel. A module loaded after app.js (uses $, esc, D, mode, incog, readForm, toast, plural, show,
 // archLabel); the helpers at the top touch no DOM (test.mjs).
-import { withCard, qualityOf, plainOver } from './kit.js';
-import { applyNegative } from './cards.js';
+import { qualityOf } from './kit.js';
 import { poseForm, tidy } from './poses.js';
 
 const END = /[\s.!?…。！？]+$/; // a sentence's end mark
@@ -50,6 +49,11 @@ export function parseScenes(text, max = MAX_SCENES) {
 // The Manga page template for the pictures' shape: four for portrait, three rows for landscape, six for square (within 5%).
 export const storyTpl = (w, h) => Math.abs(w / h - 1) <= 0.05 ? 'six' : w < h ? 'four' : 'three';
 // The manga's name: the first four words of the story's first sentence, 40 characters at most.
+// Side characters, one a line: "name: what they look like" → [{ name, look }] (a line without both halves is skipped).
+export const parseCast = text => String(text || '').split(/\r?\n/).map(l => { const i = l.indexOf(':'); return i > 0 && { name: l.slice(0, i).trim(), look: l.slice(i + 1).trim() }; })
+  .filter(c => c && c.name && c.look);
+// The looks of the side characters a scene names (as whole words, any case), in the cast's order.
+export const castIn = (scene, cast) => cast.filter(c => new RegExp(`(^|[^\\p{L}])${c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'iu').test(scene)).map(c => c.look);
 export const storyName = text => (sentences(text)[0] || '').split(/\s+/).slice(0, 4).join(' ').slice(0, 40).replace(END, '').trim() || 'My story';
 
 if (globalThis.document) setup();
@@ -68,10 +72,11 @@ function setup() {
     list.innerHTML = scenes.map((s, i) => `<li data-i="${i}">` +
       `<label><span class="lbl">The line of the story</span><textarea data-scene="cap" rows="2" maxlength="200" aria-label="Scene ${i + 1}: the line of the story">${esc(s.caption)}</textarea></label>` +
       `<label><span class="lbl">What the picture shows</span><textarea data-scene="prompt" rows="2" maxlength="600" aria-label="Scene ${i + 1}: what the picture shows">${esc(s.prompt)}</textarea></label>` +
+      `<label class="chk storyhero"><input type="checkbox" data-scene="hero"${s.hero === false ? '' : ' checked'}> The main character is in it</label>` +
       `<button type="button" class="mini" data-scene="del" title="Remove this scene" aria-label="Remove scene ${i + 1}">✕</button></li>`).join('');
     list.hidden = !scenes.length;
     drawPlan();
-    const go = $('#storyGo'); go.disabled = !scenes.length; go.textContent = scenes.length ? `Draw ${plural(scenes.length, 'picture')}` : 'Draw the pictures';
+    const go = $('#storyGo'); go.disabled = !scenes.length; go.textContent = scenes.length ? `Make the manga (${plural(scenes.length, 'panel')})` : 'Make the manga';
   }
   // The pages the manga will get: set up like the manga open in Manga (its page size, reading order, look, and the layout of the
   // page on show there); with no manga yet, Manga's defaults and a layout for the pictures' shape. Change them in Manga first.
@@ -96,6 +101,7 @@ function setup() {
     const t = e.target.closest('textarea[data-scene]'), s = t && scenes[+t.closest('li').dataset.i];
     if (s) s[t.dataset.scene === 'cap' ? 'caption' : 'prompt'] = t.value;
   });
+  list.addEventListener('change', e => { const t = e.target.closest('[data-scene="hero"]'), s = t && scenes[+t.closest('li').dataset.i]; if (s) s.hero = t.checked; });
   list.addEventListener('click', e => {
     const b = e.target.closest('[data-scene="del"]'); if (!b) return;
     const i = +b.closest('li').dataset.i; scenes.splice(i, 1); drawScenes();
@@ -120,6 +126,7 @@ function setup() {
     } else why.push('The prompt helper is not set up (Settings → Prompt helper).');
     const helped = got.length >= 2;
     scenes = helped ? got : splitStory(text);
+    $('#storyName').placeholder = storyName(text);
     $('#storyNote').textContent = helped ? 'Split by the prompt helper. Change any scene before you draw.'
       : ['Split by sentences, one picture each.', ...why, ...(style === 'tags' ? ['This checkpoint reads tags, so plain sentences are followed loosely: rewrite a scene as tags if it comes out wrong.'] : [])].join(' ');
     const n = sentences(text).length;
@@ -127,38 +134,29 @@ function setup() {
     drawScenes();
   };
 
-  // ---------- draw: one Text → Image picture per scene, in the story's order ----------
-  $('#storyGo').onclick = () => {
+  // ---------- make: a new manga with a panel per scene, set up like the open one, and its panels drawn ----------
+  $('#storyGo').onclick = async () => {
     if (mode === 'video') return toast('Leave Video first: the story is drawn as pictures (Text → Image)', 'bad');
     const c = card(), looks = $('#storyLooks').value.trim();
     if (!c && !looks) return toast('Pick a character or say what the main character looks like');
-    const todo = scenes.map(s => ({ caption: s.caption.trim(), prompt: s.prompt.trim().replace(END, '') || s.caption.trim().replace(END, '') })).filter(s => s.prompt);
+    const todo = scenes.map(s => ({ caption: s.caption.trim(), prompt: s.prompt.trim().replace(END, '') || s.caption.trim().replace(END, ''), hero: s.hero !== false })).filter(s => s.prompt);
     if (!todo.length) return toast('Write what the pictures show first');
-    const f = readForm(), a = $('#arch').value, quality = qualityOf(f.prompt), text = $('#storyText').value.trim(), name = storyName(text), tpl = tplOf();
-    const c0 = c && structuredClone(c), own = plainOver(f), negative = c0 ? applyNegative(f.negative, c0, a) : f.negative;
-    const prompt = words => c0 ? withCard(c0, a, words, quality, c0.outfits?.length ? { outfit: 0 } : {}) : tidy([looks, words, quality.join(', ')].filter(Boolean).join(', '));
-    const cells = todo.map((s, i) => ({ over: { ...own, prompt: prompt(s.prompt), negative, seed: -1, batch: 1, script: '' },
-      cap: s.caption ? `${i + 1} · ${s.caption.length > 40 ? s.caption.slice(0, 38).trim() + '…' : s.caption}` : String(i + 1), data: { caption: s.caption } }));
-    const set = window.Sets.make('story', 'Story: ' + name, cells, {
-      mode: 'txt2img', keep: true, btns: () => '', act() {},
-      hint: 'One picture per scene, in the story\'s order. Send to Manga makes a new manga with the pictures in its panels and each line of the story as a caption.',
-      foot: { manga: (s, made) => toManga(made, name, tpl) },
-      finish: (s, made) => window.Sets.open(s, made, ['<button class="primary" data-foot="manga">Send to Manga</button>']),
-    });
-    if (set) dlg.close();
-  };
-  async function toManga(made, name, tpl) {
-    const b = $('#setFoot [data-foot="manga"]'); if (b.disabled) return;
-    b.disabled = true;
+    const f = readForm(), text = $('#storyText').value.trim(), name = $('#storyName').value.trim() || storyName(text), tpl = tplOf();
+    const style = new Set(String(window.Manga?.like()?.style || '').split(',').map(w => w.trim().toLowerCase())), quality = qualityOf(f.prompt).filter(q => !style.has(q.toLowerCase())); // not twice
+    const cast = parseCast($('#storyCast').value), who = c ? [{ id: c.id, outfit: c.outfits?.length ? 0 : null, expr: null }] : [];
+    // the main character's card (or looks) only in the scenes it is in; a side character's looks in the scenes that name them
+    const items = todo.map(s => ({ caption: s.caption, who: s.hero ? who : [], text: tidy([s.hero && !c ? looks : '', s.prompt, ...castIn(s.prompt, cast), quality.join(', ')].filter(Boolean).join(', ')) }));
+    const go = $('#storyGo'); go.disabled = true;
     try {
-      const r = await window.Manga.take({ name, tpl, items: made.map(c => ({ en: c.fin || c.entry, caption: c.data.caption })) });
-      if (!r.pages) { b.disabled = false; return; } // not added: take() or place() has said why
-      if (b.isConnected) $('#setDlg').close(); // else another set's result is on show now: it stays
-      show('manga');
-      toast(`“${r.book}” is a new manga with ${plural(r.pages, 'page')}. Each panel has its line of the story as a caption: change or delete them as you like.` +
+      const r = await window.Manga.take({ name, tpl, items });
+      if (!r.pages) return; // take() said why
+      dlg.close(); show('manga');
+      toast(`“${r.book}” is a new manga with ${plural(r.pages, 'page')}: ${plural(r.queued, 'panel')} in the queue` +
+        (r.full ? `, ${r.full} left out because the queue is full (press Draw all on those pages later)` : '') +
+        '. The pictures stay unsaved: save the ones you like in the Gallery. To redo one, click its panel.' +
         (incog ? ' Incognito: the manga and its captions are kept like any manga you make; its pictures are not.' : ''), 'long');
-    } catch (e) { b.disabled = false; toast('Could not make the manga: ' + e.message, 'bad'); }
-  }
+    } catch (e) { toast('Could not make the manga: ' + e.message, 'bad'); } finally { go.disabled = !scenes.length; }
+  };
 
   $('#mkStory').onclick = () => open();
   window.Story = { open };

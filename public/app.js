@@ -1146,6 +1146,8 @@ function renderNet() {
   $('#netFoot').textContent = netTab === 'lora' ? 'Click to add it at the cursor in the prompt; click it again to take it out. Its trigger words are shown but not added until you pick them with the pencil, where its name and weight are too. The type in the corner was read from the file: change it if it is wrong. Previews: a picture named like the LoRA (name.png or name.preview.png) next to it in Forge\'s Lora folder.'
     : 'Click to use that checkpoint. The type in the corner was read from the file: change it if it is wrong. Previews: name.png or name.preview.png next to it in Forge\'s Stable-diffusion folder.';
 }
+// + LoRA next to a box outside Create (Story, Manga): the LoRA picker writes in that box until it closes
+document.addEventListener('click', e => { const b = e.target.closest('[data-lora-into]'); if (!b) return; window.LoraPick?.into($('#' + b.dataset.loraInto)); openNet('lora'); });
 function openNet(tab) {
   netTab = tab; $('#netSearch').value = ''; netW(store.get('netWeight', ''));
   netCat = $('#arch').value || 'all'; // the model type in use; All if it has no files here (renderNet)
@@ -1220,7 +1222,7 @@ function payload(f, seed, src) { // src: a one-off start image (Vary), instead o
 // A number box left empty reads as "": Forge refuses that (422 "unable to parse string as a number"), so the field is left
 // out and Forge uses its own default.
 const noBlanks = b => { for (const k of Object.keys(b)) if (b[k] === '') delete b[k]; return b; };
-let curJob = '', tImg = 0, curWhat = 'Image', liveTxt = '', liveTick = 0; // liveTxt: the status line without its clock, which ticks every second
+let curJob = '', curHead = '', tImg = 0, curWhat = 'Image', liveTxt = '', liveTick = 0; // curHead: a manga panel's or a set's own name for the job // liveTxt: the status line without its clock, which ticks every second
 // even while Forge is too busy loading a model to answer: the seconds never stall, so a long start never looks stuck
 const tick = () => busy && liveTxt && status(`${liveTxt} · ${dur(Date.now() - tImg)}`);
 // ---------- the queue: one job per click on Generate or + Queue, run one after another ----------
@@ -1394,7 +1396,7 @@ async function run(job, queued) {
   let made = 0, msg, fix = false, gone = false; curWhat = job.what;
   try {
     for (; job.done < job.count && !stopReq && !fix; job.done++) {
-      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); window.Lapse?.start(job); liveTxt = up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting`; document.body.classList.add('warm'); tick(); syncDock();
+      curJob = `${job.done + 1} / ${job.count}`; curHead = (job.manga || job.set) && job.label || ''; tImg = Date.now(); window.Lapse?.start(job); liveTxt = up ? job.busy || 'Upscaling…' : `${curHead || `${curWhat} ${curJob}`} · starting`; document.body.classList.add('warm'); tick(); syncDock();
       // this round ends in the gallery even when the page goes away meanwhile; the answer comes first (a restart may have given the job away)
       if (!await qRound(job, job.done + 1)) { gone = true; break; }
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
@@ -1740,8 +1742,8 @@ async function progress() {
     $('#bar').style.width = pct + '%'; document.body.style.setProperty('--p', pct / 100); document.title = `${pct ? pct + '%' : 'Starting'} · Forge Studio`; // --p: the Generate button's fill and the line under the picture
     document.body.classList.toggle('warm', !pct); // no steps yet: the bars sweep back and forth instead of sitting at 0
     // before the first step Forge loads the model and reads the prompt (step 0/0); after the last one it turns the result into a picture
-    const n = st.sampling_steps || 0, at = st.sampling_step || 0, phase = !n ? (ms < 2500 ? 'starting' : 'getting ready: loading the model and reading the prompt') : at >= n && pct >= 99 ? 'finishing the picture' : `step ${at}/${n}`;
-    liveTxt = `${curWhat} ${curJob} · ${st.job === 'comfy' ? p.textinfo || '' : `${v ? v.what() + ' · ' : ''}${phase}`}${left ? ` · ~${dur(left * 1000)} left` : ''}`; tick();
+    const n = st.sampling_steps || 0, at = st.sampling_step || 0, phase = !n || !at ? (ms < 2500 ? 'starting' : 'getting ready: loading the model and reading the prompt') : at >= n && pct >= 99 ? 'finishing the picture' : `step ${at}/${n}`;
+    liveTxt = `${curHead || `${curWhat} ${curJob}`} · ${st.job === 'comfy' ? p.textinfo || '' : `${v ? v.what() + ' · ' : ''}${phase}`}${left ? ` · ~${dur(left * 1000)} left` : ''}`; tick();
     window.Lapse?.frame(p.current_image, st); miniLive(p.current_image, pct);
     if (p.current_image && !pinned) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
   } catch {}
@@ -1859,8 +1861,9 @@ function drawImages() {
 // Save button: the server moves the file into the save folder, so the entry gets a new path.
 async function saveImage(h, quiet) {
   try {
+    const old = h.file;
     Object.assign(h, await api('/studio/save', { method: 'POST', body: { file: h.file, time: h.time } }));
-    justSaved = h.file;
+    justSaved = h.file; if (h.file !== old) window.Manga?.moved(old, h); // a manga panel follows its picture to your folder
     if (!quiet) { toast(`Saved ✓ ${fileName(h.file)}`); drawImages(); }
     return true;
   } catch (e) { toast('Could not save: ' + e.message, 'bad'); return false; }
@@ -1959,8 +1962,9 @@ async function saveGrid(list) {
 }
 $('#pvGrid').onclick = () => saveGrid(unsaved());
 $('#pvClearUnsaved').onclick = async () => {
-  const hs = unsaved(); if (!hs.length) return;
-  if (!await ask(`${plural(hs.length, 'unsaved picture')} will be deleted. They were never saved to your folder, so they are gone for good.`, { title: 'Delete all unsaved?', ok: 'Delete', danger: true })) return;
+  const inManga = window.Manga?.used() || new Set(), all = unsaved(), hs = all.filter(h => !inManga.has(h.file)), kept = all.length - hs.length; // a manga's panels keep theirs
+  if (!hs.length) return toast(kept ? `The ${plural(kept, 'unsaved picture')} ${kept > 1 ? 'are' : 'is'} in a manga's panels, so ${kept > 1 ? 'they stay' : 'it stays'}` : 'Nothing unsaved');
+  if (!await ask(`${plural(hs.length, 'unsaved picture')} will be deleted. They were never saved to your folder, so they are gone for good.${kept ? ` The ${plural(kept, 'one')} in a manga's panels ${kept > 1 ? 'stay' : 'stays'}.` : ''}`, { title: 'Delete all unsaved?', ok: 'Delete', danger: true })) return;
   const r = await bulk('recycle', hs); if (!r) return;
   dropGone(r.gone); if (!shown) shown = D.history[0] || null; drawImages(); toast(`${plural(r.done, 'unsaved picture')} deleted`);
   if (r.failed.length) toast(`Not deleted: ${someNames(r.failed)}${r.why ? ` (${r.why})` : ''}`, 'bad');

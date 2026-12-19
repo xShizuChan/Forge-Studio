@@ -321,6 +321,9 @@ function setup() {
 
   // ---------- the editor ----------
   let draft = null, wt = ''; // wt: the model type whose own wording the outfit and expression rows show
+  const SENTENCES = ['anima', 'flux', 'krea', 'klein', 'qwen', 'qwen21', 'zit', 'lumina', 'wan'];
+  const example = (a, kind) => SENTENCES.includes(a) ? (kind === 'outfits' ? 'e.g. She wears a black dress with a red ribbon.' : 'e.g. She smiles shyly and blushes.')
+    : kind === 'outfits' ? 'e.g. black dress, red ribbon' : 'e.g. shy smile, blush';
   const opt = (v, t, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(t)}</option>`;
   function drawEditor() {
     const types = Object.keys(draft.types), rest = knownArchs().filter(a => !types.includes(a));
@@ -333,13 +336,13 @@ function setup() {
         `<label><span class="lbl">LoRA</span>${loraSel(t, x.lora)}</label>` +
         `<label class="cwl"><span class="lbl">Weight</span><span class="cw"><input type="range" min="0" max="2" step="0.05" data-w="${t}" value="${esc(x.weight)}" aria-label="Weight slider for ${esc(archLabel(t))}"><input type="number" step="0.05" min="-5" max="5" data-f="types.${t}.weight" value="${esc(x.weight)}"></span></label>` +
         `<button type="button" class="mini crm" data-rmtype="${t}" title="Remove ${esc(archLabel(t))} from this card">Remove</button>` +
-        `<details class="more"${x.trigger || x.negative ? ' open' : ''}><summary>Different words for ${esc(archLabel(t))}</summary>` +
-        `<label><span class="lbl">Looks and trigger words (empty: the general ones)</span><input data-f="types.${t}.trigger" value="${esc(x.trigger || '')}" spellcheck="false"></label>` +
+        `<details class="more"${x.trigger || x.negative ? ' open' : ''}><summary>Different looks or negative for ${esc(archLabel(t))} (optional)</summary>` +
+        `<label><span class="lbl">Looks and trigger words for ${esc(archLabel(t))} only (empty: the ones at the top)</span><input data-f="types.${t}.trigger" value="${esc(x.trigger || '')}" spellcheck="false"></label>` +
         `<label><span class="lbl">Negative (empty: the general one)</span><textarea data-f="types.${t}.negative" rows="2" spellcheck="false">${esc(x.negative || '')}</textarea></label></details></div>`; };
     const blockRow = (kind, b, i) => `<div class="cblock"><label><span class="lbl">Name</span><input data-f="${kind}.${i}.name" value="${esc(b.name)}" maxlength="80"></label>` +
       `<button type="button" class="mini crm" data-rmblock="${kind}.${i}">Remove</button>` +
-      `<label><span class="lbl">Words</span><textarea data-f="${kind}.${i}.text" rows="2" spellcheck="false">${esc(b.text)}</textarea></label>` +
-      (wt ? `<label><span class="lbl">Words for ${esc(archLabel(wt))} (empty: the ones above)</span><textarea data-f="${kind}.${i}.alt" rows="2" spellcheck="false">${esc(b.alt?.[wt] || '')}</textarea></label>` : '') + '</div>';
+      `<label><span class="lbl">Words (used for every model type)</span><textarea data-f="${kind}.${i}.text" rows="2" spellcheck="false" placeholder="${esc(example('xl', kind))}">${esc(b.text)}</textarea></label>` +
+      (wt ? `<label><span class="lbl">${esc(archLabel(wt))}'s own words (optional: used instead of the ones above with ${esc(archLabel(wt))} checkpoints)</span><textarea data-f="${kind}.${i}.alt" rows="2" spellcheck="false" placeholder="${esc(example(wt, kind) + ' Empty: the words above are used.')}">${esc(b.alt?.[wt] || '')}</textarea></label>` : '') + '</div>';
     $('#charBody').innerHTML =
       `<div class="two"><label><span class="lbl">Name</span><input data-f="name" value="${esc(draft.name)}" maxlength="80" required></label>` +
       `<label title="What never changes about them: the LoRA's trigger word, hair, eyes, body. Outfits and expressions go below"><span class="lbl">Looks and trigger words</span><input data-f="trigger" value="${esc(draft.trigger)}" spellcheck="false" placeholder="e.g. Aria, long silver hair, pink eyes"></label></div>` +
@@ -347,8 +350,9 @@ function setup() {
       `<h3>LoRA per model type</h3><p class="hint">Insert uses the row of the model type picked in Model. A type without a row gets the words only.</p>` +
       types.map(typeRow).join('') +
       (rest.length ? `<label><span class="lbl">Add a model type</span><select id="charAddType">${opt('', 'Choose…')}${rest.map(a => opt(a, archLabel(a))).join('')}</select></label>` : '') +
-      `<h3>Outfits and expressions</h3><p class="hint">Each has its general words and, if a model type needs them, its own (sentences for Anima, tags for Illustrious…).</p>` +
-      (types.length ? `<label><span class="lbl">Show the own words of</span><select id="charWt">${types.map(t => opt(t, archLabel(t), t === wt)).join('')}</select></label>` : '') +
+      `<h3>Outfits and expressions</h3><p class="hint">Click one on the card to put it in the prompt; clicking another outfit (or expression) swaps it.</p>` +
+      `<p class="note"><b>Tip: two boxes, one is optional.</b> Write the outfit once in <b>Words</b>. Some model types follow a different style better: Anima, Flux and Krea like whole sentences (“She wears a black dress with a red ribbon.”), SDXL / Illustrious likes tags (“black dress, red ribbon”). If you use both kinds of checkpoints, put tags in Words and the sentence in the model type's own box; Studio picks the right one for the checkpoint in Model when you click. Leave the second box empty when one wording is fine for both.</p>` +
+      (types.length ? `<label${types.length > 1 ? '' : ' hidden'}><span class="lbl">Which model type's own words to show below</span><select id="charWt">${types.map(t => opt(t, archLabel(t), t === wt)).join('')}</select></label>` : '') +
       `<span class="lbl">Outfits</span>${draft.outfits.map((b, i) => blockRow('outfits', b, i)).join('')}<div class="row"><button type="button" class="ghost sm" data-add="outfits">+ Outfit</button></div>` +
       `<span class="lbl">Expressions</span>${draft.expressions.map((b, i) => blockRow('expressions', b, i)).join('')}<div class="row"><button type="button" class="ghost sm" data-add="expressions">+ Expression</button></div>`;
   }

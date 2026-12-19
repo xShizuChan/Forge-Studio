@@ -384,6 +384,8 @@ function modelCat(file) {
   const t = D.modelTags?.[s.rel.toLowerCase()];
   return { ...s, auto: s.arch, tag: t || '', arch: t ? (t === 'skip' ? '' : t) : s.arch, sub: !t || t === s.arch ? s.sub : '' };
 }
+// the types a VAE / text encoder works with: one file can fit several (Flux's VAE: Flux, Z-Image, Lumina); SDXL and SD 1.5 VAEs only look alike
+const modFits = c => !c.tag && c.cands?.length > 1 && c.cands.join() !== 'xl,sd' ? c.cands : [c.arch];
 const catsKnown = () => Object.keys(lists.cats).length > 0;
 const catHead = c => !c.arch ? 'Needs sorting' : c.arch === 'xl' && c.sub ? `${c.sub} (SDXL)` : c.arch === 'xl' && 'sub' in c ? 'SDXL' : c.sub ? `${archLabel(c.arch)} · ${c.sub}` : archLabel(c.arch);
 // [[heading, items]]: by model type, then sub-family, then name; "Needs sorting" last. items: { value, label, cat }
@@ -425,7 +427,7 @@ function drawModelLists(f = readForm()) {
   fillGrouped($('#checkpoint'), narrow ? ckpts.filter(it => it.cat.arch === f.arch || it.value === f.checkpoint) : ckpts, f.checkpoint);
   fillGrouped($('#hrCheckpoint'), ckpts, f.hrCheckpoint, [['Use same checkpoint', 'Same as main']]);
   fillGrouped($('#refinerCheckpoint'), ckpts, f.refinerCheckpoint, [['', 'Choose…']]);
-  const mods = lists.modules.map(m => { const cat = modelCat(m.filename), fits = !cat.tag && cat.cands?.length > 1 && cat.cands.join() !== 'xl,sd' ? cat.cands : [cat.arch]; // one file can fit several types (Flux's VAE: Flux, Z-Image, Lumina); SDXL and SD 1.5 VAEs only look alike
+  const mods = lists.modules.map(m => { const cat = modelCat(m.filename), fits = modFits(cat);
     return { value: m.model_name, label: m.model_name.replace(/\.[^.]+$/, ''), fits, tag: /[\\/]VAE[\\/]/i.test(m.filename) ? 'VAE' : 'TE', cat }; });
   const tickList = (el, items, want = []) => {
     el.innerHTML = catGroups(items, c => catHead({ arch: c.arch })).map(([h, list]) => `<span class="checkhead">${esc(h)}</span>` +
@@ -1369,7 +1371,16 @@ function start(job) {
   if (!running && forgeUp) return run(job);
   queueJob(job);
 }
-const generate = () => { const job = shot(); if (job) window.CkptMem?.remember(job.form); start(job); };
+// The VAE / text encoder files made for another type than the checkpoint (Krea's encoder on an Anima checkpoint): pictures come out as mush.
+function clashMods(f) {
+  const a = modelCat(lists.models.find(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === f.checkpoint)?.filename).arch;
+  return !a ? [] : (f.modules || []).filter(n => { const c = modelCat(lists.modules.find(m => m.model_name === n)?.filename); return c.arch && !modFits(c).includes(a); });
+}
+const generate = async () => {
+  const f = readForm(), bad = clashMods(f);
+  if (bad.length && !await ask(`${bad.map(n => n.replace(/\.[^.]+$/, '')).join(' and ')} ${bad.length > 1 ? 'are' : 'is'} made for another type of model than ${f.checkpoint.replace(/\.[^.]+$/, '')} (${archLabel(modelCat(lists.models.find(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === f.checkpoint)?.filename).arch)}). Pictures usually come out as a blurry mess. Pick the matching VAE and text encoder in Model.`, { title: 'These files don’t match', ok: 'Make it anyway' })) return;
+  const job = shot(); if (job) window.CkptMem?.remember(job.form); start(job);
+};
 async function run(job, queued) {
   running = job; busy = true; stopReq = false; pinned = false; liveBtn(); addRecentPrompt(job.form, job.body.priv);
   const p = job.body.payload; // what needed Forge's lists: VAE / text encoder paths, and Video's speed LoRA and Wan LoRAs (none for an upscale)
@@ -1411,6 +1422,14 @@ async function run(job, queued) {
       if (queued) { queue.unshift(job); qRound(job, job.done); }
       msg = e.message; qWait = setTimeout(() => { qWait = 0; pump(); }, 30e3);
       if (!qWaitTold) { qWaitTold = true; toast(`${e.message}. ${queued ? 'The queue' : 'Generate forever'} waits and tries again every 30 seconds.`); }
+      return;
+    }
+    // Forge's own bug: after a model swap its memory list keeps a dead entry, and every picture fails until it restarts.
+    // Studio restarts it and makes the picture again, once per job (a Forge it did not start: the error says to restart).
+    if (explain(e).restart && !job.fixed && forgeInfo.managed && !stopReq) {
+      job.fixed = true; msg = 'Forge got stuck switching models: restarting it and making the picture again…'; toast(msg);
+      queue.unshift(job); qRound(job, job.done); setForge(false, 'starting');
+      if (!await forgeOp('restart', undefined, true)) qPaused = true; else setForge(false, 'starting');
       return;
     }
     const x = fail(e); msg = x.title;

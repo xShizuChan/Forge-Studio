@@ -13,6 +13,7 @@ const RULES = [
   [all(/sampler|scheduler/i, /not found|bad/i), 'Forge doesn’t know that sampler', ['Pick another one in Sampling.']],
   [all(/upscaler/i, /not found|could not find/i), 'Forge doesn’t know that upscaler', ['Pick another one in Hires fix.']],
   [all(/checkpoint|\.safetensors|model/i, /not found|No such file|Could not find/i), 'Forge can’t find that model', ['Press Refresh in Model, or pick another checkpoint.']],
+  [all(/'NoneType' object is not callable/), 'Forge got stuck switching models', ['Press Restart in the top bar, then make the picture again.'], { restart: true }],
   [all(/NansException|NaNs/), 'The picture came out empty', ['Try another VAE or a lower CFG.', 'If pictures keep coming out black or as rainbow noise, press Restart in the top bar.']],
   [all(/Unexpected end of JSON|Unexpected token/i), 'Forge sent half an answer', ['It may have restarted in the middle: try again.']],
 ];

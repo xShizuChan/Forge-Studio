@@ -2304,6 +2304,11 @@ async function toggleFav(h, btn) {
   if (btn && gFilter !== 'fav') btn.setAttribute('aria-pressed', h.fav); else drawImages(); // in place: no need to rebuild the whole grid
   try { await api('/studio/fav', { method: 'POST', body: { file: h.file, time: h.time, fav: h.fav } }); } catch (e) { toast('Could not save the favorite: ' + e.message, 'bad'); }
 }
+// Back to top, on every tab (Gallery, CivitAI, Danbooru…): the search and filters scroll away with the results; this brings them back.
+addEventListener('scroll', () => { $('#toTop').hidden = scrollY < 700; }, { passive: true });
+$('#toTop').onclick = () => {
+  scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+};
 $('#grid').onclick = e => {
   const fold = e.target.closest('[data-day]'), more = e.target.closest('[data-daymore]');
   if (fold) { const k = fold.dataset.day, f = foldsNow(); f[k] = fold.getAttribute('aria-expanded') !== 'true'; if (f === gOpen) localStorage.setItem('studio.galDays', JSON.stringify(gOpen)); renderGallery(); return $(`#grid [data-day="${k}"]`)?.focus(); }

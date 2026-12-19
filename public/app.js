@@ -1762,6 +1762,7 @@ function miniLive(img, pct) {
   const box = $('#miniLive'), next = running || (!qPaused && forgeUp && queue[0]);
   if (next && mlGroup(next) !== ml.group) Object.assign(ml, { group: mlGroup(next), thumbs: [], hid: false }), $('#mlThumbs').innerHTML = '', $('#mlImg').removeAttribute('src');
   box.hidden = !next || ml.hid || $('.view.on')?.id === 'create'; if (box.hidden) return;
+  if (mlAt && !box.style.right) mlPlace(); // shown again: back where it was left
   const left = [running, ...queue].filter(j => j && mlGroup(j) === ml.group).reduce((s, j) => s + Math.max(0, j.count - j.done), 0), made = ml.thumbs.length;
   $('#mlTitle').textContent = next.label || next.what || 'Picture';
   $('#mlStep').textContent = (made + left > 1 ? `Picture ${made + 1} of ${made + left}` : 'Making it') + (running ? (pct ? ` · ${pct}%` : ' · starting') : ' · next one starting');
@@ -1769,6 +1770,26 @@ function miniLive(img, pct) {
 }
 $('#mlPic').onclick = () => show('create');
 $('#mlHide').onclick = () => { ml.hid = true; $('#miniLive').hidden = true; };
+// Small (only the title line) and where it was dragged to are remembered; the place is kept as the distance from the bottom-right corner.
+const mlMin = on => { $('#miniLive').classList.toggle('min', on); $('#mlMin').setAttribute('aria-expanded', !on);
+  for (const a of ['title', 'aria-label']) $('#mlMin').setAttribute(a, on ? 'Show the picture' : 'Make it small'); localStorage.setItem('studio.mlMin', on ? '1' : ''); mlPlace(); };
+$('#mlMin').onclick = () => mlMin(!$('#miniLive').classList.contains('min'));
+let mlAt = null; try { mlAt = JSON.parse(localStorage.getItem('studio.mlPos')); } catch {}
+function mlPlace() { // on screen whatever the window size
+  const b = $('#miniLive'); if (!mlAt || b.hidden) return void (b.style.right = b.style.bottom = '');
+  b.style.right = Math.max(4, Math.min(innerWidth - b.offsetWidth - 4, mlAt.r)) + 'px'; b.style.bottom = Math.max(4, Math.min(innerHeight - b.offsetHeight - 4, mlAt.b)) + 'px';
+}
+$('#mlBar').addEventListener('pointerdown', e => {
+  if (e.button || e.target.closest('button')) return;
+  const bar = e.currentTarget, b = $('#miniLive'), r = b.getBoundingClientRect(), x = e.clientX, y = e.clientY, R = innerWidth - r.right, B = innerHeight - r.bottom;
+  bar.setPointerCapture(e.pointerId); b.classList.add('drag'); e.preventDefault();
+  const move = ev => { mlAt = { r: R - (ev.clientX - x), b: B - (ev.clientY - y) }; mlPlace(); };
+  const up = () => { bar.removeEventListener('pointermove', move); b.classList.remove('drag'); if (mlAt) localStorage.setItem('studio.mlPos', JSON.stringify(mlAt)); };
+  bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up, { once: true }); bar.addEventListener('pointercancel', up, { once: true });
+});
+$('#mlBar').ondblclick = e => { if (e.target.closest('button')) return; mlAt = null; localStorage.removeItem('studio.mlPos'); mlPlace(); };
+addEventListener('resize', () => mlPlace());
+if (localStorage.getItem('studio.mlMin')) mlMin(true);
 $('#generate').onclick = generate;
 $('#generate').oncontextmenu = e => { e.preventDefault(); setForever(!forever); };
 $('#forever').onclick = () => setForever(!forever);

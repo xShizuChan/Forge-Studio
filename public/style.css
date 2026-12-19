@@ -1795,7 +1795,13 @@ input.dsmax { width: 90px; flex: none; }
 .mlthumbs { display: flex; gap: 4px; }
 .mlthumbs:empty { display: none; }
 .mlthumbs img { width: 30px; height: 30px; object-fit: cover; border-radius: 6px; }
-.mlx { position: absolute; right: 14px; top: 14px; background: var(--card); border-radius: 99px; }
+.mlbar { display: flex; align-items: center; gap: 2px; margin: -2px -4px 0 0; cursor: grab; touch-action: none; user-select: none; }
+.mlbar .mltext { flex: 1; }
+.mlbar .icon { width: 28px; height: 28px; padding: 0; flex: none; cursor: pointer; }
+.mlbar .icon svg { width: 16px; height: 16px; transition: transform .15s var(--ease); }
+.minilive.drag { cursor: grabbing; opacity: .92; } .minilive.drag .mlbar { cursor: grabbing; }
+.minilive.min { width: 200px; } .minilive.min :is(.mlpic, .mlthumbs) { display: none; }
+.minilive.min #mlMin svg { transform: rotate(180deg); }
 @media (max-width: 600px) { .minilive { width: 160px; right: 8px; bottom: 8px; } }
 
 /* Manga → Export → Choose pages… */

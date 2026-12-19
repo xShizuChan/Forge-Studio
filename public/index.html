@@ -1489,10 +1489,13 @@
 </dialog>
 <!-- The mini viewer (app.js miniLive): pictures being made, seen from any page but Create -->
 <aside id="miniLive" class="minilive" hidden aria-live="polite">
+  <div class="mlbar" id="mlBar" title="Drag to move it anywhere. Double-click to put it back in the corner">
+    <div class="mltext"><b id="mlTitle"></b><span class="hint" id="mlStep"></span></div>
+    <button class="icon ghost" id="mlMin" type="button" aria-expanded="true" aria-label="Make it small" title="Make it small"><svg class="i"><use href="#i-down"/></svg></button>
+    <button class="icon ghost" id="mlHide" type="button" aria-label="Close until the next pictures" title="Close until the next pictures"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
   <button class="mlpic" id="mlPic" type="button" title="Open Create to watch it big"><img id="mlImg" alt="The picture being made"></button>
-  <div class="mltext"><b id="mlTitle"></b><span class="hint" id="mlStep"></span></div>
   <div class="mlthumbs" id="mlThumbs"></div>
-  <button class="icon ghost mlx" id="mlHide" type="button" aria-label="Hide until the next pictures" title="Hide until the next pictures"><svg class="i"><use href="#i-x"/></svg></button>
 </aside>
 <!-- Manga → Export → Choose pages… (manga.js pickPages) -->
 <dialog id="mkPgsDlg" class="sheet" aria-labelledby="mkPgsTitle" data-tint="manga">

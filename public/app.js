@@ -347,6 +347,13 @@ async function loadLists(refresh) {
   if ('forge_preset_models' in opts) Object.assign(opts, await api('/studio/type-presets').catch(() => ({}))); // Forge since 11 Dec 2026 keeps them in preset files
   forgeOpts = opts;
   const f = readForm();
+  // Forge puts its own saved checkpoint back after every picture. When that file was deleted or renamed, every picture
+  // fails with "can't find that model": point Forge at one that exists (the one picked here, if it does).
+  const bare = s => String(s || '').replace(/ \[[0-9a-f]+\]$/i, ''), saved = bare(opts.sd_model_checkpoint);
+  if (models.length && !models.some(m => bare(m.title) === saved || m.model_name === saved)) {
+    const to = models.some(m => bare(m.title) === f.checkpoint) ? f.checkpoint : bare(models[0].title);
+    await api('/sdapi/v1/options', { method: 'POST', body: { sd_model_checkpoint: to } }).then(() => opts.sd_model_checkpoint = to, () => {});
+  }
   const archs = Object.keys(opts).map(k => k.match(/^forge_checkpoint_(\w+)$/)?.[1]).filter(Boolean);
   fill($('#arch'), [['', '— Custom —'], ...archs.map(a => [a, archLabel(a)])], f.arch);
   // checkpoint value = file name (what Forge's override accepts and what presets store)

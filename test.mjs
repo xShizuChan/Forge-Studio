@@ -29,7 +29,7 @@ import { notesFrom, creatorOf } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
 import { explainError } from './public/errors.js';
 import * as FL from './public/arrange.js';
-import { addRecent, mergeRecent, MAX as RECENT_MAX } from './public/recent.js';
+import { addRecent, mergeRecent, removeRecent, MAX as RECENT_MAX } from './public/recent.js';
 import { speechWhy, findLoras, setLoraWeight, removeLora, tagWord, tagInsert, tagKey, promptTags, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
 import * as GF from './public/galfilter.js';
 import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells, whoIn } from './public/cards.js';
@@ -366,6 +366,7 @@ rl = addRecent(rl, { prompt: 'a {x|y}', negative: '', at: 4 }); assert.deepEqual
 assert.equal(addRecent(rl, { prompt: 'b', negative: 'n', at: 5 }).length, 4); // another negative: another entry
 for (let i = 0; i < 30; i++) rl = addRecent(rl, { prompt: 'p' + i, negative: '', at: 10 + i }); assert.equal(rl.length, RECENT_MAX);
 const mem = [{ prompt: 'secret', negative: '', at: 100, priv: true }, { prompt: 'p29', negative: '', at: 99, priv: true }];
+assert.deepEqual(removeRecent([{ prompt: 'a', negative: 'n', at: 1 }, { prompt: 'a', at: 2 }, { prompt: 'b', at: 3 }], { prompt: 'a', negative: 'n' }).map(r => r.at), [2, 3], 'only that prompt and negative go');
 const shownR = mergeRecent(rl, mem); assert.deepEqual(shownR.slice(0, 3).map(r => [r.prompt, !!r.priv]), [['secret', true], ['p29', true], ['p28', false]]);
 assert.equal(shownR.length, RECENT_MAX); assert.ok(!rl.some(r => r.priv)); // merging never changes the stored list
 // Background pictures: the type from the first bytes only; the options cleaned, the file name always the server's

@@ -2502,14 +2502,20 @@ function addRecentPrompt(f, priv = incog) { // priv: the job was queued in incog
 const ago = t => { const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 function drawRecent() {
   recentShown = window.Recent ? Recent.mergeRecent(recentStored(), recentMem) : [];
-  $('#recentPop').innerHTML = '<h3>Recent prompts</h3>' + (recentShown.map((r, i) => `<button data-r="${i}"><span class="rtext">${esc(r.prompt.slice(0, 80))}${r.prompt.length > 80 ? '…' : ''}</span>` +
-    `<span class="hint">${ago(r.at)}${r.priv ? ' · incognito' : ''}</span></button>`).join('') || '<p class="hint">Prompts you generate with show up here.</p>') +
+  $('#recentPop').innerHTML = '<h3>Recent prompts</h3>' + (recentShown.map((r, i) => `<div class="rrow"><button data-r="${i}"><span class="rtext">${esc(r.prompt.slice(0, 80))}${r.prompt.length > 80 ? '…' : ''}</span>` +
+    `<span class="hint">${ago(r.at)}${r.priv ? ' · incognito' : ''}</span></button>` +
+    `<button class="icon ghost rdel" data-del="${i}" title="Remove from the list" aria-label="Remove this prompt from the list">${icon('x')}</button></div>`).join('') || '<p class="hint">Prompts you generate with show up here.</p>') +
     (recentShown.length ? '<button data-clear class="danger">Clear list</button>' : '');
 }
 $('#recentPop').addEventListener('beforetoggle', e => { if (e.newState === 'open') drawRecent(); });
 $('#recentPop').addEventListener('toggle', e => { if (e.newState === 'open') placePop($('#recentPop'), $('#recentBtn')); });
 $('#recentPop').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
+  if ('del' in b.dataset) { // only this one goes; the list stays open
+    const r = recentShown[+b.dataset.del]; if (!r) return;
+    recentMem = Recent.removeRecent(recentMem, r); store.set('recent', JSON.stringify(Recent.removeRecent(recentStored(), r)));
+    const i = +b.dataset.del; drawRecent(); ($(`#recentPop [data-del="${Math.min(i, recentShown.length - 1)}"]`) || $('#recentPop')).focus?.(); return;
+  }
   $('#recentPop').hidePopover();
   if ('clear' in b.dataset) { recentMem = []; store.mem.delete('recent'); try { localStorage.removeItem('recent'); } catch {} return toast('Recent prompts cleared'); }
   const r = recentShown[+b.dataset.r]; if (!r) return;

@@ -425,7 +425,11 @@ span.row { margin-top: 0; }
 .reelwin { display: grid; place-items: center; height: 44px; padding: 0 6px; overflow: hidden; text-align: center; font-size: 13px; line-height: 1.2; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--accent-ink); }
 .reelwin.flip { transform: translateY(-2px); opacity: .7; }
 .recentpop { width: 400px; max-width: min(400px, calc(100vw - 16px)); }
-.recentpop button:not(.danger) { flex-direction: column; align-items: flex-start; gap: 1px; }
+.recentpop .rrow { display: flex; align-items: center; gap: 2px; }
+.recentpop .rrow > [data-r] { flex: 1; min-width: 0; }
+.recentpop .rdel { flex: none; width: auto; padding: 6px; justify-content: center; opacity: .55; }
+.recentpop .rrow:hover .rdel, .recentpop .rdel:focus-visible { opacity: 1; }
+.recentpop button:not(.danger, .rdel) { flex-direction: column; align-items: flex-start; gap: 1px; }
 .recentpop .rtext { overflow-wrap: anywhere; }
 .recentpop > .hint { margin: 4px 8px 8px; }
 /* tag suggestions (prompttools.js): under the prompt box, the highlighted row like a picked menu entry */

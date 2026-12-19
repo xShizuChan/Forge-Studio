@@ -538,6 +538,12 @@ img.cut, .thumb.cut img { background: repeating-conic-gradient(#cfcfcf 0 25%, #f
 .autosave:has(#draft:disabled) { cursor: default; opacity: .6; }
 .progress { position: absolute; inset: 0 0 auto 0; height: 3px; }
 #bar { height: 100%; width: 0; background: var(--busy); border-radius: 0 3px 3px 0; transition: width .4s ease; }
+/* warm: started, no step yet (a model loading): a bright band sweeps along the whole bar, so it is plainly working */
+.busy.warm #bar { width: 100% !important; background: linear-gradient(90deg, transparent, var(--busy) 40%, var(--busy) 60%, transparent) no-repeat; background-size: 35% 100%; animation: sweep 1.4s ease-in-out infinite alternate; }
+.busy.warm .frame::after { width: 100%; background: linear-gradient(90deg, transparent, var(--busy) 40%, var(--busy) 60%, transparent) no-repeat; background-size: 35% 100%; animation: sweep 1.4s ease-in-out infinite alternate; }
+.busy.warm #progText::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--busy); vertical-align: 1px; animation: pvblink 1s ease-in-out infinite; }
+@keyframes sweep { from { background-position: 0 0; } to { background-position: 100% 0; } }
+@media (prefers-reduced-motion: reduce) { .busy.warm #bar, .busy.warm .frame::after, .busy.warm #progText::before { animation: none; background-size: 100% 100%; opacity: .6; } }
 .busy #bar { background-image: linear-gradient(90deg, transparent 30%, rgba(255, 255, 255, .7), transparent 70%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
 
 /* mode tabs, and what each mode shows: <html data-mode="txt2img | img2img | inpaint | video">, and in Video <html data-vmode="i2v | t2v | flf"> */

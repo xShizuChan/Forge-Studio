@@ -1220,7 +1220,9 @@ function payload(f, seed, src) { // src: a one-off start image (Vary), instead o
 // A number box left empty reads as "": Forge refuses that (422 "unable to parse string as a number"), so the field is left
 // out and Forge uses its own default.
 const noBlanks = b => { for (const k of Object.keys(b)) if (b[k] === '') delete b[k]; return b; };
-let curJob = '', tImg = 0, curWhat = 'Image';
+let curJob = '', tImg = 0, curWhat = 'Image', liveTxt = '', liveTick = 0; // liveTxt: the status line without its clock, which ticks every second
+// even while Forge is too busy loading a model to answer: the seconds never stall, so a long start never looks stuck
+const tick = () => busy && liveTxt && status(`${liveTxt} · ${dur(Date.now() - tImg)}`);
 // ---------- the queue: one job per click on Generate or + Queue, run one after another ----------
 // A job keeps the finished request, built at the click: the start image, mask, last frame and ControlNet images are in it,
 // so the form can change freely while it waits. One request can hold tens of MB of pictures, hence the cap. This page runs the
@@ -1388,11 +1390,11 @@ async function run(job, queued) {
   if (job.early && job.body.mode === 'video') p.prompt = window.Video.prompt(job.form);
   if (job.vjob) window.Video.setJob(job.vjob);
   $('#errMore').hidden = true; document.body.classList.add('busy');
-  const up = job.kind === 'upscale', poll = !up && setInterval(progress, 800), t0 = Date.now(); // Forge reports no steps for an upscale
+  const up = job.kind === 'upscale', poll = !up && setInterval(progress, 800), t0 = Date.now(); clearInterval(liveTick); liveTick = setInterval(tick, 1000); // Forge reports no steps for an upscale
   let made = 0, msg, fix = false, gone = false; curWhat = job.what;
   try {
     for (; job.done < job.count && !stopReq && !fix; job.done++) {
-      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); window.Lapse?.start(job); status(up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting…`); syncDock();
+      curJob = `${job.done + 1} / ${job.count}`; tImg = Date.now(); window.Lapse?.start(job); liveTxt = up ? job.busy || 'Upscaling…' : `${curWhat} ${curJob} · starting`; document.body.classList.add('warm'); tick(); syncDock();
       // this round ends in the gallery even when the page goes away meanwhile; the answer comes first (a restart may have given the job away)
       if (!await qRound(job, job.done + 1)) { gone = true; break; }
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
@@ -1439,7 +1441,7 @@ async function run(job, queued) {
     // a Generate forever round that failed would fail the same way next round, over and over: forever stops (Forge gone: it waits instead)
     if (forever && !queued && !x.offline) { forever = false; msg += ' · Generate forever stopped'; }
   } finally {
-    clearInterval(poll); running = null; busy = false; curJob = ''; liveBtn();
+    clearInterval(poll); clearInterval(liveTick); liveTxt = ''; running = null; busy = false; curJob = ''; liveBtn(); document.body.classList.remove('warm');
     $('#bar').style.width = '0'; document.body.style.setProperty('--p', 0); document.body.classList.remove('busy');
     document.title = 'Forge Studio'; status(msg); if (!queue.length) announce(msg); // chime once, when the queue runs empty
     pump(); miniLive();
@@ -1735,8 +1737,11 @@ async function progress() {
     const pct = Math.round((p.progress || 0) * 100), st = p.state || {}, ms = Date.now() - tImg, v = curWhat === 'Clip' && window.Video;
     // a clip: its frames and size, and the time left from the last clip like it (Forge's guess leaves out model loading and decoding)
     const left = (v && v.eta(ms)) ?? (p.eta_relative && (!v || st.sampling_step > 0) ? Math.round(p.eta_relative) : 0); // Forge's guess is wild while models load
-    $('#bar').style.width = pct + '%'; document.body.style.setProperty('--p', pct / 100); document.title = `${pct}% · Forge Studio`; // --p: the Generate button's fill and the line under the picture
-    status(`${curWhat} ${curJob} · ${st.job === 'comfy' ? p.textinfo || '' : `${v ? v.what() + ' · ' : ''}step ${st.sampling_step ?? 0}/${st.sampling_steps ?? '?'}`}${left ? ` · ~${dur(left * 1000)} left` : ''} · ${dur(ms)}`);
+    $('#bar').style.width = pct + '%'; document.body.style.setProperty('--p', pct / 100); document.title = `${pct ? pct + '%' : 'Starting'} · Forge Studio`; // --p: the Generate button's fill and the line under the picture
+    document.body.classList.toggle('warm', !pct); // no steps yet: the bars sweep back and forth instead of sitting at 0
+    // before the first step Forge loads the model and reads the prompt (step 0/0); after the last one it turns the result into a picture
+    const n = st.sampling_steps || 0, at = st.sampling_step || 0, phase = !n ? (ms < 2500 ? 'starting' : 'getting ready: loading the model and reading the prompt') : at >= n && pct >= 99 ? 'finishing the picture' : `step ${at}/${n}`;
+    liveTxt = `${curWhat} ${curJob} · ${st.job === 'comfy' ? p.textinfo || '' : `${v ? v.what() + ' · ' : ''}${phase}`}${left ? ` · ~${dur(left * 1000)} left` : ''}`; tick();
     window.Lapse?.frame(p.current_image, st); miniLive(p.current_image, pct);
     if (p.current_image && !pinned) { $('#previewImg').src = 'data:image/png;base64,' + p.current_image; $('#previewImg').dataset.file = ''; $('#previewImg').hidden = false; $('#previewVid').hidden = true; $('#previewEmpty').hidden = true; }
   } catch {}

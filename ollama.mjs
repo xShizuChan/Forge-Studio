@@ -25,7 +25,7 @@ const SURPRISE = {
   sentences: 'You add to prompts for image models that read plain English. You get the start of a prompt and a pose, an outfit, a place and a mood. Answer with one or two sentences that put those into the picture so they fit the subject, and nothing else. Do not repeat the start. No lists, no explanations, no quotes.',
 };
 // Story mode (public/story.js) sends a short story; one line per scene comes back: a caption from the story | what the picture shows.
-const STORY_START = 'You turn a short story into scenes for a series of pictures. Answer with 3 to 8 lines and nothing else. Each line is: a caption of at most 12 words taken from the story, then a | sign, then ';
+const STORY_START = 'You turn a short story into scenes for a series of pictures. Answer with one line per scene, 3 lines at least and 30 at most (a short story: about one line per sentence), and nothing else. Each line is: a caption of at most 12 words taken from the story, then a | sign, then ';
 const STORY_END = '. Do not describe the main character\'s looks and do not name them: that is added later. No numbering, no explanations, no quotes.';
 const STORY = {
   tags: STORY_START + 'comma-separated lowercase Danbooru tags for what that picture shows: action, pose, expression, place, light' + STORY_END,

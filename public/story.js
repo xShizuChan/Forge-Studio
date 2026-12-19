@@ -28,15 +28,16 @@ function sentences(text) {
   if (out.length > 1 && letters(out.at(-1)) < 2) { const end = out.pop(); out[out.length - 1] += ' ' + end; } // a stray end goes with the one before
   return out.filter(x => letters(x)).map(x => x.replace(LIST, ''));
 }
+export const MAX_SCENES = 30; // the queue holds 30 jobs
 // A story by sentences. More than max → neighbors are joined evenly. → [{ caption, prompt }]
-export function splitStory(text, max = 12) {
+export function splitStory(text, max = MAX_SCENES) {
   const s = sentences(text), n = s.length;
   const groups = n <= max ? s : Array.from({ length: max }, (_, i) => s.slice(Math.floor(i * n / max), Math.floor((i + 1) * n / max)).join(' '));
   return groups.map(g => ({ caption: clip(g), prompt: g.replace(END, '') }));
 }
 // The helper's answer, one scene a line: "caption | what the picture shows". A leading number, dash or quote goes; a line without
 // a | or with an empty half is skipped. → [{ caption, prompt }]
-export function parseScenes(text, max = 12) {
+export function parseScenes(text, max = MAX_SCENES) {
   const out = [];
   for (const line of String(text || '').split(/\r?\n/)) {
     const l = line.replace(/^\s*(?:\d+\s*[.):-]|[-*•])\s*/, ''), i = l.indexOf('|'); if (i < 0) continue;
@@ -69,7 +70,18 @@ function setup() {
       `<label><span class="lbl">What the picture shows</span><textarea data-scene="prompt" rows="2" maxlength="600" aria-label="Scene ${i + 1}: what the picture shows">${esc(s.prompt)}</textarea></label>` +
       `<button type="button" class="mini" data-scene="del" title="Remove this scene" aria-label="Remove scene ${i + 1}">✕</button></li>`).join('');
     list.hidden = !scenes.length;
+    drawPlan();
     const go = $('#storyGo'); go.disabled = !scenes.length; go.textContent = scenes.length ? `Draw ${plural(scenes.length, 'picture')}` : 'Draw the pictures';
+  }
+  // The pages the manga will get: set up like the manga open in Manga (its page size, reading order, look, and the layout of the
+  // page on show there); with no manga yet, Manga's defaults and a layout for the pictures' shape. Change them in Manga first.
+  const tplOf = () => window.Manga?.like()?.tpl || storyTpl(readForm().width, readForm().height);
+  function drawPlan() {
+    const p = $('#storyPlan'); p.hidden = !scenes.length; if (!scenes.length) return;
+    const like = window.Manga?.like(), plan = window.Manga?.plan(scenes.length, tplOf()) || [];
+    p.textContent = `${plural(scenes.length, 'picture')} → ${plural(plan.length, 'page')}${plan.length > 1 ? ` (${plan.map(x => x.n).join(' + ')} panels)` : ''}. ` +
+      (like ? `Set up like your manga “${like.book}”: ${like.size}, ${like.dir}${like.layout ? `, ${like.layout} layout` : ''}. To change that, change it in Manga first.`
+        : 'To pick the page size and layout, set them up in Manga first.');
   }
   function open(cardId) {
     if (mode === 'video') return toast('Leave Video first: the story is drawn as pictures (Text → Image)', 'bad');
@@ -110,6 +122,8 @@ function setup() {
     scenes = helped ? got : splitStory(text);
     $('#storyNote').textContent = helped ? 'Split by the prompt helper. Change any scene before you draw.'
       : ['Split by sentences, one picture each.', ...why, ...(style === 'tags' ? ['This checkpoint reads tags, so plain sentences are followed loosely: rewrite a scene as tags if it comes out wrong.'] : [])].join(' ');
+    const n = sentences(text).length;
+    if (!helped && n > MAX_SCENES) $('#storyNote').textContent += ` The story has ${n} sentences: neighbors were joined to make ${MAX_SCENES} scenes, the most at once.`;
     drawScenes();
   };
 
@@ -120,7 +134,7 @@ function setup() {
     if (!c && !looks) return toast('Pick a character or say what the main character looks like');
     const todo = scenes.map(s => ({ caption: s.caption.trim(), prompt: s.prompt.trim().replace(END, '') || s.caption.trim().replace(END, '') })).filter(s => s.prompt);
     if (!todo.length) return toast('Write what the pictures show first');
-    const f = readForm(), a = $('#arch').value, quality = qualityOf(f.prompt), text = $('#storyText').value.trim(), name = storyName(text), tpl = storyTpl(f.width, f.height);
+    const f = readForm(), a = $('#arch').value, quality = qualityOf(f.prompt), text = $('#storyText').value.trim(), name = storyName(text), tpl = tplOf();
     const c0 = c && structuredClone(c), own = plainOver(f), negative = c0 ? applyNegative(f.negative, c0, a) : f.negative;
     const prompt = words => c0 ? withCard(c0, a, words, quality, c0.outfits?.length ? { outfit: 0 } : {}) : tidy([looks, words, quality.join(', ')].filter(Boolean).join(', '));
     const cells = todo.map((s, i) => ({ over: { ...own, prompt: prompt(s.prompt), negative, seed: -1, batch: 1, script: '' },

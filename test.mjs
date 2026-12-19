@@ -2393,8 +2393,8 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   const { splitStory, parseScenes, storyTpl, storyName } = await import('./public/story.js');
   const three = splitStory('She woke up. She ran to school! It rained…');
   assert.deepEqual(three.map(s => s.prompt), ['She woke up', 'She ran to school', 'It rained']); assert.equal(three[1].caption, 'She ran to school!');
-  const long = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} happens.`).join(' '), twelve = splitStory(long);
-  assert.equal(twelve.length, 12); assert.equal(twelve.map(s => s.caption).join(' '), long, 'every sentence, in order');
+  const long = Array.from({ length: 75 }, (_, i) => `Line ${i + 1} happens.`).join(' '), twelve = splitStory(long);
+  assert.equal(twelve.length, 30); assert.equal(twelve.map(s => s.caption).join(' '), long, 'every sentence, in order');
   assert.ok(twelve.every(s => /^(Line \d+ happens\. ?){2,3}$/.test(s.caption + ' ')), 'joined evenly');
   assert.deepEqual(splitStory(''), []); assert.deepEqual(splitStory('  \n ... !'), []);
   assert.deepEqual(splitStory('First line\nSecond line.').map(s => s.prompt), ['First line', 'Second line'], 'a line break ends a scene');
@@ -2412,7 +2412,10 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.deepEqual(splitStory('She ran. J. K. waited. !').map(s => s.caption), ['She ran.', 'J. K. waited. !'], 'single letters and a stray end join');
   const sc = parseScenes('1. She wakes up | waking up, bed\n- "She runs" | running, street\nnot a scene\nempty | \n | no caption');
   assert.deepEqual(sc, [{ caption: 'She wakes up', prompt: 'waking up, bed' }, { caption: 'She runs', prompt: 'running, street' }]);
-  assert.equal(parseScenes(Array(20).fill('a | b').join('\n')).length, 12); assert.deepEqual(parseScenes(''), []);
+  assert.equal(parseScenes(Array(40).fill('a | b').join('\n')).length, 30);
+  { const { TEMPLATES, mirror, tplName, tplLike } = await import('./public/manga.js'); // Story mode: pages like the open manga's page
+    for (const k of Object.keys(TEMPLATES)) { assert.equal(tplName(TEMPLATES[k].make()), k); assert.equal(tplName(mirror(TEMPLATES[k].make()), true), k, k + ' right to left'); }
+    const moved = TEMPLATES.four.make(); moved.at = .4; assert.equal(tplName(moved), ''); assert.equal(tplLike(moved), 'four', 'a changed page: a layout with as many panels'); } assert.deepEqual(parseScenes(''), []);
   assert.equal(storyTpl(832, 1216), 'four'); assert.equal(storyTpl(1216, 832), 'three'); assert.equal(storyTpl(1024, 1024), 'six'); assert.equal(storyTpl(1024, 1000), 'six');
   assert.equal(storyName('Mika woke up late. She ran.'), 'Mika woke up late'); assert.equal(storyName('She woke. She ran to school.'), 'She woke');
   assert.equal(storyName('Mr. Sato went home early.'), 'Mr. Sato went home'); assert.equal(storyName('1. Mika woke up late.'), 'Mika woke up late'); assert.equal(storyName('ミカは寝坊した。走った。'), 'ミカは寝坊した');

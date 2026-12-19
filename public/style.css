@@ -1749,3 +1749,11 @@ input.dsmax { width: 90px; flex: none; }
 .mlthumbs img { width: 30px; height: 30px; object-fit: cover; border-radius: 6px; }
 .mlx { position: absolute; right: 14px; top: 14px; background: var(--card); border-radius: 99px; }
 @media (max-width: 600px) { .minilive { width: 160px; right: 8px; bottom: 8px; } }
+
+/* Manga → Export → Choose pages… */
+.mkpgs { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; max-height: 60vh; overflow: auto; }
+.mkpgs label { display: grid; justify-items: center; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; position: relative; font-size: 12px; }
+.mkpgs label:has(input:checked) { border-color: var(--accent); background: var(--soft); }
+.mkpgs input { position: absolute; top: 8px; left: 8px; }
+.mkpgs canvas { width: 96px; height: auto; border-radius: 4px; background: #fff; }
+.storyplan { margin: 12px 0 0; }

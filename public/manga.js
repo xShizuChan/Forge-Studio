@@ -52,6 +52,11 @@ export function takePlan(n, tpl) {
   for (let left = n; left > 0; left -= per) { const k = Math.min(per, left); out.push({ n: k, tpl: k < per && FIT[k] || tpl }); }
   return out;
 }
+// Which layout a page has, by its shape (gaps, tilts); a page changed by hand matches none → a TEMPLATES key or ''
+const shape = n => !n.split ? 'p' : `${n.split}${n.at.toFixed(3)}/${(n.tilt || 0).toFixed(3)}(${shape(n.a)},${shape(n.b)})`;
+export const tplName = (root, rtl) => Object.keys(TEMPLATES).find(k => { const t = TEMPLATES[k].make(); return shape(rtl ? mirror(t) : t) === shape(root); }) || '';
+// The layout for pictures that go in pages like this one: its own, else one with as many panels
+export const tplLike = (root, rtl) => tplName(root, rtl) || FIT[leaves(root).length] || (leaves(root).length === 8 ? 'koma' : '');
 export const findNode = (n, id) => !n ? null : n.id === id ? n : n.split ? findNode(n.a, id) || findNode(n.b, id) : null;
 export const parentOf = (n, c) => !n?.split ? null : n.a === c || n.b === c ? n : parentOf(n.a, c) || parentOf(n.b, c);
 // A new layout keeps the panels (pictures, characters, words) in reading order. lost: the ones that did not fit.
@@ -757,9 +762,30 @@ function setup() {
     c.missing = leaves(pg.root).filter(l => l.pic && !picOf(l.pic).ok).length; return c;
   }
   function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 15000); }
-  $('#mkExport').addEventListener('click', async e => {
+  $('#mkExport').addEventListener('click', e => {
     const what = e.target.closest('[data-ex]')?.dataset.ex, b = book(); if (!what || !b) return;
-    const list = what === 'gallery' || what === 'png' ? [page(b)] : b.pages, num = pg => b.pages.indexOf(pg) + 1;
+    if (what === 'choose') return pickPages(b);
+    exportPages(b, what === 'galleryall' ? 'gallery' : what, what === 'gallery' || what === 'png' ? [page(b)] : b.pages);
+  });
+  // Choose pages…: the book's pages with a box each (all selected at first), then the gallery or a download (one page: a PNG, more: a .zip)
+  function pickPages(b) {
+    const H = pageH(b);
+    $('#mkPgsList').innerHTML = b.pages.map((p, i) => `<label><input type="checkbox" value="${esc(p.id)}" checked><canvas width="96" height="${Math.round(96 * H / W)}"></canvas><span>Page ${i + 1}</span></label>`).join('');
+    for (const c of $$('#mkPgsList canvas')) { const pg = b.pages.find(p => p.id === c.previousElementSibling.value); paint(c.getContext('2d'), b, pg, c.width / W, { look: b.look === 'tone' ? 'gray' : b.look }); }
+    const sync = () => { const n = $$('#mkPgsList input:checked').length; $('#mkPgsN').textContent = plural(n, 'page') + ' selected'; $$('#mkPgsDlg [data-pex]').forEach(x => x.disabled = !n); };
+    $('#mkPgsList').onchange = sync; sync();
+    $('#mkPgsAll').onclick = () => { $$('#mkPgsList input').forEach(x => x.checked = true); sync(); };
+    $('#mkPgsNone').onclick = () => { $$('#mkPgsList input').forEach(x => x.checked = false); sync(); };
+    $('#mkPgsDlg').onclick = e => {
+      const how = e.target.closest('[data-pex]')?.dataset.pex; if (!how) return;
+      const ids = new Set($$('#mkPgsList input:checked').map(x => x.value)), list = b.pages.filter(p => ids.has(p.id)); if (!list.length) return;
+      $('#mkPgsDlg').close(); exportPages(b, how === 'gallery' ? 'gallery' : list.length === 1 ? 'png' : 'zip', list);
+    };
+    $('#mkPgsDlg').showModal();
+  }
+  // what: png (the first page of list), zip, or gallery
+  async function exportPages(b, what, list) {
+    const num = pg => b.pages.indexOf(pg) + 1;
     if (list.length > 1) toast(`Making ${plural(list.length, 'page')}…`);
     let missing = 0; const make = async pg => { const c = await rendered(b, pg); missing += c.missing; return c; };
     try {
@@ -778,7 +804,7 @@ function setup() {
       }
       if (missing) toast(`${plural(missing, 'panel')} came out empty: the picture could not be loaded (deleted from the gallery?)`, 'bad');
     } catch (err) { toast('Could not export: ' + err.message, 'bad'); }
-  });
+  }
 
   // ---------- the inspector (right): what is picked ----------
   const opts = (list, cur) => list.map(([v, t]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`).join('');
@@ -928,8 +954,12 @@ function setup() {
   async function take({ name, tpl = 'four', items }) {
     if (!TEMPLATES[tpl]) tpl = 'four';
     ensure();
-    let b;
-    if (name) { b = newBook(name); b.pages = []; books().push(b); } else { b = book(); mark(b); }
+    let b; const src = book(); // a new book is set up like the open one: page size, reading order, look, style, font, borders
+    if (name) {
+      b = newBook(name); b.pages = [];
+      if (src) for (const k of ['size', 'dir', 'look', 'style', 'negative', 'font', 'margin', 'gap', 'border']) if (src[k] !== undefined) b[k] = structuredClone(src[k]);
+      books().push(b);
+    } else { b = book(); mark(b); }
     const made = [], list = [...items];
     for (const { n, tpl: t } of takePlan(list.length, tpl)) {
       const pg = newPage(b, t), L = layOf(b, pg); b.pages.push(pg); made.push(pg);
@@ -953,5 +983,11 @@ function setup() {
     return { book: b.name, pages: made.length };
   }
 
-  window.Manga = { shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); }, take };
+  // Story mode: how its pages will look, from the open manga (null: none yet) → { book, tpl, layout, size, dir }
+  function like() {
+    const b = book(), pg = page(b); if (!pg) return null;
+    const tpl = tplLike(pg.root, rtl(b));
+    return { book: b.name, tpl, layout: TEMPLATES[tpl]?.name || '', size: (SIZES[b.size] || SIZES.manga).name, dir: rtl(b) ? 'right to left' : 'left to right' };
+  }
+  window.Manga = { like, plan: takePlan, shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); }, take };
 }

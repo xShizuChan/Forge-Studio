@@ -771,7 +771,7 @@
           <span class="mkgrow"></span>
           <button class="mini" id="mkUndo" title="Undo (Ctrl+Z)">Undo</button><button class="mini" id="mkRedo" title="Redo (Ctrl+Y)">Redo</button>
           <span class="menuwrap" id="mkExport"><button class="primary sm menubtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Save or download the pages"><span>Export</span><svg class="i"><use href="#i-down"/></svg></button><div class="card libmenu" popover aria-label="Export">
-            <button data-ex="gallery">Save this page to the gallery</button><button data-ex="galleryall">Save all pages to the gallery</button><button data-ex="png">Download this page (PNG)</button><button data-ex="zip">Download all pages (.zip)</button></div></span>
+            <button data-ex="gallery">Save this page to the gallery</button><button data-ex="galleryall">Save all pages to the gallery</button><button data-ex="png">Download this page (PNG)</button><button data-ex="zip">Download all pages (.zip)</button><button data-ex="choose">Choose pages…</button></div></span>
         </div>
         <div class="mkstage" id="mkStage"><canvas id="mkCanvas" tabindex="0" aria-label="The page: click a panel, a gap or a bubble to change it"></canvas></div>
       </div>
@@ -1492,15 +1492,25 @@
   <div class="mlthumbs" id="mlThumbs"></div>
   <button class="icon ghost mlx" id="mlHide" type="button" aria-label="Hide until the next pictures" title="Hide until the next pictures"><svg class="i"><use href="#i-x"/></svg></button>
 </aside>
+<!-- Manga → Export → Choose pages… (manga.js pickPages) -->
+<dialog id="mkPgsDlg" class="sheet" aria-labelledby="mkPgsTitle" data-tint="manga">
+  <div class="sheethead"><h2 id="mkPgsTitle">Choose pages</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody">
+    <div class="row tight"><button class="mini" id="mkPgsAll" type="button">All</button><button class="mini" id="mkPgsNone" type="button">None</button><span class="hint" id="mkPgsN" aria-live="polite"></span></div>
+    <div class="mkpgs" id="mkPgsList"></div>
+  </div>
+  <div class="sheetfoot row"><button class="ghost" data-close>Cancel</button><button class="ghost" data-pex="gallery">Save to the gallery</button><button class="primary" data-pex="download" title="One page: a PNG. More: a .zip of PNGs">Download</button></div>
+</dialog>
 <!-- Story mode (story.js): a short story → scenes → one picture each, then a manga -->
 <dialog id="storyDlg" class="sheet" aria-labelledby="storyTitle" data-tint="manga">
   <div class="sheethead"><h2 id="storyTitle">From a story</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="sheetbody">
-    <label><span class="lbl">The story</span><textarea id="storyText" maxlength="4000" rows="4" placeholder="Write a short story. A few sentences are enough: each scene becomes one picture."></textarea></label>
+    <label><span class="lbl">The story</span><textarea id="storyText" maxlength="8000" rows="4" placeholder="Write a short story. A few sentences are enough: each scene becomes one picture."></textarea></label>
     <label><span class="lbl">Who is it about</span><select id="storyWho"></select></label>
     <p class="hint" id="storyWhoNote" hidden></p>
     <label id="storyLooksRow" hidden><span class="lbl">What the main character looks like</span><input id="storyLooks" maxlength="300" placeholder="such as: 1girl, short red hair, green eyes, school uniform"></label>
     <div class="row storysplit"><button class="ghost" id="storySplit">Split into scenes</button><p class="hint" id="storyNote" aria-live="polite"></p></div>
+    <p class="hint storyplan" id="storyPlan" aria-live="polite" hidden></p>
     <ol id="storyScenes" class="storyscenes" hidden></ol>
   </div>
   <div class="sheetfoot row"><button class="ghost" data-close>Cancel</button><button class="primary" id="storyGo" disabled>Draw the pictures</button></div>

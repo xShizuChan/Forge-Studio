@@ -347,6 +347,7 @@ assert.equal(explainError(Object.assign(new Error('502 Bad Gateway'), { status: 
 const odd = explainError(new Error('Forge 500: {"error":"RuntimeError","detail":"","body":"","errors":"The size of tensor a (77) must match the size of tensor b (154)"}'));
 assert.equal(odd.title, 'Forge reported a problem'); assert.deepEqual(odd.advice, ['The size of tensor a (77) must match the size of tensor b (154)']);
 assert.equal(explainError(new Error('Forge 500: {"error":"TypeError","errors":"\'NoneType\' object is not callable"}')).title, 'Forge got stuck switching models');
+assert.ok(explainError(new Error('Forge 500: {"error":"AttributeError","errors":"\'NoneType\' object has no attribute \'model\'"}')).restart);
 const cut = explainError(new Error('Forge 500: {"error":"RuntimeError","errors":"Something odd \\"here\\" and the rest was cut off at 2000 charac'));
 assert.equal(cut.advice[0], 'Something odd "here" and the rest was cut off at 2000 charac'); // JSON cut in the middle: still readable
 assert.equal(explainError(new Error('Forge 500: {"error":"ValueError","errors":"Could not find checkpoint with name \\"nope.safetensors\\""}')).title, 'Forge can’t find that model');

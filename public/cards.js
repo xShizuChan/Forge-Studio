@@ -43,7 +43,7 @@ export function findPart(text, piece) {
 export function whoIn(prompt, cards) {
   const text = String(prompt ?? ''), tags = new Set(findLoras(text).map(t => t.name.trim().toLowerCase()));
   const loras = c => Object.values(c.types || {}).map(t => t?.lora?.trim().toLowerCase()).filter(Boolean);
-  const said = c => allTriggers(c).some(w => findPart(text, w) >= 0);
+  const said = c => allTriggers(c).some(w => splitParts(w).every(p => findPart(text, p) >= 0)); // every part, in any order
   const hit = (Array.isArray(cards) ? cards : []).filter(c => c?.id && (loras(c).length ? loras(c).some(n => tags.has(n)) : said(c)));
   const rivals = c => hit.filter(x => x !== c && loras(x).some(n => tags.has(n) && loras(c).includes(n)));
   const label = list => { const b = (list || []).find(b => [b.text, ...Object.values(b.alt || {})].some(w => w && findPart(text, w) >= 0)); return b ? b.name || String(b.text || '').slice(0, 40) : ''; };
@@ -85,12 +85,14 @@ export function applyCard(prompt, caret, card, arch, pick = {}) {
     const l = mine()[0]; headAt = l.end + (/^, ?/.exec(text.slice(l.end))?.[0].length || 0); hasTag = true;
   }
   const trig = cardTrigger(card, arch);
-  let needTrig = false;
-  if (trig && findPart(text, trig) < 0) {
-    const other = allTriggers(card).map(w => [w, findPart(text, w)]).find(([, i]) => i >= 0);
-    if (other) edit(other[1], other[1] + other[0].length, trig); else needTrig = !!trig;
+  // the trigger is comma parts (a name and looks): only the parts the prompt lacks go in, so a preset's own looks are not doubled
+  const parts = splitParts(trig), miss = parts.filter(p => findPart(text, p) < 0);
+  let needTrig = '';
+  if (miss.length) {
+    const other = miss.length === parts.length && allTriggers(card).map(w => [w, findPart(text, w)]).find(([, i]) => i >= 0);
+    if (other) edit(other[1], other[1] + other[0].length, trig); else needTrig = miss.join(', ');
   }
-  const head = [!hasTag && tag, needTrig && trig].filter(Boolean).join(', ');
+  const head = [!hasTag && tag, needTrig].filter(Boolean).join(', ');
   if (head) put(headAt, head);
   for (const [kind, i] of [['outfits', pick.outfit], ['expressions', pick.expression]]) {
     const block = i == null ? null : card[kind]?.[i], want = block && blockText(block, arch);
@@ -130,6 +132,8 @@ const QUALITY = /^(masterpiece|(best|amazing|high|good|normal|low|worst|medium) 
 export const isQuality = tag => QUALITY.test(String(tag).trim());
 // Looks (hair, eyes, body: short tags) join the name as the card's looks; framing, background and the like belong to the picture.
 const LOOK = /\b(hair|eyes?|pupils|bangs|braids?|ponytails?|twintails|ahoge|breasts|skin|ears|tail|horns?|wings|freckles|fangs?|eyebrows|eyelashes|petite|muscular|curvy)\b/i;
+// …but a hair ribbon, closed eyes or an eye patch belongs to an outfit or an expression
+const NOT_LOOK = /\b(ribbons?|ornaments?|bows?|flowers?|bands?|clips?|pins?|ties?|scrunchies?|accessor(y|ies)|closed|wink|patch|covering|tight|towel)\b/i;
 const SCENE = /^(solo|\d\+?(girl|boy)s?|(full|upper|lower) body|cowboy shot|portrait|close-?up|wide shot|looking at (the )?viewer|from (above|below|side|behind)|on (left|right) side|.*\bbackground)$/i;
 // ponytail: a guess by shared comma parts and the two word lists above (whatever every preset of a type has in common: looks, the rest one
 // outfit "From presets"); a sentence stays in the outfit. The editor fixes the rest.
@@ -141,7 +145,7 @@ export function cardFromPresets(presets, name) {
     const tag = findLoras(ps[0].prompt || '')[0], lora = tag ? tag.name.trim() : '', w = Number(tag?.weight);
     const lists = ps.map(p => splitParts(p.prompt).filter(x => !(lora && findLoras(x).some(l => l.name.trim() === lora) && x.startsWith('<lora:'))));
     const firsts = new Set(lists.map(l => l[0] || '')), trigger = firsts.size === 1 && !isQuality([...firsts][0]) ? [...firsts][0] : '';
-    const parts = shared(lists).filter(x => x !== trigger && !isQuality(x) && !SCENE.test(x)), look = x => LOOK.test(x) && x.split(' ').length <= 4;
+    const parts = shared(lists).filter(x => x !== trigger && !isQuality(x) && !SCENE.test(x)), look = x => LOOK.test(x) && !NOT_LOOK.test(x) && x.split(' ').length <= 4;
     return { arch, n: ps.length, lora, weight: Number.isFinite(w) && tag.weight !== '' ? w : 1, trigger: [trigger, ...parts.filter(look)].filter(Boolean).join(', '), outfit: parts.filter(x => !look(x)).join(', '),
       negative: shared(ps.map(p => splitParts(p.negative))).join(', ') };
   });

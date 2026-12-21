@@ -347,6 +347,9 @@ assert.equal(explainError(Object.assign(new Error('502 Bad Gateway'), { status: 
 const odd = explainError(new Error('Forge 500: {"error":"RuntimeError","detail":"","body":"","errors":"The size of tensor a (77) must match the size of tensor b (154)"}'));
 assert.equal(odd.title, 'Forge reported a problem'); assert.deepEqual(odd.advice, ['The size of tensor a (77) must match the size of tensor b (154)']);
 assert.equal(explainError(new Error('Forge 500: {"error":"TypeError","errors":"\'NoneType\' object is not callable"}')).title, 'Forge got stuck switching models');
+assert.equal(explainError(new Error('Forge 500: {"error":"AssertionError","message":"You do not have Qwen3 state dict!"}')).title, 'This model needs its text encoder');
+assert.equal(explainError(new Error('Forge 500: {"error":"AssertionError","message":"You do not have VAE state dict!"}')).title, 'This model needs a VAE');
+assert.equal(explainError(new Error('Forge 500: {"error":"AssertionError","message":"You do not have model state dict!"}')).title, 'Forge could not read this checkpoint');
 assert.ok(explainError(new Error('Forge 500: {"error":"AttributeError","errors":"\'NoneType\' object has no attribute \'model\'"}')).restart);
 const cut = explainError(new Error('Forge 500: {"error":"RuntimeError","errors":"Something odd \\"here\\" and the rest was cut off at 2000 charac'));
 assert.equal(cut.advice[0], 'Something odd "here" and the rest was cut off at 2000 charac'); // JSON cut in the middle: still readable
@@ -488,6 +491,16 @@ assert.deepEqual(draft.types.krea, { lora: '', weight: 1, trigger: 'A photo of a
 assert.equal(draft.trigger, 'S'); assert.equal(draft.negative, 'bad');
 assert.deepEqual(draft.outfits, [{ name: 'From presets', text: 'best, She wears a top.', alt: { xl: 'best, {a|b}, black top', krea: 'she smiles' } }]);
 // quality / style tags every preset shares stay out of the outfit (and never become the trigger)
+{ // a trigger with looks (From presets, or typed in Looks and trigger words): a preset that has them all gets nothing twice
+  const P = '<lora:Z:1>, Z, masterpiece, solo, 1girl, full body, long hair, silver hair, pink eyes, black dress, simple background';
+  const z = { ...cardFromPresets([{ arch: 'sdxl', prompt: P }], 'Z'), id: 'z' };
+  assert.equal(z.trigger, 'Z, long hair, silver hair, pink eyes');
+  assert.equal(applyCard(P, P.length, z, 'sdxl', { outfit: 0 }).text, P);
+  assert.equal(applyCard('<lora:Z:1>, Z, smile', 99, z, 'sdxl').text, '<lora:Z:1>, long hair, silver hair, pink eyes, Z, smile');
+  assert.deepEqual(whoIn(P.replace('<lora:Z:1>, ', ''), [{ ...z, types: {} }]).map(x => x.id), ['z']); // no LoRA: found by its parts
+  const k = cardFromPresets([{ arch: 'sdxl', prompt: 'K, hair ribbon, closed eyes, long hair, kimono' }], 'K');
+  assert.equal(k.trigger, 'K, long hair'); assert.equal(k.outfits[0].text, 'hair ribbon, closed eyes, kimono');
+}
 const qd = cardFromPresets([
   { name: 'Q 1', arch: 'xl', prompt: '<lora:Q:1>, Q, masterpiece, best quality, score_9, score_8_up, absurdres, very aesthetic, newest, anime coloring, 1girl, red dress, smile', negative: 'bad' },
   { name: 'Q 2', arch: 'xl', prompt: '<lora:Q:1>, Q, masterpiece, best quality, score_9, score_8_up, absurdres, very aesthetic, newest, anime coloring, 1girl, red dress, angry', negative: 'bad' }], 'Q');

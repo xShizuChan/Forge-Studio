@@ -14,6 +14,10 @@ const RULES = [
   [all(/upscaler/i, /not found|could not find/i), 'Forge doesn’t know that upscaler', ['Pick another one in Hires fix.']],
   [all(/checkpoint|\.safetensors|model/i, /not found|No such file|Could not find/i), 'Forge can’t find that model', ['Press Refresh in Model, or pick another checkpoint.']],
   // a dead entry left in Forge's loaded-model list after a checkpoint switch: real_model() is None (not callable) or .model is None
+  // Forge's loader: a part the model needs was not given (backend/loader.py asserts "You do not have … state dict!")
+  [all(/You do not have model state dict/), 'Forge could not read this checkpoint', ['The file may be cut off or not a whole model: download it again, or pick another checkpoint.']],
+  [all(/You do not have VAE state dict/), 'This model needs a VAE', ['Open VAE / Text encoder (under Checkpoint), select this model’s VAE, then make the picture again.']],
+  [all(/You do not have [\w. ]+ state dict/), 'This model needs its text encoder', ['Open VAE / Text encoder (under Checkpoint), select this model’s text encoder, then make the picture again.']],
   [all(/'NoneType' object (is not callable|has no attribute '(model|real_model)')/), 'Forge got stuck switching models', ['Press Restart in the top bar, then make the picture again.'], { restart: true }],
   [all(/NansException|NaNs/), 'The picture came out empty', ['Try another VAE or a lower CFG.', 'If pictures keep coming out black or as rainbow noise, press Restart in the top bar.']],
   [all(/Unexpected end of JSON|Unexpected token/i), 'Forge sent half an answer', ['It may have restarted in the middle: try again.']],

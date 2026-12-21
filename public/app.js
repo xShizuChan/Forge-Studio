@@ -1763,11 +1763,11 @@ function miniLive(img, pct) {
   const box = $('#miniLive'), next = running || (!qPaused && forgeUp && queue[0]);
   if (next && mlGroup(next) !== ml.group) Object.assign(ml, { group: mlGroup(next), thumbs: [], hid: false }), $('#mlThumbs').innerHTML = '', $('#mlImg').removeAttribute('src');
   box.hidden = !next || ml.hid || $('.view.on')?.id === 'create'; if (box.hidden) return;
-  if (mlAt && !box.style.right) mlPlace(); // shown again: back where it was left
   const left = [running, ...queue].filter(j => j && mlGroup(j) === ml.group).reduce((s, j) => s + Math.max(0, j.count - j.done), 0), made = ml.thumbs.length;
   $('#mlTitle').textContent = next.label || next.what || 'Picture';
   $('#mlStep').textContent = (made + left > 1 ? `Picture ${made + 1} of ${made + left}` : 'Making it') + (running ? (pct ? ` · ${pct}%` : ' · starting') : ' · next one starting');
   if (img) $('#mlImg').src = 'data:image/png;base64,' + img;
+  if (mlAt) mlPlace(); // shown again, or taller now (thumbnails, a second line): where it was left, and on screen
 }
 $('#mlPic').onclick = () => show('create');
 $('#mlHide').onclick = () => { ml.hid = true; $('#miniLive').hidden = true; };

@@ -1496,7 +1496,7 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
 .wtypes button.on { border-color: var(--accent); background: var(--soft); color: var(--accent-ink); font-weight: 600; }
 .wfoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
 .wfoot .row { margin: 0; justify-content: flex-end; }
-.wnever { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.wnever { flex: 1 1 260px; font-size: 13px; color: var(--muted); }
 #welcomeDlg .sheetbody { padding-top: 12px; }
 #wForgeState, #sForgeState { overflow-wrap: anywhere; }
 .hint.bad { color: var(--bad); }

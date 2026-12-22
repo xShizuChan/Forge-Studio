@@ -2352,7 +2352,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
 }
 // Prompt X-ray (public/xray.js): the pieces of a prompt, the prompt without some of them, the drafts' size, how much a picture changed
 {
-  const { pieces, groupPieces, without, holds, trimmed, draftPlan, estimate, picDiff, levelOf, moved, changeText, TUNE } = await import('./public/xray.js');
+  const { pieces, groupPieces, without, holds, trimmed, draftPlan, estimate, picDiff, levelOf, changeText, TUNE } = await import('./public/xray.js');
   const texts = (p, s) => pieces(p, s).map(x => x.text), cut = (p, ...i) => without(p, i.map(k => pieces(p)[k]));
   { // pieces
     const p = '1girl, (red hair, smile:1.2), <lora:Mika:0.8> mika\nBREAK night sky, {a|b, c}, \\(x, y\\)';
@@ -2384,15 +2384,14 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     const s = (secs, o) => ({ secs, w: 1000, h: 1000, steps: 20, batch: 1, ...o }), plan = { width: 500, height: 1000, steps: 10 };
     assert.equal(estimate([s(20), s(40, { batch: 2 }), s(20), s(500, { hr: true })], plan, 4), 20); assert.equal(estimate(undefined, plan, 4), 0); assert.equal(estimate([s(9, { ad: true })], plan, 4), 0);
   }
-  { // how much changed: nothing, one quarter, everything, and detail that evens out
+  { // how much changed: nothing, one quarter, everything, and lines that only moved a little
     const N = 32, pic = f => { const d = new Uint8ClampedArray(N * N * 4); for (let i = 0; i < N * N; i++) d.set([...f(i % N, Math.floor(i / N)), 255], i * 4); return d; }, gray = pic(() => [90, 90, 90]);
-    assert.deepEqual(picDiff(gray, gray), { share: 0, coarse: 0, peak: 0, mean: 0 }); assert.equal(changeText(picDiff(gray, gray)), 'No visible change');
-    const q = picDiff(gray, pic((x, y) => x < 16 && y < 16 ? [220, 30, 90] : [90, 90, 90])); assert.equal(q.share, .25); assert.equal(q.coarse, .25); assert.equal(levelOf(q), 'mid'); assert.equal(moved(q), false); assert.equal(changeText(q), 'Changed 25% of the picture');
-    const all = picDiff(gray, pic(() => [220, 220, 220])); assert.equal(all.share, 1); assert.equal(levelOf(all), 'high'); assert.equal(moved(all), true); assert.equal(changeText(all), 'Changed the whole composition');
-    const fine = picDiff(gray, pic((x, y) => (x + y) % 2 ? [130, 130, 130] : [50, 50, 50])); assert.equal(fine.share, 1); assert.equal(fine.coarse, 0); assert.equal(moved(fine), false, 'texture is not composition');
-    const night = pic(() => [22, 24, 80]), hat = picDiff(night, pic((x, y) => y < 4 ? [49, 22, 77] : [22, 24, 80])); assert.equal(levelOf(hat), 'low', 'another hue in the dark counts');
-    const smile = picDiff(gray, pic((x, y) => x === 16 && y === 13 ? [200, 40, 60] : [90, 90, 90])); assert.equal(levelOf(smile), 'low'); assert.equal(changeText(smile), 'Changed a small spot');
-    assert.deepEqual([0, TUNE.low, TUNE.mid, TUNE.high].map(share => levelOf({ share, peak: 0 })), ['none', 'low', 'mid', 'high']);
+    assert.deepEqual(picDiff(gray, gray), { share: 0 }); assert.equal(changeText(picDiff(gray, gray)), 'Hardly any change');
+    const q = picDiff(gray, pic((x, y) => x < 16 && y < 16 ? [220, 30, 90] : [90, 90, 90])); assert.equal(q.share, .25); assert.equal(levelOf(q), 'mid'); assert.equal(changeText(q), 'Changed 25% of the picture');
+    const all = picDiff(gray, pic(() => [220, 220, 220])); assert.equal(all.share, 1); assert.equal(levelOf(all), 'high');
+    assert.equal(picDiff(gray, pic((x, y) => (x + y) % 2 ? [115, 115, 115] : [70, 70, 70])).share, 0, 'a line that moved a little');
+    const night = pic(() => [22, 24, 80]), hat = picDiff(night, pic((x, y) => y < 4 ? [80, 22, 77] : [22, 24, 80])); assert.equal(levelOf(hat), 'low', 'another hue in the dark counts');
+    assert.deepEqual([0, TUNE.low, TUNE.mid, TUNE.high].map(share => levelOf({ share })), ['none', 'low', 'mid', 'high']);
   }
   { // taking out what does nothing: never a locked piece
     const p = '<lora:Mika:1>, mika, smile, night', g = groupPieces(pieces(p)); assert.equal(holds('(mika smiling:1.2)', ['Mika']), true); assert.equal(holds('mikado', ['mika']), false); assert.equal(holds('red_hair, x', ['red hair']), true); assert.equal(holds('a', ['']), false);

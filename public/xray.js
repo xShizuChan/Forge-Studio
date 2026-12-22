@@ -6,14 +6,11 @@ import { tidy } from './poses.js';
 import { findLoras, promptStyle, tagKey } from './prompttools.js';
 import { aboutTime } from './train.js';
 
-// Every number that decides a color, in one place.
-// ponytail: tuned by eye. To tune on real pictures: Xray.results() in the browser's console, while the dialog is open, lists each draft's raw measure.
+// Every number that decides a color, in one place. Tuned by eye on 53 drafts (Anima and SDXL): Xray.results() in the browser's console
+// lists the shares while the dialog is open.
 export const TUNE = {
-  cell: 0.06,    // a cell (32 × 32 of them) counts as changed from this color difference on (0 to 1, the color channel that changed most)
-  block: 0.10,   // the same for a block of 4 × 4 cells averaged together: detail evens out in it, a moved figure does not
-  low: 0.04, mid: 0.15, high: 0.40, // share of changed cells from which a piece is yellow, orange, red; under low: gray
-  spot: 0.12,    // but one cell that changed this much makes it yellow at least: a smile is a tiny part of a picture, and not nothing
-  moved: 0.45,   // share of changed blocks from which the whole composition counts as changed
+  cell: 0.15,                       // a cell (32 × 32 of them) changed clearly from this color difference on (0 to 1); a line that moved a little stays under it
+  low: 0.05, mid: 0.18, high: 0.45, // share of changed cells from which a piece is yellow, orange, red; under low: gray
 };
 
 // ---------- the pieces of a prompt ----------
@@ -81,20 +78,14 @@ export const estimate = (samples, plan, n) => median((samples || []).filter(s =>
   .map(s => s.secs / (s.w * s.h * s.steps * (s.batch || 1)))) * plan.width * plan.height * plan.steps * n;
 
 // ---------- how much changed ----------
-// a, b: two pictures as n × n RGBA pixels. share: part of the cells that changed; coarse: part of the 8 × 8 blocks that did; peak: the cell that
-// changed most; mean: the average difference. By the channel that changed most: on dark pictures a mean over the three misses a change of hue.
-export function picDiff(a, b, n = 32) {
-  const m = n / 8, sums = Array.from({ length: 64 }, () => [0, 0, 0]); let hit = 0, all = 0, peak = 0;
-  for (let i = 0; i < n * n; i++) {
-    let d = 0; const s = sums[Math.floor(Math.floor(i / n) / m) * 8 + Math.floor(i % n / m)];
-    for (let c = 0; c < 3; c++) { const v = (a[i * 4 + c] - b[i * 4 + c]) / 255; d = Math.max(d, Math.abs(v)); s[c] += v / (m * m); }
-    all += d; peak = Math.max(peak, d); if (d > TUNE.cell) hit++;
-  }
-  return { share: hit / (n * n), coarse: sums.filter(s => Math.max(...s.map(Math.abs)) > TUNE.block).length / 64, peak, mean: all / (n * n) };
+// a, b: two pictures as RGBA pixels of the same few cells. share: part of the cells whose color changed clearly, by the channel that changed
+// most (a mean over the three misses a change of hue).
+export function picDiff(a, b) {
+  let hit = 0; for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > TUNE.cell * 255) hit++;
+  return { share: hit * 4 / a.length };
 }
-export const levelOf = d => d.share < TUNE.low && d.peak < TUNE.spot ? 'none' : d.share < TUNE.mid ? 'low' : d.share < TUNE.high ? 'mid' : 'high';
-export const moved = d => d.coarse >= TUNE.moved;
-export const changeText = d => levelOf(d) === 'none' ? 'No visible change' : moved(d) ? 'Changed the whole composition' : d.share < TUNE.low ? 'Changed a small spot' : `Changed ${Math.round(d.share * 100)}% of the picture`;
+export const levelOf = d => d.share < TUNE.low ? 'none' : d.share < TUNE.mid ? 'low' : d.share < TUNE.high ? 'mid' : 'high';
+export const changeText = d => levelOf(d) === 'none' ? 'Hardly any change' : `Changed ${Math.round(d.share * 100)}% of the picture`;
 
 if (globalThis.document) setup();
 
@@ -117,6 +108,7 @@ function setup() {
   const partOf = (x, list) => ({ pieces: list, text: list.map(p => p.text).join(', '), lock: lockOf(list, x.loras) });
   const gray = x => x.parts.filter(p => p.diff && !p.lock && levelOf(p.diff) === 'none');
   const tested = x => x.parts.filter(p => p.diff).length;
+  const may = x => gray(x).length === 1 || !!x.both?.diff; // the gray pieces may go: only one, or they were tested together and you see that draft
   const count = list => list.reduce((n, p) => n + p.pieces.length, 0);
   const trimOf = x => trimmed(x.prompt, x.parts.map(p => p.pieces), x.parts.map(p => p.diff ? levelOf(p.diff) : ''), x.parts.map(p => p.lock)).prompt;
 
@@ -158,7 +150,7 @@ function setup() {
       cell(c) { // measured one after another: the whole draft comes first
         const p = c.data; p.entry = c.entry;
         x.work = x.work.then(async () => {
-          p.px = await thumb(p.entry); p.diff = p === x.whole || !x.whole.px ? null : picDiff(x.whole.px, p.px, N);
+          p.px = await thumb(p.entry); p.diff = p === x.whole || !x.whole.px ? null : picDiff(x.whole.px, p.px);
           if (x === X) draw();
         }).catch(e => { p.entry = null; console.error(e); });
       },
@@ -169,10 +161,11 @@ function setup() {
     if (x !== X) return clean(x); // closed meanwhile
     const all = tested(x) === x.parts.length, g = gray(x);
     if (all && !x.stopped && !x.both && g.length > 1 && trimOf(x)) return together(x);
-    if (!x.sel && tested(x)) x.sel = [...x.parts].filter(p => p.diff).sort((a, b) => b.diff.share - a.diff.share)[0]; // the biggest change, to start with
+    if (x.both?.diff) x.sel = x.both; // the two pictures to decide by
+    else if (!x.sel && tested(x)) x.sel = [...x.parts].filter(p => p.diff).sort((a, b) => b.diff.share - a.diff.share)[0]; // the biggest change, to start with
     draw();
   }
-  // Two pieces that do nothing one at a time (two words for the same thing) can matter together: one more draft without all of them.
+  // Two pieces that hardly matter one at a time (two words for the same thing) can matter together: one more draft without all of them.
   function together(x) {
     const g = gray(x), both = { pieces: g.flatMap(p => p.pieces), text: `the ${count(g)} gray pieces` };
     if (make(x, [both])) x.both = both;
@@ -210,10 +203,10 @@ function setup() {
     const html = pic(x.whole.entry || x.h, x.whole.entry ? 'Whole prompt' : 'The picture itself', 0) + pic(x.sel?.entry, x.sel ? `Without: ${x.sel.text}` : 'Without the piece', 1, x.sel?.diff && changeText(x.sel.diff));
     if ($('#xrPics').dataset.sig !== html) { $('#xrPics').dataset.sig = html; $('#xrPics').innerHTML = html; }
     $('#xrOne').hidden = live || !x.whole.px || !(x.sel?.pieces.length > 1) || x.sel === x.both;
-    const g = gray(x), all = tested(x) === n, solo = g.length === 1 || (x.both?.diff && levelOf(x.both.diff) === 'none');
-    $('#xrGo').hidden = live || !all || !g.length || !solo || !trimOf(x); $('#xrGo').textContent = count(g) === 1 ? 'Remove the piece that does nothing' : `Remove the ${count(g)} pieces that do nothing`;
+    const g = gray(x), all = tested(x) === n;
+    $('#xrGo').hidden = live || !all || !g.length || !may(x) || !trimOf(x); $('#xrGo').textContent = count(g) === 1 ? 'Remove the gray piece' : `Remove the ${count(g)} gray pieces`;
     $('#xrBoth').hidden = live || !all || g.length < 2 || !!x.both?.diff || !trimOf(x);
-    $('#xrSee').hidden = live || !x.both?.diff || solo; $('#xrStop').hidden = !live;
+    $('#xrSee').hidden = live || !x.both?.diff || x.sel === x.both; $('#xrStop').hidden = !live;
     say();
   }
   // The line that says where it stands (every second: the time left, and why it waits).
@@ -228,10 +221,10 @@ function setup() {
     } else if (!x.whole.px) t = 'The whole-prompt draft was not made, so there is nothing to compare with.';
     else if (k < n) t = `Stopped: ${k} of ${n} ${word} tested.`;
     else if (!g.length) t = 'Done. Every piece that may be removed changes the picture.';
-    else if (!trimOf(x)) t = 'Done. No piece changes the picture by itself, but a prompt needs at least one, so none is removed.';
-    else if (x.both?.diff && levelOf(x.both.diff) !== 'none') t = `Done. Taken out together, the ${count(g)} gray pieces do change the picture (${Math.round(x.both.diff.share * 100)}%), so none is removed.`;
-    else if (g.length > 1 && !x.both?.diff) t = `Done. ${count(g)} pieces do nothing by themselves. Check them together before removing them.`;
-    else t = `Done. ${count(g) === 1 ? '1 piece does' : `${count(g)} pieces do`} nothing visible in this picture.`;
+    else if (!trimOf(x)) t = 'Done. No piece changes the picture much by itself, but a prompt needs at least one, so none is removed.';
+    else if (g.length > 1 && !x.both?.diff) t = `Done. ${count(g)} pieces hardly change anything by themselves. Check them together before removing them.`;
+    else if (g.length > 1 && levelOf(x.both.diff) !== 'none') t = `Done. Taken out together, the ${count(g)} gray pieces change ${Math.round(x.both.diff.share * 100)}% of the picture. Compare the two, then decide.`;
+    else t = `Done. ${count(g) === 1 ? '1 piece hardly changes' : `${count(g)} pieces hardly change`} this picture${g.length > 1 ? ', together too' : ''}.`;
     const kept = x.parts.filter(p => p.lock && p.diff && levelOf(p.diff) === 'none'); // gray, but not counted above: say why
     if (!live && k === n && kept.length && (!g.length || !$('#xrGo').hidden)) t += ` Kept anyway: ${kept.map(p => p.text).join(', ')} (a LoRA and its trigger words are never removed for you).`;
     if ($('#xrState').textContent !== t) $('#xrState').textContent = t;
@@ -255,7 +248,7 @@ function setup() {
     if (now && now !== x.prompt.trim() && !await ask('The prompt box holds another prompt now. Replace it with this picture’s prompt, trimmed?', { ok: 'Replace it' })) return;
     dlg.close(); show('create');
     window.Undo?.mark(`Prompt X-ray: removed ${plural(k, 'piece')}`); writeForm({ prompt });
-    toast(`Removed ${plural(k, 'piece')} that did nothing. Undo brings ${k === 1 ? 'it' : 'them'} back.`, 'long');
+    toast(`Removed ${plural(k, 'piece')} that hardly changed the picture. Undo brings ${k === 1 ? 'it' : 'them'} back.`, 'long');
   };
   dlg.addEventListener('cancel', e => { if (X?.set && !X.set.done) { e.preventDefault(); toast('Still making drafts: press Stop or Close'); } }); // a stray click beside the dialog does not end it
   function shut() {
@@ -270,7 +263,7 @@ function setup() {
     if ($('#lightbox').open) $('#lightbox').close();
     start(h);
   });
-  window.Xray = { start, results: () => X?.parts.map(p => ({ piece: p.text, level: p.diff ? levelOf(p.diff) : '', moved: !!p.diff && moved(p.diff), ...p.diff })) };
+  window.Xray = { start, results: () => X?.parts.map(p => ({ piece: p.text, level: p.diff ? levelOf(p.diff) : '', ...p.diff })) };
   (window.COMMANDS ||= []).push({ name: 'Prompt X-ray', hint: 'How much each piece of this picture’s prompt changes it', keys: 'xray prompt pieces words remove trim useless compare without',
     run: () => { const h = $('#lightbox').open ? lbItems[lbIndex] : shown; if (!h) return toast('Make or open a picture first'); if ($('#lightbox').open) $('#lightbox').close(); start(h); } });
 }

@@ -64,12 +64,12 @@ export const versionClash = (name, files) => [...new Set(files.filter(f => /\.(s
   .filter(s => s.toLowerCase().startsWith(name.toLowerCase() + '-e') && /^\d{2,3}$/.test(s.slice(name.length + 2)));
 // Three test prompts: the last one shows a version that trained too long (it draws the training pictures instead). text: sentences, not
 // tags; tags get the usual quality words, or a checkpoint that is used to them draws every version badly. of: who the training's captions
-// say is in the pictures ("1girl, solo").
-export function versionPrompts(trigger, text, of = '') {
-  const t = String(trigger || '').trim(), who = text ? t || 'A person' : [t, of || (t ? '' : '1girl')].filter(Boolean).join(', '), q = text ? '' : ', looking at viewer, masterpiece, best quality';
+// say is in the pictures ("1girl, solo"). looks: what the LoRA lists with its trigger word (picindex.mjs looksOf).
+export function versionPrompts(trigger, text, of = '', looks = '') {
+  const t = String(trigger || '').trim(), who = text ? t || 'A person' : [t, of || (t ? '' : '1girl')].filter(Boolean).join(', '), it = !looks ? who : text ? `${who} with ${looks},` : `${who}, ${looks}`, q = text ? '' : ', looking at viewer, masterpiece, best quality';
   return [{ cap: t ? 'trigger word alone' : 'nothing else asked', text: who + q },
-    { cap: 'new pose', text: text ? `${who} sitting on a chair and smiling at the viewer` : `${who}, sitting, chair, smile${q}` },
-    { cap: 'other outfit and place', text: text ? `${who} wearing a red hoodie and holding an umbrella on a city street at night in the rain` : `${who}, red hoodie, holding umbrella, city street at night, rain${q}` }];
+    { cap: 'new pose', text: text ? `${it} sitting on a chair and smiling at the viewer` : `${it}, sitting, chair, smile${q}` },
+    { cap: 'other outfit and place', text: text ? `${it} wearing a red hoodie and holding an umbrella on a city street at night in the rain` : `${it}, red hoodie, holding umbrella, city street at night, rain${q}` }];
 }
 // One picture per version and prompt, row by row: a row has one prompt and one seed, a column one version. list: [{ epoch, lora }]
 export const versionCells = (list, prompts) => prompts.flatMap((p, row) => list.map(v =>
@@ -168,12 +168,13 @@ function setup() {
     $('#trBar').style.width = pct + '%';
     const early = s.versions?.some(v => v.id === s.run), note = s.note ? ' ' + s.note : ''; // this run's earlier versions wait to be picked
     $('#trText').textContent = s.starting ? 'Getting the checkpoint ready…' : s.busy ? `${aboutTime(s.left).replace(/^a/, 'A').replace(/^l/, 'L')} left · ${trainProgressText(s)}` : s.stopped ? (early ? 'Stopped. The versions saved before that are kept: see below.' : 'Stopped. Nothing was added to Forge.' + note) : s.error ? `Not trained: ${s.error}${early ? `${/[.!?]$/.test(s.error) ? '' : '.'} The versions saved before that are kept: see below.` : note}`
-      : s.done ? `${s.done} is in Forge’s Lora folder.${early ? ' Earlier versions were saved too: pick the best one below.' : note}${s.trigger ? ` Its trigger word: ${s.trigger}` : ''}` : '';
+      : s.done ? `${s.done} is in Forge’s Lora folder.${early ? ' Earlier versions were saved too: pick the best one below.' : note}${itsWords(s)}` : '';
     drawVers();
     if (s.log !== undefined) { const l = $('#trLog'), end = l.scrollTop + l.clientHeight >= l.scrollHeight - 4; l.textContent = s.log; if (end) l.scrollTop = l.scrollHeight; }
     sum(); capDraw();
   }
   // ---------- versions: pick the best one ----------
+  const itsWords = s => s.trigger ? ` Its trigger word${s.trigger.includes(',') ? 's' : ''}: ${s.trigger}` : '';
   function drawVers() {
     const l = st.versions || [], off = st.busy ? ' disabled' : ''; $('#trVers').hidden = !l.length || !!st.starting;
     const html = l.map(r => {
@@ -220,7 +221,7 @@ function setup() {
     if (!use) return toast(`${m.model_name} needs a text encoder and VAE, and none is set for its model type. Pick them once in Create with that type, or in Browse.`, 'bad');
     const form = { ...cleanForm(), ...t, ...use }; // nothing else from the form on screen
     const text = poseForm(r.kind, ckpt) === 'text', negative = text ? '' : 'worst quality, low quality, blurry, nsfw, explicit';
-    const cells = versionCells(can, versionPrompts(r.trigger, text, r.who)).map(({ prompt, seed, cap, ...data }) => ({ over: { ...form, prompt, negative, seed }, cap, data }));
+    const cells = versionCells(can, versionPrompts(r.trigger, text, r.who, r.looks)).map(({ prompt, seed, cap, ...data }) => ({ over: { ...form, prompt, negative, seed }, cap, data }));
     Sets.make('versions', `Pick the best version of ${r.name}`, cells, { mode: 'txt2img', cols: can.length, each: j => { j.noRecent = true; j.versions = r.id; },
       hint: 'Every version made the same three pictures. Look for the one that gets your character or style right. If “other outfit and place” looks like your training pictures again, that version has trained too long.',
       btns: (c, i) => `<button class="primary sm" data-act="use" data-i="${i}">Use after ${epochsText([c.data.epoch])}</button>`,
@@ -238,7 +239,7 @@ function setup() {
     if (s.busy || s.get?.busy || s.cap?.busy) timer = setTimeout(tick, 1000);
     if (s.busy) return;
     if (s.done && shownDone !== s.done) { // finished since we last looked: the new LoRA goes into the lists
-      shownDone = s.done; pick(); toast(`${s.done} is in Forge’s Lora folder${s.trigger ? `. Its trigger word: ${s.trigger}` : ''}`);
+      shownDone = s.done; pick(); toast(`${s.done} is in Forge’s Lora folder${s.trigger ? '.' + itsWords(s) : ''}`);
       lists.cats = await api('/studio/models').catch(() => lists.cats);
       if (forgeUp) loadLists().catch(() => {});
     }

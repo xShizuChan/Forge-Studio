@@ -160,7 +160,7 @@ function setup() {
     if (cells.length < 4) return toast('Training needs 5 pictures at least: keep 4 of these or more', 'bad');
     let first = s.h; // a file from the PC becomes a gallery picture now, so the dataset can take it
     if (!first) try { [first] = await api('/studio/edited', { method: 'POST', body: { view: 'the first picture', prompt: s.tags, png: s.png, priv: s.priv || incog } }); D.history.unshift(first); s.h = first; } catch (e) { return toast(e.message, 'bad'); }
-    window.Pics.openDataset([first, ...cells.map(c => c.entry)], { drop: lookTags(s.look), then: (r, word) => { // Cancel there comes back to the views
+    window.Pics.openDataset([first, ...cells.map(c => c.entry)], { drop: lookTags(s.look), looks: true, then: (r, word) => { // Cancel there comes back to the views
       $('#setDlg').close(); show('train'); for (const [id, v] of [['trData', r.folder], ['trTrig', word], ['trName', word]]) if (v) { $('#' + id).value = v; $('#' + id).dispatchEvent(new Event('input', { bubbles: true })); }
     } });
   }

@@ -44,7 +44,8 @@ import { autoScripts, argKind, autoArgs, slugOf, compat, worksWith } from './pub
 import { pictureStats, brokenLook, shrink } from './public/corrupt.js';
 import { makeCull } from './public/cull.js';
 import { tagList, captionOf, promptAsTags, jaccard, similarTo, dhash, hamming, nearGroups, keeper, pickTagger } from './public/picmath.js';
-import { setup as picsSetup, TAG_WAIT } from './picindex.mjs';
+import { setup as picsSetup, TAG_WAIT, looksOf } from './picindex.mjs';
+import { versionPrompts } from './public/train.js';
 import { setup as ollamaSetup, modelOk, cleanAnswer, slotsKept, ollamaPrompt, MODELS } from './ollama.mjs';
 import { helperStyle, protect, restore } from './public/helper.js';
 import { surprise, swapSurprise, OUTFITS, SCENES, LOOKS } from './public/surprise.js';
@@ -1546,6 +1547,13 @@ console.log('ok');
     assert.equal(v.busy, false); assert.equal(v.images, 1); assert.equal(v.skipped, 2); assert.equal(v.error, '');
     assert.deepEqual(fs.readdirSync(ds).sort(), ['.studio-dataset', '001.png', '001.txt']); assert.equal(fs.readFileSync(path.join(ds, '001.txt'), 'utf8'), 'mika, 1girl');
     await assert.rejects(call(r, 'POST', 'dataset', { files, folder: ds, trigger: 'mika' }), e => e.code === 409 && /already has files/.test(e.message));
+    { // made from one picture: the looks that its captions leave out are noted, for the LoRA to list them
+      const at = path.join(dir, 'ds-one'); let w = await call(r, 'POST', 'dataset', { files: [{ file: cp, time: 't3' }], folder: at, trigger: 'mika', tagger: false, drop: ['blonde hair', 'green\neyes'], looks: true });
+      for (let i = 0; w.busy && i < 100; i++) { await new Promise(ok => setTimeout(ok, 20)); w = await call(r, 'GET', 'dataset'); }
+      assert.deepEqual([looksOf(at), looksOf(ds), looksOf(path.join(dir, 'none'))], ['blonde hair, green eyes', '', '']);
+      const [alone, pose, outfit] = versionPrompts('mika', false, '1girl, solo', looksOf(at)).map(p => p.text); assert.ok(/^mika, 1girl, solo, looking/.test(alone) && [pose, outfit].every(t => t.startsWith('mika, 1girl, solo, blonde hair, green eyes, ')));
+      assert.equal(versionPrompts('mika', true, '', 'blonde hair')[1].text, 'mika with blonde hair, sitting on a chair and smiling at the viewer');
+    }
     // without the tagger: the prompt's own tags (it reads like tags)
     const ds2 = path.join(dir, 'ds2'); v = await call(r, 'POST', 'dataset', { files: [{ file: cp, time: 't3' }], folder: ds2, trigger: 'mika', tagger: false, max: 5 });
     for (let i = 0; v.busy && i < 100; i++) { await new Promise(ok => setTimeout(ok, 20)); v = await call(r, 'GET', 'dataset'); }
@@ -2222,7 +2230,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
 
 // ---- 22 Dec batch, E: Best LoRA version ----
 {
-  const { versionPlan, versionEpoch, versionClash, versionPrompts, versionCells, epochsText } = await import('./public/train.js'), { trainConfig, whole, setup, whoOf } = await import('./train.mjs');
+  const { versionPlan, versionEpoch, versionClash, versionCells, epochsText } = await import('./public/train.js'), { trainConfig, whole, setup, whoOf } = await import('./train.mjs');
   const at = n => versionPlan(n)?.at;
   assert.equal(versionPlan(1), null); assert.deepEqual(at(2), [1]); assert.deepEqual(at(3), [1, 2]); assert.deepEqual(at(7), [4, 5, 6]); assert.deepEqual(versionPlan(10), { every: 2, skip: 4, at: [4, 6, 8] });
   assert.deepEqual(at(20), [5, 10, 15]); assert.deepEqual(at(100), [25, 50, 75]); for (let n = 2; n <= 100; n++) { const l = at(n); assert.ok(l.length >= 1 && l.length <= 3 && l.at(-1) < n, String(n)); }

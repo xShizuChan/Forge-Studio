@@ -13,6 +13,7 @@ import { nameProblem, readHeader, renameFiles, sameFile, sidecars } from './mode
 import { trainProgress, trainSteps, trainLeft, versionPlan, versionEpoch, versionClash } from './public/train.js';
 import { captionOf } from './public/picmath.js';
 import { VISION } from './ollama.mjs';
+import { looksOf } from './picindex.mjs';
 import { makeGetter } from './comfy-get.mjs';
 import { KINDS, filesOf, trainRes, isSmall, isKlein9, fluxWhy, presetOf, blocksOf, prepare, prepareKrea, prepareFlux } from './trainfiles.mjs';
 export { trainProgress, trainSteps };
@@ -282,7 +283,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
   }
   // The runs with versions still to choose from. main: which one has the LoRA's own name now (0: none, as after a stopped training).
   const versions = () => runs().map(readRec).filter(r => r && !r.closed).flatMap(r => { const l = r.list.filter(v => mine(v)).sort((a, b) => a.epoch - b.epoch);
-    return l.some(v => v.epoch < r.epochs) ? [{ id: r.id, name: r.name, trigger: r.trigger, who: r.who, kind: r.kind, base: r.base, epochs: r.epochs, main: l.find(v => v.file === r.target)?.epoch || 0,
+    return l.some(v => v.epoch < r.epochs) ? [{ id: r.id, name: r.name, trigger: r.trigger, looks: r.looks, who: r.who, kind: r.kind, base: r.base, epochs: r.epochs, main: l.find(v => v.file === r.target)?.epoch || 0,
       list: l.map(v => ({ epoch: v.epoch, bytes: v.bytes, ...(inLora(r, v) ? { lora: stemOf(v.file) } : { kept: v.file, why: v.why || '' }) })) }] : []; });
   function openRec(b) { // the record a page's request names
     if (run?.p || starting) throw no('Wait until the training is done', 409);
@@ -362,6 +363,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
       throw no(`Forge already has a LoRA called ${name}, or files of that name in its Lora folder: pick another name`, 409);
     const trigger = typeof b.trigger === 'string' ? b.trigger.trim() : '';
     if (trigger.length > 100 || /[\r\n]/.test(trigger)) throw no('The trigger word is one line of 100 characters at most');
+    const looks = looksOf(dataset), words = [trigger, looks].filter(Boolean).join(', '); // words: what goes into a prompt with this LoRA
     const { epochs, rank, repeats } = b, lr = [0, 1, 2].includes(b.speed) && KINDS[kind].rates[b.speed];
     if (!Number.isInteger(epochs) || epochs < 1 || epochs > 100) throw no('Epochs: 1 to 100');
     if (!RANKS.includes(rank)) throw no(`Size of the LoRA: one of ${RANKS.join(', ')}`);
@@ -398,7 +400,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     else if (!base.main && KINDS[kind].files) model = await prepare({ file: base.file, files: kindDir(kind), home, signal: halt.signal });
     if (halt.signal.aborted) throw new Error('stopped');
     fs.writeFileSync(cfg, JSON.stringify(trainConfig({ base: model.base, model: model.model, res: base.res, out, concepts, work: home, epochs, rank, lr, versions }), null, 2));
-    saveRec({ id: String(id), name, trigger, kind, base: b.base, epochs, target, side: { description: `Trained with OneTrainer on ${base.name}`, 'sd version': kind, 'activation text': trigger, 'preferred weight': 0, 'negative text': '' },
+    saveRec({ id: String(id), name, trigger, looks, kind, base: b.base, epochs, target, side: { description: `Trained with OneTrainer on ${base.name}`, 'sd version': kind, 'activation text': words, 'preferred weight': 0, 'negative text': '' },
       how: `rank ${rank}, learning rate ${lr}, ${repeats} repeats per picture`, who: whoOf(captionsIn(dataset)), list: [], closed: false });
     fs.mkdirSync(path.join(root, 'logs'), { recursive: true });
     log = fs.createWriteStream(path.join(root, 'logs', 'train.log'));
@@ -408,7 +410,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     p = spawn(py, ['scripts/train.py', '--preset-path', base.preset, '--config-path', cfg], { cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, ...model.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' } });
     } catch (e) { log?.end(); rmTree(home); hold(false); if (restart) forgeCtl.start().catch(() => {}); if (halt.signal.aborted) throw no('Stopped. Nothing was added to Forge.', 409); throw no(`Training could not start: ${e.message}`, 500); }
-    const me = run = { p, id: String(id), note, name, trigger, epoch: 0, epochs: 0, step: 0, steps: 0, loss: null, error: '', done: '', stopped: false, tail: '', restart,
+    const me = run = { p, id: String(id), note, name, trigger: words, epoch: 0, epochs: 0, step: 0, steps: 0, loss: null, error: '', done: '', stopped: false, tail: '', restart,
       t0: Date.now(), at: 0, from: 0, total: trainSteps(seen.images, repeats, epochs, presetBatch(dir, kind)), pace: base.pace,
       warn: seen.bare ? `${seen.bare} picture${seen.bare === 1 ? ' has' : 's have'} no text file: ${seen.bare === 1 ? 'it trains' : 'they train'} without a description.` : '' };
     let part = '';

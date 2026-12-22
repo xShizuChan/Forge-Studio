@@ -147,14 +147,15 @@ function setup() {
   const safe = s => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim();
   let dsNext = null, dsThen = null; // what to do with the finished folder (onepic.js goes on to the Train tab): of the window that is open, and of the export that runs
   let dsWas = null; // the user's own “Leave out these tags” while another window's stand there
-  async function openDataset(hs, { drop, then = null } = {}) { // drop: tags for “Leave out these tags”
+  let dsLooks = false; // those tags are the character's looks, and the LoRA lists them with its trigger word (onepic.js)
+  async function openDataset(hs, { drop, looks = false, then = null } = {}) { // drop: tags for “Leave out these tags”
     const stills = hs.filter(h => !isVid(h));
     if (!stills.length) return toast('Select pictures first: clips can’t go into a dataset', 'bad');
     dsFiles = stills.map(h => ({ file: h.file, time: h.time }));
     const s = D.settings, base = String(s.saveFolder || '').replace(/\\[^\\]*\[.*$/, '').replace(/\\$/, ''); // the save folder up to its first [token]
     // next to the save folder, not inside it: the save folder's scan would take the copies in as gallery pictures
     dsParent = s.datasetFolder ? s.datasetFolder.replace(/\\[^\\]+$/, '') : base ? (base.includes('\\') ? base.replace(/\\[^\\]+$/, '') : base) + '\\LoRA datasets' : '';
-    dsNext = then; if (drop !== undefined) { dsWas ??= $('#dsDrop').value; $('#dsDrop').value = drop; } else if (dsWas !== null) { $('#dsDrop').value = dsWas; dsWas = null; }
+    dsNext = then; dsLooks = looks; if (drop !== undefined) { dsWas ??= $('#dsDrop').value; $('#dsDrop').value = drop; } else if (dsWas !== null) { $('#dsDrop').value = dsWas; dsWas = null; }
     dsTyped = false; $('#dsTrigger').value = ''; $('#dsFolder').value = dsParent ? dsParent + '\\dataset' : '';
     const can = (forgeUp && lists.taggers?.length > 0) || stills.every(h => picTags.has(h.file));
     $('#dsTagger').checked = can; $('#dsTagger').disabled = !can; $('#dsInstall').hidden = can || !forgeUp || lists.taggers?.length > 0;
@@ -181,7 +182,7 @@ function setup() {
   $('#dsGo').onclick = async () => {
     const folder = $('#dsFolder').value.trim(); if (!folder) return toast('Type a folder first', 'bad');
     const body = { files: dsFiles, folder, trigger: $('#dsTrigger').value.trim(), tagger: $('#dsTagger').checked,
-      drop: $('#dsDrop').value.split(',').map(t => t.trim()).filter(Boolean), max: Math.min(100, Math.max(5, Math.round(+$('#dsMax').value) || 40)) };
+      drop: $('#dsDrop').value.split(',').map(t => t.trim()).filter(Boolean), max: Math.min(100, Math.max(5, Math.round(+$('#dsMax').value) || 40)), looks: dsLooks };
     if (body.tagger && !store.get('taggerUsed') && dsFiles.some(x => !picTags.has(x.file))) toast(FIRST);
     let r; try { r = await api('/studio/pics/dataset', { method: 'POST', body }); } catch (e) { return toast(e.message, 'bad'); }
     if (!incog) D.settings.datasetFolder = r.folder; // the server keeps it (not while incognito)

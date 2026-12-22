@@ -1,15 +1,16 @@
 // Forge Studio: the Train a LoRA tab (server side). OneTrainer (a separate free program) does the training; Studio finds it, never
 // installs it, and runs its own command line: scripts\train.py with one of OneTrainer's built-in LoRA presets plus a small config of
 // Studio's (train\<number>\config.json, concepts.json in Studio's folder, a new folder per run). Which model types, and what they need: trainfiles.mjs. The finished file
-// is moved into Forge's Lora folder (never over a LoRA that is there) with a sidecar that names its trigger word. Node stdlib only.
+// is moved into Forge's Lora folder (never over a LoRA that is there) with a sidecar that names its trigger word, and up to three earlier
+// versions beside it (<name>-e04), until the user picks the best one. Node stdlib only.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import { cleanLog } from './forge-proc.mjs';
-import { nameProblem, readHeader } from './models.mjs';
-import { trainProgress, trainSteps, trainLeft } from './public/train.js';
+import { nameProblem, readHeader, renameFiles, sameFile, sidecars } from './models.mjs';
+import { trainProgress, trainSteps, trainLeft, versionPlan, versionEpoch, versionClash } from './public/train.js';
 import { captionOf } from './public/picmath.js';
 import { VISION } from './ollama.mjs';
 import { makeGetter } from './comfy-get.mjs';
@@ -33,9 +34,11 @@ export function trainerProblem(dir, exists = fs.existsSync) {
 }
 // Studio's part of OneTrainer's config (the key names are TrainConfig.py's); everything else comes from the preset. samples: none,
 // so OneTrainer's own training_samples file is never used for this run. model: the checkpoint, when base is a folder of parts.
-export const trainConfig = ({ base, out, concepts, work, epochs, rank, lr, model, res }) => ({
+// versions (versionPlan): when it also saves the LoRA on the way, into workspace\save.
+export const trainConfig = ({ base, out, concepts, work, epochs, rank, lr, model, res, versions }) => ({
   base_model_name: base, output_model_destination: out, concept_file_name: concepts, workspace_dir: path.join(work, 'workspace'), cache_dir: path.join(work, 'cache'),
   epochs, lora_rank: rank, lora_alpha: rank / 2, learning_rate: lr, tensorboard: false, samples: [],
+  ...(versions && { save_every: versions.every, save_every_unit: 'EPOCH', save_skip_first: versions.skip }),
   ...(res && { resolution: String(res) }), ...(model !== undefined && { transformer: { model_name: model } }) });
 // One concept: the dataset folder, each picture's caption from the .txt beside it (prompt_source "sample"), repeated per epoch.
 // Is a LoRA name taken? Forge lists a LoRA by its file name without the extension, in any of its LoRA folders and their subfolders, so
@@ -44,6 +47,15 @@ export const trainConfig = ({ base, out, concepts, work, epochs, rank, lr, model
 export function loraNameTaken(name, loras, here) {
   const n = String(name).toLowerCase(), stem = f => path.win32.basename(f).replace(/\.[^.]+$/, '').toLowerCase();
   return loras.some(f => stem(f) === n) || here.some(f => f.toLowerCase().startsWith(n + '.'));
+}
+// Is this .safetensors file all there? A trainer that was killed while saving leaves a cut-off one: its header names more bytes than it has.
+export function whole(file) {
+  const h = readHeader(file); if (!h) return false;
+  let fd; try {
+    fd = fs.openSync(file, 'r'); const b = Buffer.alloc(8); fs.readSync(fd, b, 0, 8, 0);
+    const ends = Object.entries(h).filter(([k]) => k !== '__metadata__').map(([, t]) => t?.data_offsets?.[1]);
+    return ends.length > 0 && 8 + Number(b.readBigUInt64LE(0)) + ends.reduce((m, n) => Math.max(m, n), 0) === fs.fstatSync(fd).size;
+  } catch { return false; } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 export const trainConcepts = ({ name, path: dir, repeats }) => [{ name, path: dir, enabled: true, include_subdirectories: false, balancing: repeats,
   balancing_strategy: 'REPEATS', text: { prompt_source: 'sample' } }];
@@ -75,7 +87,8 @@ export function noteProgress(me, r, now) {
 }
 // root: Studio's folder. forgeDir(): Forge's. models(): a fresh model scan. busy(): a picture, merge, rename or Forge start / stop is under
 // way. hold(on): server.mjs's renaming flag (no picture, merge or rename starts while it trains). keepDir(dir): the trainerDir setting.
-export function setup({ root, forgeDir, settings, keepDir, models, incognito, busy, hold, forge, forgeUp, forgeCtl, move, explorer, gpu = async () => ({ name: '', gb: null }), ollama }) {
+// recycle(files): to the Recycle Bin → '' or why not. moved(): LoRA files came, went or have a new name.
+export function setup({ root, forgeDir, settings, keepDir, models, incognito, busy, hold, forge, forgeUp, forgeCtl, recycle, moved = () => {}, explorer, gpu = async () => ({ name: '', gb: null }), ollama }) {
   const rmTree = d => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { console.error(`Could not delete ${d}: ${e.message}`); } };
   const places = () => ['C:\\OneTrainer', path.join(path.dirname(forgeDir()), 'OneTrainer')];
   const dirNow = () => settings().trainerDir || places().find(d => !trainerProblem(d)) || '';
@@ -198,16 +211,119 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     return state();
   }
 
-  // Called once this Studio owns its port, never by a second one that only opens the page: Studio was closed or crashed during a training: its working files (a checkpoint's copy is several GB) go. The links in base\ are only unlinked.
-  const tidy = () => { try { for (const d of fs.readdirSync(path.join(root, 'train'))) if (/^\d{13}$/.test(d)) for (const x of ['base', 'cache', 'workspace']) { const f = path.join(root, 'train', d, x); if (fs.existsSync(f)) rmTree(f); } } catch {} };
+  // ---------- versions: the LoRA as it was after some of the epochs ----------
+  // train\<run>\versions.json says which files belong to a run: { id, name, trigger, kind, base, epochs, target (<name>.safetensors in Forge's
+  // Lora folder), side, how, list: [{ epoch, file, bytes, mtime }], moving, closed }. The files wait in Forge's Lora folder as <name>-e04 until
+  // the user picks one. A file that is gone, or is not the one Studio put there (another size or date), is left alone and left out.
+  const recFile = id => path.join(root, 'train', id, 'versions.json'), runs = () => { try { return fs.readdirSync(path.join(root, 'train')).filter(d => /^\d{13}$/.test(d)); } catch { return []; } };
+  const saveRec = rec => { const f = recFile(rec.id); fs.writeFileSync(f + '.tmp', JSON.stringify(rec, null, 2)); fs.renameSync(f + '.tmp', f); };
+  const mine = (v, f = v.file) => { try { const s = fs.statSync(f); return s.size === v.bytes && Math.abs(s.mtimeMs - v.mtime) < 2; } catch { return false; } };
+  const measure = (v, file) => { const s = fs.statSync(file); return Object.assign(v, { file, bytes: s.size, mtime: s.mtimeMs }); };
+  const inLora = (rec, v) => path.dirname(v.file) === path.dirname(rec.target), stemOf = f => path.basename(f).replace(/\.safetensors$/i, '');
+  const nameFor = (rec, epoch) => path.join(path.dirname(rec.target), `${rec.name}-e${String(epoch).padStart(2, '0')}.safetensors`);
+  const pairs = (from, to) => [[from, to], ...sidecars(fs.readdirSync(path.dirname(from)), stemOf(from)).map(n => [path.join(path.dirname(from), n), path.join(path.dirname(to), stemOf(to) + n.slice(stemOf(from).length))])];
+  function readRec(id) {
+    let rec; try { rec = JSON.parse(fs.readFileSync(recFile(id), 'utf8')); } catch { return null; }
+    if (rec.moving) { // Studio ended in the middle of a move: which of the two names has the file now?
+      const v = rec.list.find(x => x.epoch === rec.moving.epoch), { to } = rec.moving;
+      if (v && mine(v, to)) {
+        const from = v.file; v.file = to;
+        if (sameFile(from, to)) fs.rmSync(from, { force: true }); // two names of one file: the old name goes, the file stays
+        else if (path.dirname(from) === path.dirname(to) && !fs.existsSync(from)) for (const [a, b] of pairs(from, to).slice(1)) try { if (!fs.existsSync(b)) fs.renameSync(a, b); } catch {}
+      }
+      delete rec.moving; try { saveRec(rec); } catch (e) { console.error('Training versions:', e.message); }
+    }
+    return rec;
+  }
+  // One file to another name, never over a file. Written down first, so a crash in the middle loses track of nothing.
+  function shift(rec, v, to, go) {
+    if (fs.existsSync(to)) throw Object.assign(new Error(`There is already a file called ${path.basename(to)} in that folder`), { code: 'EEXIST' });
+    try { rec.moving = { epoch: v.epoch, to }; saveRec(rec); go(v.file, to); measure(v, to); }
+    catch (e) { if (!mine(v) && mine(v, to)) v.file = to; throw e; } // it did move: only a file beside it is stuck
+    finally { delete rec.moving; try { saveRec(rec); } catch (e) { console.error('Training versions:', e.message); } }
+  }
+  const rename = (from, to) => renameFiles(pairs(from, to));
+  const put = (from, to) => { // into another folder, maybe on another drive: a cut-off copy never gets a LoRA's name
+    try { return fs.linkSync(from, to); } catch (e) { if (e.code === 'EEXIST') throw e; }
+    fs.copyFileSync(from, to + '.part'); renameFiles([[to + '.part', to]]);
+  };
+  // A run's finished files (the versions in workspace\save, the final one in out\) into Forge's Lora folder. One that can't go there is kept
+  // in out\ and tried again when Studio starts. → false: something is still in the workspace, so it must stay.
+  function collect(id) {
+    const rec = readRec(id), was = JSON.stringify(rec); if (!rec) return true;
+    const home = path.join(root, 'train', id), out = path.join(home, 'out'), saves = path.join(home, 'workspace', 'save'), dir = path.dirname(rec.target);
+    let names = []; try { names = fs.readdirSync(saves).sort().reverse(); } catch {} // the names start with the time: newest first
+    for (const [epoch, f] of [...names.map(n => [versionEpoch(n), path.join(saves, n)]), [rec.epochs, path.join(out, path.basename(rec.target))]])
+      if (epoch != null && !rec.list.some(v => v.epoch === epoch && mine(v)) && whole(f)) rec.list = [...rec.list.filter(v => v.epoch !== epoch), measure({ epoch }, f)];
+    let safe = true;
+    for (const v of rec.list.filter(v => mine(v) && !inLora(rec, v))) {
+      const from = v.file, to = v.epoch === rec.epochs && !rec.list.some(x => x.file === rec.target && mine(x)) ? rec.target : nameFor(rec, v.epoch);
+      try {
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+        shift(rec, v, to, put); rmTree(from); delete v.why;
+        try { fs.writeFileSync(to.replace(/\.safetensors$/, '.json'), JSON.stringify({ ...rec.side, notes: `${v.epoch < rec.epochs ? `Version after ${v.epoch} of ` : ''}${rec.epochs} epochs, ${rec.how}` }, null, 4), { flag: 'wx' }); } catch {}
+      } catch (e) {
+        v.why = e.code === 'EEXIST' ? `there is another ${path.basename(to)} in it` : e.message; console.error('Training versions:', e.message);
+        if (path.dirname(from) === saves) try { fs.mkdirSync(out, { recursive: true }); shift(rec, v, path.join(out, path.basename(to)), put); rmTree(from); } catch { safe = false; }
+      }
+    }
+    if (JSON.stringify(rec) !== was) { saveRec(rec); moved(); }
+    return safe;
+  }
+  // The runs with versions still to choose from. main: which one has the LoRA's own name now (0: none, as after a stopped training).
+  const versions = () => runs().map(readRec).filter(r => r && !r.closed).flatMap(r => { const l = r.list.filter(v => mine(v)).sort((a, b) => a.epoch - b.epoch);
+    return l.some(v => v.epoch < r.epochs) ? [{ id: r.id, name: r.name, trigger: r.trigger, kind: r.kind, base: r.base, epochs: r.epochs, main: l.find(v => v.file === r.target)?.epoch || 0,
+      list: l.map(v => ({ epoch: v.epoch, bytes: v.bytes, ...(inLora(r, v) ? { lora: stemOf(v.file) } : { kept: v.file, why: v.why || '' }) })) }] : []; });
+  function openRec(b) { // the record a page's request names
+    if (run?.p || starting) throw no('Wait until the training is done', 409);
+    if (busy()) throw no('Wait until the picture is finished and nothing is being merged, renamed or started, then try again', 409);
+    const rec = typeof b.id === 'string' && /^\d{13}$/.test(b.id) && readRec(b.id); if (!rec || rec.closed) throw no('Those versions are not waiting any more', 404);
+    return rec;
+  }
+  // { id, epoch, keep }: that version gets the LoRA's own name; the others go to the Recycle Bin, or stay (keep). Nothing is ever deleted outright.
+  async function pick(b) {
+    const rec = openRec(b), list = rec.list.filter(v => mine(v)), v = list.find(x => x.epoch === b.epoch), main = list.find(x => x.file === rec.target); let warned = '';
+    if (!v) throw no('That version is not in Forge’s Lora folder any more', 404);
+    if (!inLora(rec, v)) throw no(`That version is not in Forge’s Lora folder: it is kept in ${v.file}`, 409);
+    hold(true); const up = await forgeUp().catch(() => false);
+    try {
+      if (up) { // Forge keeps the last LoRA's file open and knows it by its name only: it lets go of its model, so the new file is really read
+        const late = new Promise(r => setTimeout(r, 5000, null)), st = await Promise.race([forge('GET', '/sdapi/v1/progress?skip_current_image=true'), late]).catch(() => null);
+        if (st?.state?.job_count) throw no('Forge is busy with a picture (maybe from its own page): wait until it is finished, then try again', 409);
+        await forge('POST', '/sdapi/v1/unload-checkpoint').catch(() => {});
+      }
+      if (v !== main) try {
+        if (main) shift(rec, main, nameFor(rec, main.epoch), rename);
+        try { shift(rec, v, rec.target, rename); } catch (e) { if (main) shift(rec, main, rec.target, rename); throw e; } // as it was
+      } catch (e) {
+        console.error('Training versions:', e.message);
+        throw no(['EBUSY', 'EPERM', 'EACCES'].includes(e.code) ? 'Forge or another program is using that file: wait until the picture is finished, then try again' : `Not changed: ${e.message}`, 409);
+      }
+      const others = list.filter(x => x !== v);
+      if (b.keep !== true && others.length) { // the LoRA files alone first: what stays keeps its notes and preview
+        const beside = others.map(x => pairs(x.file, x.file).slice(1).map(([f]) => f)), why = await recycle(others.map(x => x.file)), left = others.filter(x => fs.existsSync(x.file));
+        const why2 = await recycle(others.flatMap((x, i) => left.includes(x) ? [] : beside[i])); if (why || why2) console.error('Recycle Bin:', why || why2);
+        if (left.length) warned = `Could not move ${left.map(x => stemOf(x.file)).join(', ')} to the Recycle Bin (${/used by another process|system call level/i.test(why) ? 'a program has it open' : (why || 'Windows did not move it').split(/\r?\n/)[0]}). ${left.length === 1 ? 'It is' : 'They are'} still in Forge’s Lora folder.`;
+      }
+      if (!warned) { rec.closed = true; saveRec(rec); }
+      moved();
+    } finally { hold(false); if (up) await forge('POST', '/sdapi/v1/refresh-loras').catch(() => {}); }
+    return { ...await state(), warned };
+  }
+
+  // Called once this Studio owns its port, never by a second one that only opens the page: Studio was closed or crashed during a training: its working files (a checkpoint's copy is several GB) go, after the versions it had saved are brought to safety. The links in base\ are only unlinked.
+  const tidy = () => { for (const d of runs()) try {
+    let safe = false; try { safe = collect(d); } catch (e) { console.error('Training versions:', e.message); }
+    for (const x of ['base', 'cache', ...(safe ? ['workspace'] : [])]) { const f = path.join(root, 'train', d, x); if (fs.existsSync(f)) rmTree(f); }
+  } catch {} };
   let halt = null; // stops the copying before OneTrainer runs
   let starting = false; // between Start and OneTrainer running
   let run = null; // { p (null once ended), name, trigger, epoch, epochs, step, steps, loss, error, done, stopped, tail, warn, restart }
   async function state() {
     const dir = dirNow(), problem = dir ? trainerProblem(dir) : 'not found', up = await forgeUp(), now = Date.now();
     return { dir, problem, found: !problem, busy: !!run?.p || starting, starting: starting && !run?.p, ...(run && !(starting && !run.p) && { name: run.name, trigger: run.trigger, epoch: run.epoch, epochs: run.epochs, step: run.step, steps: run.steps,
-      loss: run.loss, error: run.error, done: run.done, stopped: run.stopped, warn: run.warn, elapsed: Math.round((now - run.t0) / 1000), left: run.p ? trainLeft({ ...run, now }) : 0, log: cleanLog(run.tail, 200) }),
-      lastDataset: settings().datasetFolder || '', batch: problem ? {} : Object.fromEntries(Object.keys(KINDS).map(k => [k, presetBatch(dir, k)])), files: filesView(), get: getting(),
+      loss: run.loss, error: run.error, done: run.done, stopped: run.stopped, warn: run.warn, note: run.note, run: run.id, elapsed: Math.round((now - run.t0) / 1000), left: run.p ? trainLeft({ ...run, now }) : 0, log: cleanLog(run.tail, 200) }),
+      lastDataset: settings().datasetFolder || '', batch: problem ? {} : Object.fromEntries(Object.keys(KINDS).map(k => [k, presetBatch(dir, k)])), files: filesView(), get: getting(), versions: versions(),
       cap: cap && { busy: cap.busy, done: cap.done, of: cap.of, failed: cap.failed, stopped: !!cap.stopped, error: cap.error }, forge: { up, managed: forgeCtl.managed() } };
   }
 
@@ -230,7 +346,9 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     const name = typeof b.name === 'string' ? b.name.trim() : '', bad = nameProblem(name); if (bad) throw no(bad);
     const loraDir = path.join(forgeDir(), 'models', 'Lora'), target = path.join(loraDir, name + '.safetensors');
     let here = []; try { here = fs.readdirSync(loraDir); } catch {}
-    if (loraNameTaken(name, Object.entries(models()).filter(([, x]) => x.kind === 'lora').map(([f]) => f), here))
+    const loras = Object.entries(models()).filter(([, x]) => x.kind === 'lora').map(([f]) => f), older = versionClash(name, [...loras, ...here].map(f => path.win32.basename(f)));
+    if (older.length) throw no(`Earlier versions of a LoRA called ${name} are still in Forge’s Lora folder (${older.join(', ')}). Pick one or delete them first, or use another name.`, 409);
+    if (loraNameTaken(name, loras, here))
       throw no(`Forge already has a LoRA called ${name}, or files of that name in its Lora folder: pick another name`, 409);
     const trigger = typeof b.trigger === 'string' ? b.trigger.trim() : '';
     if (trigger.length > 100 || /[\r\n]/.test(trigger)) throw no('The trigger word is one line of 100 characters at most');
@@ -244,6 +362,8 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
       const need = (kind === 'flux' ? 0 : kind === 'krea' ? filesOf(kind, true).reduce((s, f) => s + f.bytes, 0) : fs.statSync(whole).size) + 4e9, s = fs.statfsSync(root);
       if (s.bavail * s.bsize < need) throw no(`Training needs about ${Math.ceil(need / 1e9)} GB of free space beside Studio while it runs`);
     }
+    let versions = versionPlan(epochs), note = '';
+    if (versions) { const s = fs.statfsSync(root); if (s.bavail * s.bsize < 3e9) { versions = null; note = 'Under 3 GB of disk space was free, so no earlier versions were saved.'; } }
     // The graphics card: a Forge with a model loaded next to a training runs out of memory. The page asks; this is the check.
     let restart = false;
     if (await forgeUp()) {
@@ -267,7 +387,9 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     else if (kind === 'flux') model = prepareFlux({ file: base.file, files: kindDir(kind), home });
     else if (!base.main && KINDS[kind].files) model = await prepare({ file: base.file, files: kindDir(kind), home, signal: halt.signal });
     if (halt.signal.aborted) throw new Error('stopped');
-    fs.writeFileSync(cfg, JSON.stringify(trainConfig({ base: model.base, model: model.model, res: base.res, out, concepts, work: home, epochs, rank, lr }), null, 2));
+    fs.writeFileSync(cfg, JSON.stringify(trainConfig({ base: model.base, model: model.model, res: base.res, out, concepts, work: home, epochs, rank, lr, versions }), null, 2));
+    saveRec({ id: String(id), name, trigger, kind, base: b.base, epochs, target, side: { description: `Trained with OneTrainer on ${base.name}`, 'sd version': kind, 'activation text': trigger, 'preferred weight': 0, 'negative text': '' },
+      how: `rank ${rank}, learning rate ${lr}, ${repeats} repeats per picture`, list: [], closed: false });
     fs.mkdirSync(path.join(root, 'logs'), { recursive: true });
     log = fs.createWriteStream(path.join(root, 'logs', 'train.log'));
     log.on('error', e => console.error('Could not write logs\\train.log:', e.message));
@@ -276,7 +398,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     p = spawn(py, ['scripts/train.py', '--preset-path', base.preset, '--config-path', cfg], { cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, ...model.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' } });
     } catch (e) { log?.end(); rmTree(home); hold(false); if (restart) forgeCtl.start().catch(() => {}); if (halt.signal.aborted) throw no('Stopped. Nothing was added to Forge.', 409); throw no(`Training could not start: ${e.message}`, 500); }
-    const me = run = { p, name, trigger, epoch: 0, epochs: 0, step: 0, steps: 0, loss: null, error: '', done: '', stopped: false, tail: '', restart,
+    const me = run = { p, id: String(id), note, name, trigger, epoch: 0, epochs: 0, step: 0, steps: 0, loss: null, error: '', done: '', stopped: false, tail: '', restart,
       t0: Date.now(), at: 0, from: 0, total: trainSteps(seen.images, repeats, epochs, presetBatch(dir, kind)), pace: base.pace,
       warn: seen.bare ? `${seen.bare} picture${seen.bare === 1 ? ' has' : 's have'} no text file: ${seen.bare === 1 ? 'it trains' : 'they train'} without a description.` : '' };
     let part = '';
@@ -287,23 +409,23 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     };
     p.stdout.on('data', take); p.stderr.on('data', take);
     const finish = async why => {
-      if (me.p !== p) return; me.p = null; hold(false); log.end();
+      if (me.p !== p) return; me.p = null; hold(false); log.end(); let safe = false; // safe: nothing worth keeping is left in the workspace
       try {
         if (me.stopped) me.error = 'Stopped';
         else if (why) me.error = why;
         else if (!fs.existsSync(out)) me.error = 'OneTrainer ended without writing the LoRA file';
-        else {
-          try { move(out, target, false); } catch (e) { throw no(`${e.code === 'EEXIST' ? `A LoRA called ${name} appeared in Forge’s Lora folder meanwhile` : `Could not move the LoRA into Forge’s Lora folder (${e.message})`}: the new one is kept in ${out}`); }
-          const side = target.replace(/\.safetensors$/, '.json');
-          try { fs.writeFileSync(side, JSON.stringify({ description: `Trained with OneTrainer on ${base.name}`, 'sd version': kind, 'activation text': trigger,
-            'preferred weight': 0, 'negative text': '', notes: `${epochs} epochs, rank ${rank}, learning rate ${lr}, ${repeats} repeats per picture` }, null, 4), { flag: 'wx' }); } catch {}
-          me.done = name;
+        else { const rec = readRec(me.id); rec.list = [measure({ epoch: epochs }, out)]; saveRec(rec); }
+        try { safe = collect(me.id); } catch (e) { console.error('Training versions:', e.message); if (!me.error) throw e; }
+        const rec = readRec(me.id), last = rec?.list.find(v => v.epoch === epochs && mine(v));
+        if (last && inLora(rec, last)) { // a whole final file counts, also when Stop came while OneTrainer was ending
+          me.done = name; me.error = ''; me.stopped = false;
           if (me.n - me.from >= 20) try { fs.writeFileSync(speeds, JSON.stringify({ ...readSpeeds(), [speedKey(kind, base.blocks, base.res)]: learned(me) }, null, 2)); } catch {}
-          if (!restart && await forgeUp()) forge('POST', '/sdapi/v1/refresh-loras').catch(() => {});
-        }
+        } else if (last) me.error = `The LoRA could not go into Forge’s Lora folder (${last.why}): it is kept in ${last.file}`;
+        if (rec?.list.length && !restart && await forgeUp()) forge('POST', '/sdapi/v1/refresh-loras').catch(() => {});
       } catch (e) { me.error = e.message; console.error('Training:', e.message); }
       finally {
-        rmTree(path.join(home, 'workspace')); rmTree(path.join(home, 'cache')); rmTree(path.join(home, 'base')); if (!fs.existsSync(out)) rmTree(outDir); // the config and the log stay; a finished LoRA that could not move too
+        if (safe) rmTree(path.join(home, 'workspace')); rmTree(path.join(home, 'cache')); rmTree(path.join(home, 'base')); // the config and the log stay; a finished LoRA that could not move too
+        try { if (!fs.readdirSync(outDir).some(f => /\.safetensors$/i.test(f))) rmTree(outDir); } catch {}
         if (restart) forgeCtl.start().catch(e => console.error('Could not start Forge again:', e.message));
       }
     };
@@ -330,6 +452,8 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     if (p === '/studio/train' && b) {
       if (b.op === 'start') return start(b);
       if (b.op === 'stop') { stop(); return state(); }
+      if (b.op === 'pick') return pick(b);
+      if (b.op === 'versionsdone') { const rec = openRec(b); rec.closed = true; saveRec(rec); return state(); } // keep them all: nothing moves
       if (b.op === 'base') { const { file, ...r } = await baseOf(b.base); return { ...r, ready: !KINDS[r.kind].files || !missing(r.kind, r.main).length }; }
       if (b.op === 'files') return getFiles(b.kind, b.main === true);
       if (b.op === 'filesstop') { if (linking) linking.stopped = true; else getter.cancel(); return state(); }

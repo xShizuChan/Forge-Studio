@@ -1405,7 +1405,7 @@ const generate = async () => {
   const job = shot(); if (job) window.CkptMem?.remember(job.form); start(job);
 };
 async function run(job, queued) {
-  running = job; busy = true; stopReq = false; pinned = false; liveBtn(); addRecentPrompt(job.form, job.body.priv);
+  running = job; busy = true; stopReq = false; pinned = false; liveBtn(); if (!job.noRecent) addRecentPrompt(job.form, job.body.priv);
   const p = job.body.payload; // what needed Forge's lists: VAE / text encoder paths, and Video's speed LoRA and Wan LoRAs (none for an upscale)
   if (job.form?.modules && p?.override_settings) p.override_settings.forge_additional_modules = modPaths(job.form.modules);
   if (job.early && job.body.mode === 'video') p.prompt = window.Video.prompt(job.form);

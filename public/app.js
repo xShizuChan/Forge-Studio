@@ -1332,6 +1332,7 @@ function snapshot(over, n, src) {
   catch (e) { fail(e); return null; } // inpaint without a mask, X/Y/Z without values…
   finally { window.Video.setJob(was); }
   const p = body.payload, start = p.init_images?.[0];
+  if (mode === 'video' && start && chainFrom && window.Inpaint.image() === chainFrom.img) body.after = chainFrom.time; // join.js: the next part of that clip
   return { id: ++qid, kind: 'gen', url: '/studio/generate', body, count, seed: f.seed,
     per: mode === 'video' ? 1 : Math.max(1, f.batch || 1), // a batch uses seed, seed+1, …
     what: mode === 'video' ? 'Clip' : 'Image', vjob, form: f, done: 0, early: !listed, // early: made before Forge's lists came (see run)
@@ -1907,6 +1908,7 @@ async function lastFrame(url) {
   c.getContext('2d').drawImage(v, 0, 0); v.removeAttribute('src'); v.load();
   return c.toDataURL('image/png');
 }
+let chainFrom = null; // Continue: { time: the clip it goes on from, img: its last frame as the start image }. Another or a changed start image: no link (snapshot)
 // "Use in Image → Image / Inpaint" under the preview and in an open image.
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-send]'); if (!b) return;
@@ -1918,7 +1920,8 @@ document.addEventListener('click', async e => {
   let src = stillUrl(h);
   if (chain) try { src = await lastFrame(imgUrl(h.file, h.time)); } catch { return toast('Could not read the last frame of that video', 'bad'); }
   show('create'); setMode(mode); if (mode === 'video') window.Video.wantImage();
-  await window.Inpaint.setImage(src);
+  const was = window.Inpaint.image(); await window.Inpaint.setImage(src);
+  if (chain && window.Inpaint.image() !== was) chainFrom = { time: h.time, img: window.Inpaint.image() };
   $('#initCard').scrollIntoView({ behavior: grow ? 'instant' : 'smooth', block: 'start' });
   if (grow) return window.Inpaint.openExpand(); // inpaint.js: the sides to add
   landed('#initCard', chain ? 'Last frame set as the start image: Generate makes the next clip' : `Start image set: ${MODES[mode]}`);
@@ -2186,6 +2189,7 @@ function drawSel() {
   for (const b of ['#selNone', '#selFav', '#selAlbum', '#selExport', '#selDataset', '#selForget', '#selDelete']) $(b).disabled = !n;
   $('#selFav').innerHTML = icon('heart') + (n && hs.every(h => h.fav) ? 'Unfavorite' : 'Favorite');
   $('#selCmp').disabled = n < 2 || n > 4 || hs.some(isVid); $('#selGrid').disabled = hs.filter(h => !isVid(h)).length < 2;
+  $('#selJoin').hidden = !hs.some(isVid); $('#selJoin').disabled = hs.filter(isVid).length < 2; // join.js
   const nd = hs.filter(canFinish).length; $('#selFinish').textContent = `Finish drafts (${nd})`; $('#selFinish').disabled = !nd;
 }
 function markSel(items = galleryItems()) {
@@ -2408,7 +2412,7 @@ function drawLb() {
   $('#lbMeta').textContent = [modeName(h), whoOf(h).map(charName).join(', '), h.draft && 'Draft', h.upscaled && `upscaled ×${h.upscaled.by} with ${h.upscaled.with}`, h.cutout && 'background removed', h.fixed && `${h.fixed} fixed`, new Date(h.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), `seed ${h.seed}`, h.secs && `made in ${dur(h.secs * 1000)}`,
     isVid(h) ? `${h.w} × ${h.h} · ${h.frames} frames, ${+((h.frames - 1) / h.fps).toFixed(2)} s at ${h.fps} fps`
       : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
-  window.Video?.drawExports(h);
+  window.Video?.drawExports(h); window.Join?.lb(h);
   $('#lbFav').innerHTML = icon('heart') + (h.fav ? 'Favorited' : 'Favorite'); $('#lbFav').classList.toggle('on', !!h.fav);
   $('#lbSave').hidden = !uns; $('#lbAll').classList.toggle('primary', !uns); $('#lbAll').classList.toggle('ghost', uns); $('#lbUnsaved').hidden = !uns && !h.incog; $('#lbVary').hidden = !canVary(h); $('#lbMoreRow').hidden = !canVary(h); $('#lbVaryRow').hidden = $('#lbFixRow').hidden = !canRedo(h); $('#lbFinish').hidden = !canFinish(h); requestAnimationFrame(() => firstLook('lbFinish')); $('#lbUp').hidden = !canUpscale(h); $('#lbOpen').hidden = uns; $('#lbPv').hidden = isVid(h); $('#lbWall').hidden = isVid(h) || !/Windows/.test(navigator.userAgent); upLabel();
   $('#lbUnsaved').textContent = !h.incog ? 'Not saved yet. It disappears when Studio closes.' : uns ? 'Incognito: not saved. Deleted when Studio closes.' : 'Incognito: the file stays in your folder; the gallery forgets it when Studio closes.';

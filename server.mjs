@@ -14,7 +14,7 @@ import { setup as civitaiSetup } from './civitai.mjs';
 import { setup as picsSetup, DATASET_MARK } from './picindex.mjs';
 import { setup as ollamaSetup } from './ollama.mjs';
 import { setup as trainSetup } from './train.mjs';
-import { setup as comfySetup, SAY as COMFY_SAY } from './comfy.mjs';
+import { setup as comfySetup, SAY as COMFY_SAY, probeParse } from './comfy.mjs';
 import { route as danbooru } from './danbooru.mjs';
 import { scan as scanModels, planRename, planDelete, planMerge, renameFiles } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
@@ -465,6 +465,29 @@ export function markClipArgs({ src, stamp, out, box, strip }) {
   return [...HEAD, '-i', src, '-i', stamp, '-filter_complex', `[1:v]scale=${box.tw}:${box.th}:flags=lanczos[wm];[0:v][wm]overlay=x=${box.x}:y=${box.y}:format=auto`,
     '-c:v', 'libx264', '-crf', '16', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', ...(strip ? ['-map_metadata', '-1'] : []), out];
 }
+// Clips joined into one, in one run. clips: [{ file, secs, audio, cut }], secs: its picture's length without what is cut, cut: seconds left out at its
+// start (0, or one frame: a clip made with Continue starts with the frame the one before ends on). Everything goes to w x h (black bars) at fps.
+// fade: neighbors melt into each other for about 0.3 s. song: a sound file under it all, instead of the clips' own sound.
+// Every length is a whole number of frames of the result, and each clip's sound is cut or filled to its picture, so nothing drifts at the joins.
+export function joinArgs({ clips, w, h, fps, fade, song, out, info = '' }) {
+  const n = clips.length, len = clips.map(c => Math.round(c.secs * fps) / fps), over = fade ? Math.max(1, Math.round(0.3 * fps)) / fps : 0, s = v => String(+v.toFixed(5));
+  const total = len.reduce((a, b) => a + b, 0) - over * (n - 1), own = !song && clips.some(c => c.audio), snd = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo';
+  const g = clips.map((c, i) => `[${i}:v]${c.cut ? 'trim=start_frame=1,setpts=PTS-STARTPTS,' : ''}scale=${w}:${h}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${fps},format=yuv420p[v${i}]`);
+  if (own) clips.forEach((c, i) => g.push(c.audio ? `[${i}:a]${c.cut ? `atrim=start=${s(c.cut)},asetpts=PTS-STARTPTS,` : ''}${snd},apad,atrim=duration=${s(len[i])}[a${i}]` : `anullsrc=r=48000:cl=stereo,atrim=duration=${s(len[i])}[a${i}]`));
+  if (!fade) g.push(clips.map((c, i) => `[v${i}]${own ? `[a${i}]` : ''}`).join('') + `concat=n=${n}:v=1:a=${own ? 1 : 0}[v]${own ? '[a]' : ''}`);
+  else for (let i = 1, at = 0; i < n; i++) {
+    at += len[i - 1] - over;
+    g.push(`[${i > 1 ? 'x' + (i - 1) : 'v0'}][v${i}]xfade=transition=fade:duration=${s(over)}:offset=${s(at)}[${i < n - 1 ? 'x' + i : 'v'}]`);
+    if (own) g.push(`[${i > 1 ? 'y' + (i - 1) : 'a0'}][a${i}]acrossfade=d=${s(over)}[${i < n - 1 ? 'y' + i : 'a'}]`);
+  }
+  if (song) g.push(`[${n}:a]${snd},apad,atrim=duration=${s(total)},afade=t=out:st=${s(Math.max(0, total - 1))}:d=1[a]`);
+  return [...HEAD, ...[...clips.map(c => c.file), ...(song ? [song] : [])].flatMap(f => ['-i', f]), '-filter_complex', g.join(';'), '-map', '[v]', ...(own || song ? ['-map', '[a]', '-c:a', 'aac', '-b:a', '192k'] : ['-an']),
+    '-c:v', 'libx264', '-crf', '16', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-map_metadata', '-1', ...(info ? ['-metadata', `description=${info.slice(0, 4000)}`] : []), out];
+}
+// What a clip (or a song) is: probeParse's { w, h, fps, secs, audio } plus frames, its pictures counted (one line per picture on stdout, nothing is
+// decoded). A clip's length is frames / fps: the file's own length can be its sound's.
+export const probeClip = f => new Promise(ok => execFile(FFMPEG, ['-hide_banner', '-nostdin', '-i', f, '-map', '0:v:0?', '-c', 'copy', '-f', 'framecrc', '-'], { windowsHide: true, timeout: 60e3, maxBuffer: 2 ** 26 },
+  (e, out, err) => ok({ ...probeParse(err), frames: String(out).split('\n').filter(l => l.startsWith('0,')).length })));
 let hasFfmpeg;
 const ffmpegOk = () => hasFfmpeg ??= !spawnSync(FFMPEG, ['-version'], { windowsHide: true }).error;
 const NO_FFMPEG = 'ffmpeg was not found. Install it and make sure "ffmpeg" works in a new terminal, then restart Studio.';
@@ -526,12 +549,14 @@ export function cleanDraft(d) {
   const out = Object.fromEntries(Object.entries(d).filter(([k, v]) => /^\w{1,60}$/.test(k) && !['__proto__', 'prompt', 'negative', 'seed'].includes(k) && ok(v)));
   return JSON.stringify(out).length > 20000 ? null : out;
 }
+const afterOk = (t, priv) => typeof t === 'string' && data.history.some(h => h.time === t && h.kind === 'video' && (!h.incog || priv)) ? t : undefined;
 let generating = 0; // Studio jobs running: Forge's settings are not saved meanwhile (they hold the override above)
 let upscaling = 0; // upscales running (no override): with generating, what Stop / Restart / Quit and "Studio was closed" wait for
 const making = () => generating + upscaling + comfy.making(); // a video engine job counts too
 // from: { file, time, what } for Fix face / hands (the page's ADetailer with "Skip img2img" on a gallery picture): a picture that comes
 // back unchanged (nothing found) is dropped, and a new one keeps the source's settings text, prompt and seed (Forge's would say Steps 1).
-async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: want, draft, from }) {
+// after: the time of the clip this one continues (the page's Continue), for Join clips. A normal clip never remembers an incognito one.
+async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: want, draft, from, after }) {
   if (!['img2img', 'inpaint', 'video'].includes(mode)) mode = 'txt2img';
   const src = from ? entryOf(from.file, from.time) : null;
   if (from && (mode !== 'img2img' || !src || src.kind === 'video' || !fs.existsSync(src.file))) throw Object.assign(new Error('not in gallery'), { code: 404 });
@@ -552,7 +577,7 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
     // want: false for a job that keeps its pictures unsaved (a sheet's cells)
     const autoSave = !priv && want !== false && (incog?.settings || data.settings).autoSave !== false;
     const keep = keepIndexes(res.images.length, info, !!payload.script_name), dr = mode === 'txt2img' ? cleanDraft(draft) : null;
-    if (video && keep.length > 1) return [await saveVideo(keep.map(i => res.images[i]), info.infotexts?.[keep[0]] || '', { payload, preset, vmode, autoSave, tmp, priv, seed: info.all_seeds?.[0] ?? info.seed })];
+    if (video && keep.length > 1) return [await saveVideo(keep.map(i => res.images[i]), info.infotexts?.[keep[0]] || '', { payload, preset, vmode, autoSave, tmp, priv, seed: info.all_seeds?.[0] ?? info.seed, after: afterOk(after, priv) })];
     const entries = [];
     fs.mkdirSync(dir, { recursive: true });
     for (const i of keep) {
@@ -688,7 +713,7 @@ function trySave(entry) {
 }
 // One clip: an H.264 mp4 (16 fps) saved like an image, plus its first frame as the poster. The frames aren't kept.
 // If Studio's ffmpeg fails, Forge's own mp4 of the clip (in tmp) is kept instead, so a long generation is never lost.
-async function saveVideo(frames, infotext, { payload, preset, vmode, autoSave, tmp, priv, seed }) {
+async function saveVideo(frames, infotext, { payload, preset, vmode, autoSave, tmp, priv, seed, after }) {
   const date = new Date(), it = parseInfotext(infotext), model = payload.override_settings?.sd_model_checkpoint, dir = priv ? INCOG : UNSAVED;
   seed = it.seed ?? seed;
   fs.mkdirSync(dir, { recursive: true });
@@ -706,7 +731,7 @@ async function saveVideo(frames, infotext, { payload, preset, vmode, autoSave, t
   }
   const png = frames[0].toString('latin1', 1, 4) === 'PNG';
   const entry = addClip({ file, frames: frames.length, fps: 16, date, vmode, preset, seed, model, prompt: infotext ? it.prompt : payload.prompt,
-    negative: infotext ? it.negative : payload.negative_prompt, infotext, ...(png && { w: frames[0].readUInt32BE(16), h: frames[0].readUInt32BE(20) }), priv, autoSave });
+    negative: infotext ? it.negative : payload.negative_prompt, infotext, ...(png && { w: frames[0].readUInt32BE(16), h: frames[0].readUInt32BE(20) }), priv, autoSave, ...(after && { after }) });
   if (error) entry.error = entry.error ? `${error} ${entry.error}` : error;
   return entry;
 }
@@ -781,6 +806,37 @@ async function timelapse(req) {
   try { await ffmpeg(lapseArgs({ fps, out }), [...bufs, ...Array(hold).fill(bufs.at(-1))]); } catch (e) { rm(posterOf(out)); rm(out); throw e; } // a half-written mp4 must not stay in unsaved
   return addClip({ file: out, frames: bufs.length + hold, fps, date, vmode: 'timelapse', preset: src.preset, seed: src.seed, model: src.model, prompt: src.prompt, negative: src.negative,
     infotext: src.infotext, w, h, priv, autoSave: !priv && (incog?.settings || data.settings).autoSave !== false }); // auto-save as in sheet()
+}
+
+// POST /studio/join { files: [{ file, time }], fade, song }: 2 to 20 clips of the gallery as one, in that order (public/join.js). song: the id of a sound
+// file sent to /studio/comfy/upload just before. Made in a tmp- folder, so a failure or a crash leaves nothing; the clips themselves stay as they are.
+let joining = false;
+async function join(req) {
+  const { files, fade, song, priv: asked } = JSON.parse(await readCapped(req, 1e5, 'That is too much at once')), no = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
+  if (!Array.isArray(files) || files.length < 2 || files.length > 20) no('Join 2 to 20 clips at a time');
+  if (!ffmpegOk()) no(NO_FFMPEG, 501);
+  if (joining) no('Studio is already joining clips. Try again in a moment.', 409);
+  const src = files.map(x => entryOf(x?.file, x?.time));
+  src.forEach((h, i) => { if (h?.kind !== 'video' || !fs.existsSync(h.file)) no(`Clip ${i + 1} is no longer on disk`, 404); });
+  const tune = song ? comfy.upFile(song) : null, gone = 'The song is gone: choose it again';
+  if (song && !tune) no(gone);
+  const priv = !!incog || asked === true || src.some(h => h.incog), first = { ...src[0] }, autoSave = !priv && (incog?.settings || data.settings).autoSave !== false; // judged at the start, as generate() does
+  let tmp; joining = true;
+  try {
+    if (tune && !(await probeClip(tune)).audio) no('Studio found no sound in that song file: choose another one');
+    const ps = []; for (const [i, h] of src.entries()) { const p = await probeClip(h.file); if (!p.w || !p.fps || !p.frames) no(`Clip ${i + 1} could not be read`); ps.push(p); }
+    const clips = ps.map((p, i) => { const cut = i > 0 && p.frames > 1 && !!src[i].after && src[i].after === src[i - 1].time ? 1 / p.fps : 0; return { file: src[i].file, secs: p.frames / p.fps - cut, audio: p.audio, cut }; });
+    const w = ps[0].w - ps[0].w % 2, h = ps[0].h - ps[0].h % 2, fps = Math.min(60, Math.max(...ps.map(p => p.fps)));
+    tmp = tmpFor({ incog: priv });
+    const made = path.join(tmp, 'join.mp4');
+    await ffmpeg(joinArgs({ clips, w, h, fps, fade: fade === true && clips.every(c => c.secs >= 1), song: tune, out: made, info: first.infotext }));
+    const o = await probeClip(made), dir = priv ? INCOG : UNSAVED, date = new Date(), file = path.join(dir, `${date.getTime()}-join.mp4`);
+    try { fs.copyFileSync(first.poster, path.join(tmp, 'p.png')); } catch { await ffmpeg([...HEAD, '-i', made, '-frames:v', '1', path.join(tmp, 'p.png')]); } // its poster is gone: made anew
+    fs.renameSync(path.join(tmp, 'p.png'), posterOf(file));
+    try { fs.renameSync(made, file); } catch (e) { rm(posterOf(file)); throw e; }
+    return addClip({ file, frames: o.frames, fps, date, vmode: 'join', preset: first.preset, seed: first.seed, model: first.model, prompt: first.prompt, negative: first.negative,
+      infotext: first.infotext, w, h, priv, autoSave, parts: src.length, ...(o.audio && { sound: true }) });
+  } finally { joining = false; if (tmp) rmTree(tmp); }
 }
 
 // ---------- the user's own watermark (public/mark.js): on copies only (Export…, clip exports, Post to Discord), never on saved originals ----------
@@ -2206,6 +2262,7 @@ export const server = http.createServer(async (req, res) => {
       return send(res, 200, h.saved === false ? saveEntry(h) : h);
     }
     if (url.pathname === '/studio/timelapse' && req.method === 'POST') return send(res, 200, await timelapse(req));
+    if (url.pathname === '/studio/join' && req.method === 'POST') return send(res, 200, await join(req));
     if (url.pathname === '/studio/export' && req.method === 'POST') return send(res, 200, await exportVideo(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/fav' && req.method === 'POST') {
       const { file, time, fav } = JSON.parse(await readBody(req));

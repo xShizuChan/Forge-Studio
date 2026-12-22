@@ -681,6 +681,7 @@
       <button class="ghost sm" id="selCmp" title="2 to 4 pictures, no videos">Compare</button>
       <button class="ghost sm" id="selFinish" title="Makes each picked draft again in full, one job each: same seed and settings, with the Hires fix and ADetailer it left out">Finish drafts</button>
       <button class="ghost sm" id="selGrid" title="Puts the picked pictures into one grid picture and saves it (no videos)">Save as grid</button>
+      <button class="ghost sm" id="selJoin" title="Joins the picked clips into one clip, in the order you set" hidden>Join clips…</button>
       <button class="ghost sm" id="selExport" title="Copy the files into a folder">Export…</button>
       <button class="ghost sm" id="selDataset" title="Copies the pictures into a new folder, each with a text file that says what is in it, for training a LoRA">LoRA dataset…</button>
       <button class="ghost sm" id="selForget" title="The files stay in your folder">Remove from gallery</button>
@@ -1441,6 +1442,19 @@
     <div class="row"><button class="primary" type="button" id="dsGo">Export</button><button class="ghost" type="button" id="dsCancel">Cancel</button></div>
   </div>
 </dialog>
+<!-- Join clips (join.js): the picked clips, their order, a fade and a song -->
+<dialog id="joinDlg" class="sheet small ask" aria-labelledby="joinTitle" data-tint="gallery">
+  <div class="sheetbody">
+    <h2 id="joinTitle">Join clips</h2>
+    <ul class="exlist" id="joinList"></ul>
+    <label class="chk"><input type="checkbox" id="joinFade"> Soft fade between clips</label>
+    <div><span class="lbl">Song (optional)</span>
+      <div class="row tight joinsong"><button class="ghost sm" type="button" id="joinSongPick">Choose a song…</button><input type="file" id="joinSong" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg" hidden><span class="hint" id="joinSongName"></span><button class="mini" type="button" id="joinSongClear" hidden>Remove</button></div>
+      <p class="hint">The song plays under the whole clip and replaces the clips' own sound. It is cut to fit, with a fade at the end.</p></div>
+    <p class="hint" id="joinNote" aria-live="polite"></p>
+    <div class="row"><button class="ghost" type="button" data-close>Cancel</button><button class="primary" type="button" id="joinGo"></button></div>
+  </div>
+</dialog>
 <!-- Export… (app.js selExport): the folder, and the watermark box when a watermark is saved -->
 <dialog id="expDlg" class="sheet small ask" aria-labelledby="expTitle" data-tint="gallery">
   <form method="dialog" class="sheetbody">
@@ -1769,6 +1783,8 @@
         <p class="hint" id="exNote"></p>
         <div class="row"><button class="primary sm" id="exGo">Export</button></div>
         <ul class="exlist" id="exList"></ul>
+        <!-- join.js: this clip and others as one clip -->
+        <div class="row" id="lbJoinRow"><button class="ghost sm" id="lbJoinChain" hidden title="This clip was made with Continue: joins every part into one clip, in order, without the repeated frames"></button><button class="ghost sm" id="lbJoin">Join with other clips…</button></div>
       </div>
       <div class="fieldhead"><span>Prompt</span><button class="mini" id="lbCopy"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
       <p id="lbPrompt" class="block"></p>
@@ -1872,6 +1888,7 @@
 <script type="module" src="cull.js"></script>
 <script type="module" src="explain.js"></script>
 <script type="module" src="lapse.js"></script>
+<script type="module" src="join.js"></script>
 <script type="module" src="lorapick.js"></script>
 <script type="module" src="arrange.js"></script>
 <script type="module" src="danbooru.js"></script>

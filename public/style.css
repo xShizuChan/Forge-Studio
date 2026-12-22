@@ -1009,6 +1009,10 @@ select.netcat:hover, select.netcat:focus { background: rgba(20, 8, 14, .82); box
 .exlist li { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); }
 .exlist li > span { flex: 1; min-width: 150px; }
 .exlist a.mini { text-decoration: none; }
+/* join.js: a clip's first frame in its row; the song's name wraps */
+.exlist img { width: 56px; height: 40px; object-fit: cover; border-radius: 6px; }
+#joinList { margin: 0; } #joinList li > span { min-width: 120px; }
+.ask .joinsong { justify-content: flex-start; } .joinsong .hint { overflow-wrap: anywhere; }
 .lbnav { position: absolute; top: 50%; translate: 0 -50%; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; backdrop-filter: blur(8px); }
 .lbnav:hover { background: rgba(255, 255, 255, .28); }
 .lbnav.prev { left: 12px; } .lbnav.next { right: 12px; }

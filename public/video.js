@@ -194,19 +194,21 @@ function setup() {
     const sel = $('#exSize'), keep = sel.value;
     sel.innerHTML = sizes(h).map(([n, w, hh], i) => `<option value="${i}">${esc(n)}${w ? ` · ${w} × ${hh}` : ` · ${h.w} × ${h.h}`}</option>`).join('');
     sel.value = sel.options[keep] ? keep : store.get('exSize', '0'); if (!sel.value) sel.value = '0';
+    $('#exFps [data-own]')?.remove(); // the clip's own rate, when the list doesn't have it (30 fps from the video engine): nothing is drawn in between
+    if (h.fps && ![...$('#exFps').options].some(o => +o.value === h.fps)) { const o = new Option(`${h.fps} (as it is)`, h.fps); o.dataset.own = ''; $('#exFps').add(o, [...$('#exFps').options].find(x => +x.value > h.fps)); }
     for (const o of $('#exFps').options) o.hidden = o.disabled = exKind === 'gif' && +o.value > 16; // a GIF's frame times are whole hundredths of a second: no 32 or 60
-    $('#exFps').value = store.get('exFps', exKind === 'mp4' ? '16' : '12'); if ($('#exFps').selectedOptions[0]?.disabled || !$('#exFps').value) $('#exFps').value = '12';
+    $('#exFps').value = store.get('exFps', exKind === 'mp4' ? '16' : '12'); if ($('#exFps').selectedOptions[0]?.disabled || !$('#exFps').value) $('#exFps').value = exKind === 'mp4' && $('#exFps [data-own]') ? h.fps : '12';
     $('#exAt').value = store.get('exAt', 'top'); $('#exPing').checked = store.get('exPing') === '1';
     $('#exMarkRow').hidden = !window.Share?.markReady(); $('#exMark').checked = !!D.settings.watermark?.on?.export; // the Settings switch sets the box; this export's answer is the box
     exNote();
-    $('#exList').innerHTML = (h.exports || []).slice().reverse().map(x => `<li><span><b>${esc(x.kind.toUpperCase())}</b> ${x.w} × ${x.h} · ${x.fps} fps${x.fps > 16 ? ' · smooth' : ''}${x.loop ? ' · ping-pong' : ''}${x.marked ? ' · watermark' : ''} · ${mb(x.bytes)}${x.bytes > MB * 1048576 ? ' <span class="no">over 10 MB</span>' : ''}</span>` +
+    $('#exList').innerHTML = (h.exports || []).slice().reverse().map(x => `<li><span><b>${esc(x.kind.toUpperCase())}</b> ${x.w} × ${x.h} · ${x.fps} fps${x.fps > 16 && x.fps !== h.fps ? ' · smooth' : ''}${x.loop ? ' · ping-pong' : ''}${x.marked ? ' · watermark' : ''} · ${mb(x.bytes)}${x.bytes > MB * 1048576 ? ' <span class="no">over 10 MB</span>' : ''}</span>` +
       `<a class="mini" href="${imgUrl(x.file)}" target="_blank" rel="noopener">Open</a><button class="mini" data-exopen="${esc(x.file)}" title="${esc(x.file)}">${icon('folder')}Show in folder</button></li>`).join('');
   }
   function exNote() {
     const h = exOn, s = sizes(h)[+$('#exSize').value] || sizes(h)[0], lim = s[3];
     $('#exNote').textContent = [lim && `Target: ${lim} < ${MB} MB.`, exKind === 'gif' && 'GIFs grow fast: 12 or 8 fps and a smaller size keep them small.',
       exKind === 'webp' && 'Animated WebP: much smaller than GIF, full color; Discord and browsers play it.', exKind === 'mp4' && 'MP4: smallest and sharpest; for messages and posts, not for profile pictures.',
-      +$('#exFps').value > 16 && 'Smooth: Studio draws the frames in between. It takes longer (about a minute for a 5 second clip) and fast motion can smear.',
+      +$('#exFps').value > 16 && +$('#exFps').value !== h.fps && 'Smooth: Studio draws the frames in between. It takes longer (about a minute for a 5 second clip) and fast motion can smear.',
       s[1] && (s[1] / s[2]).toFixed(2) !== (h.w / h.h).toFixed(2) && 'Cropped to this shape.'].filter(Boolean).join(' ');
     $('.excrop').hidden = !s[1] || (s[1] / s[2]).toFixed(2) === (h.w / h.h).toFixed(2);
   }

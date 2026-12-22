@@ -52,17 +52,24 @@ export function cropBox(w, h, at = 0.5) {
   return { x: (w - cw) * at, y: 0, w: cw, h: ch };
 }
 // The model sometimes leaves a strip along a side, white or with a bit of the first picture's background. It ends in a straight line close to
-// that side, where nearly every pixel jumps to the next one (at most 8 % in); a strip in one plain color may be wider (16 %), and about half
-// of the jumps do, for white next to a cloud is none. RGBA pixels → { x, y, w, h }: the picture without its strips
+// that side, where nearly every pixel jumps to the next one (at most 8 % in), or in a soft one (6 %); more such lines further in are paving or a
+// shelf, and stay. A strip in one plain color may be wider (16 %), and about half of the jumps do, for white next to a cloud is none. Or it is a
+// smudge that stands apart: something at the very side, then an empty gap in one color from end to end (10 %). Measured on 47 real pictures.
+// RGBA pixels → { x, y, w, h }: the picture without its strips
 export function trimEdges(px, w, h) {
   const far = (i, j) => Math.max(Math.abs(px[i] - px[j]), Math.abs(px[i + 1] - px[j + 1]), Math.abs(px[i + 2] - px[j + 2]));
   const side = (len, deep, at) => {
     const count = fn => { let n = 0; for (let k = 0; k < len; k++) if (fn(k)) n++; return n / len; };
-    let cut = 0;
+    const jump = (d, by = 2, lim = 26) => count(k => far(at(k, d), at(k, d + by)) > lim), near = (d, e, lim) => count(k => far(at(k, d), at(len >> 1, e)) < lim);
+    let hard = 0, soft = 0, cut = 0;
     for (let d = 0; d < deep * 0.16; d++) {
-      const jump = count(k => far(at(k, d), at(k, d + 2)) > 26), plain = () => count(k => far(at(k, d >> 1), at(len >> 1, d >> 1)) < 12) > 0.9;
-      if (jump > 0.75 && d < deep * 0.08 || jump > 0.45 && plain()) cut = d + 2;
+      const j = jump(d);
+      if (j > 0.75 && d < deep * 0.08 || j > 0.45 && near(d >> 1, d >> 1, 12) > 0.9) hard = d + 2;
+      if (d < deep * 0.06 && jump(d, 10, 20) > 0.97) soft = d + 10;
     }
+    const edge = hard || soft; let more = false; for (let d = edge + 6; edge && d < deep * 0.24; d++) if (jump(d) > 0.6) more = true;
+    if (!more) cut = edge;
+    for (let d = 0, odd = []; d < deep * 0.1; d++) { if (near(d, d, 8) > 0.995 && near(d + 5, d, 8) > 0.995) { if (odd.some(o => near(o, d, 40) < 0.97)) cut = Math.max(cut, d); break; } odd.push(d); }
     return cut;
   };
   const l = side(h, w, (k, d) => (k * w + d) * 4), r = side(h, w, (k, d) => (k * w + w - 1 - d) * 4), t = side(w, h, (k, d) => (d * w + k) * 4), b = side(w, h, (k, d) => ((h - 1 - d) * w + k) * 4);

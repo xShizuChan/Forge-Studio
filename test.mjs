@@ -278,6 +278,9 @@ assert.equal(webp[webp.indexOf('-vf') + 1], 'fps=16'); assert.ok(webp.includes('
 const mp4 = exportArgs({ kind: 'mp4', src: 's.mp4', out: 'o.mp4', w: 851, h: 315, fps: 8, at: 'middle' });
 assert.equal(mp4[mp4.indexOf('-vf') + 1], 'fps=8,scale=850:314:force_original_aspect_ratio=increase:flags=lanczos,crop=850:314:(iw-ow)/2:(ih-oh)/2');   // even sides for H.264
 assert.throws(() => exportArgs({ kind: 'avi', src: 's', out: 'o' }));
+assert.ok(mp4.join(' ').includes('-map 0:v:0 -map 0:a? -c:a copy') && !mp4.includes('-an') && gif.includes('-an') && webp.includes('-an'), 'an MP4 keeps the sound');
+assert.ok(exportArgs({ kind: 'mp4', src: 's', out: 'o', fps: 30, loop: 'pingpong', own: true }).includes('-an'), 'no sound backward');
+const own30 = exportArgs({ kind: 'mp4', src: 's', out: 'o', w: 512, h: 512, fps: 30, own: true }); assert.ok(own30[own30.indexOf('-vf') + 1].startsWith('fps=30,scale='), 'its own rate: nothing drawn in between');
 
 // Model types from safetensors headers: synthetic headers for each of Forge's signatures, then the real model folders
 const hdr = (keys, meta) => ({ ...(meta && { __metadata__: meta }), ...Object.fromEntries(Object.entries(keys).map(([k, shape]) => [k, { dtype: 'BF16', shape, data_offsets: [0, 0] }])) });
@@ -357,6 +360,7 @@ assert.ok(explainError(new Error('Forge 500: {"error":"AttributeError","errors":
 const cut = explainError(new Error('Forge 500: {"error":"RuntimeError","errors":"Something odd \\"here\\" and the rest was cut off at 2000 charac'));
 assert.equal(cut.advice[0], 'Something odd "here" and the rest was cut off at 2000 charac'); // JSON cut in the middle: still readable
 assert.equal(explainError(new Error('Forge 500: {"error":"ValueError","errors":"Could not find checkpoint with name \\"nope.safetensors\\""}')).title, 'Forge can’t find that model');
+assert.equal(explainError(new Error('Forge 500: {"error":"KeyError","detail":"","body":"","errors":"\'anima_do_reference\'"}')).title, 'Your Forge is too old for this');
 assert.equal(explainError(new Error('Forge 500: {"errors":"Could not find upscaler named \\"x\\""}')).title, 'Forge doesn’t know that upscaler');
 assert.equal(explainError(Object.assign(new Error('RuntimeError'), { status: 500, body: { error: 'RuntimeError', errors: 'controlnet model not found' } })).title, 'ControlNet has no model that fits');
 const own = explainError(new Error('Paint over the part to redo first (mask brush or color brush)'));
@@ -1305,7 +1309,7 @@ console.log('ok');
   const ma = markArgs({ src: 'a.png', stamp: 's.png', out: 'o.png', box, alpha: false }), mb = markArgs({ src: 'a.png', stamp: 's.png', out: 'o.png', box, alpha: true });
   assert.ok(at(ma, '-filter_complex').includes('format=auto') && at(ma, '-filter_complex').includes('overlay=x=780:y=1930') && at(ma, '-pix_fmt') === 'rgb24' && at(mb, '-pix_fmt') === 'rgba' && ins(ma) === 2 && at(ma, '-frames:v') === '1' && ma.at(-1) === 'o.png');
   const mc = markClipArgs({ src: 'a.mp4', stamp: 's.png', out: 'o.mp4', box, strip: true });
-  assert.ok(mc.includes('-an') && mc.includes('libx264') && at(mc, '-map_metadata') === '-1' && !markClipArgs({ src: 'a', stamp: 's', out: 'o', box }).includes('-map_metadata'));
+  assert.ok(mc.join(' ').includes('-map 0:a? -c:a copy') && !mc.includes('-an') && mc.includes('libx264') && at(mc, '-map_metadata') === '-1' && !markClipArgs({ src: 'a', stamp: 's', out: 'o', box }).includes('-map_metadata'));
   // where the stamp goes (mark.js)
   assert.deepEqual(markBox(1000, 2000, 400, 100, { size: 5, margin: 2, at: 'br' }), { tw: 200, th: 50, x: 780, y: 1930 });
   assert.deepEqual(markBox(1000, 2000, 400, 100, { size: 5, margin: 2, at: 'tl' }), { tw: 200, th: 50, x: 20, y: 20 });
@@ -2737,6 +2741,10 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   const strip = trimEdges(soft((x, y) => y < 14 || x < 9 ? [255, 255, 255] : null), w, h); assert.ok(strip.x >= 9 && strip.x < 13 && strip.y >= 14 && strip.y < 18 && strip.x + strip.w === w && strip.y + strip.h === h, JSON.stringify(strip));
   assert.deepEqual(trimEdges(soft((x, y) => y < 100 ? [255, 255, 255] : null), w, h), { x: 0, y: 0, w, h }, 'a wide one belongs to the picture');
   assert.ok(trimEdges(soft((x, y) => x >= w - 40 ? [255, 255, 255] : null), w, h).w <= w - 40, 'a wider plain strip goes too'); assert.equal(trimEdges(soft((x, y) => x >= w - 40 ? [y % 200, 255, 255] : null), w, h).w, w, 'but not a wider part with something in it');
+  assert.equal(trimEdges(soft((x, y) => y % 20 < 3 ? [250, 200, 140] : null), w, h).h, h, 'paving has many lines: it stays'); // it once took a girl's feet off
+  const band = trimEdges(soft((x, y) => x < 24 ? [255 - Math.max(0, x - 12) * 13, 255 - Math.max(0, x - 12) * 11, 255 - Math.max(0, x - 12) * 9] : null), w, h); assert.ok(band.x >= 16 && band.x < 34, `a strip that fades into the picture: ${band.x}`);
+  const white = fn => pic((x, y) => fn(x, y) ? [40, 60, 90] : [255, 255, 255]), body = (x, y) => x > w * .4 && x < w * .7 && y > 20, smudge = trimEdges(white((x, y) => body(x, y) || x < 12 && (x * 13 + y * 7) % 5), w, h);
+  assert.ok(smudge.x >= 12 && smudge.x < 16 && smudge.x + smudge.w === w, 'a smudge apart from the picture goes'); assert.equal(trimEdges(white((x, y) => body(x, y) || x < w * .6 && y > h * .8), w, h).x, 0, 'an arm that reaches the side stays');
 
   // the talking avatar: the eyes and the mouth among everything that changed (how much each cell moved: noise, a wide faint part, the spots)
   const cols = 100, rows = 120, moved = (...boxes) => { const d = new Float32Array(cols * rows).fill(0.03); for (const [x0, y0, x1, y1, v] of [[0, 100, 99, 119, 0.28], ...boxes]) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) d[y * cols + x] = v; return d; };

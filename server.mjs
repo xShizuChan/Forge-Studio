@@ -428,17 +428,18 @@ export function lapseFrames(list) {
     return b;
   });
 }
+const SOUND = ['-map', '0:a?', '-c:a', 'copy']; // the clip's own sound as it is, if it has any
 // w x h: scale to cover, then crop (a square pfp from a portrait clip): centered across, and at the top, middle or
 // bottom (at: top keeps a character's face). 0 x 0 keeps the clip's size.
 // fps over 16: Studio draws the frames in between (minterpolate, after the size step: less work). loop 'pingpong': forward, then
 // backward, so the loop has no jump. mark { stamp, tw, th, x, y }: the user's watermark laid over the result (a second input).
-// A plain call (no loop, 16 fps or less, no mark) gives the same arguments as always.
-export function exportArgs({ kind, src, out, w = 0, h = 0, fps = 16, at = 'top', loop = '', mark }) {
+// own: fps is the clip's own rate, so nothing is drawn in between. An MP4 keeps the clip's sound, except backward (ping-pong).
+export function exportArgs({ kind, src, out, w = 0, h = 0, fps = 16, at = 'top', loop = '', mark, own }) {
   if (kind === 'mp4') { w -= w % 2; h -= h % 2; } // H.264 4:2:0 needs even sides
   const y = { top: '0', middle: '(ih-oh)/2', bottom: 'ih-oh' }[at] || '0';
   const fit = w && h ? `scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${w}:${h}:(iw-ow)/2:${y}` : '';
-  const rate = fps > 16 ? `minterpolate=fps=${fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir` : `fps=${fps}`;
-  const vf = (fps > 16 ? [fit, rate] : [rate, fit]).filter(Boolean).join(',');
+  const smooth = fps > 16 && !own, rate = smooth ? `minterpolate=fps=${fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir` : `fps=${fps}`;
+  const vf = (smooth ? [fit, rate] : [rate, fit]).filter(Boolean).join(',');
   const complex = loop === 'pingpong' || !!mark; // a loop or a mark needs a filter graph; the plain case keeps -vf
   // ponytail: the first frame shows twice where the loop restarts; trim it if anyone notices
   let g = (loop === 'pingpong' ? '[0:v]split[f][b];[b]reverse,trim=start_frame=1,setpts=PTS-STARTPTS[r];[f][r]concat=n=2:v=1:a=0,' : '[0:v]') + vf;
@@ -449,7 +450,7 @@ export function exportArgs({ kind, src, out, w = 0, h = 0, fps = 16, at = 'top',
     mp4: [...(complex ? ['-filter_complex', g] : ['-vf', vf]), '-c:v', 'libx264', '-crf', '18', '-preset', 'medium', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'],
   }[kind];
   if (!tail) throw new Error('Unknown export: ' + kind);
-  return [...HEAD, '-i', src, ...(mark ? ['-i', mark.stamp] : []), ...tail, '-an', out];
+  return [...HEAD, '-i', src, ...(mark ? ['-i', mark.stamp] : []), ...tail, ...(kind === 'mp4' && !loop ? [...(complex ? [] : ['-map', '0:v:0']), ...SOUND] : ['-an']), out];
 }
 // The watermark on a still picture: overlay's format=auto and a fixed pixel format leave every pixel outside the mark as it was
 // (without format=auto the whole picture goes through YUV and changes). alpha: keep a see-through background (a cutout).
@@ -460,10 +461,10 @@ export function markArgs({ src, stamp, out, box, alpha, as = 'png' }) {
   return [...HEAD, '-i', src, '-i', stamp, '-filter_complex', `[1:v]scale=${box.tw}:${box.th}:flags=lanczos[wm];[0:v][wm]overlay=x=${box.x}:y=${box.y}:format=auto`,
     '-frames:v', '1', ...enc, out];
 }
-// The watermark on a whole clip (a copy for Export… or a post): re-encoded as the clips are, no sound.
+// The watermark on a whole clip (a copy for Export… or a post): re-encoded as the clips are, its sound as it is.
 export function markClipArgs({ src, stamp, out, box, strip }) {
   return [...HEAD, '-i', src, '-i', stamp, '-filter_complex', `[1:v]scale=${box.tw}:${box.th}:flags=lanczos[wm];[0:v][wm]overlay=x=${box.x}:y=${box.y}:format=auto`,
-    '-c:v', 'libx264', '-crf', '16', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', ...(strip ? ['-map_metadata', '-1'] : []), out];
+    '-c:v', 'libx264', '-crf', '16', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', ...SOUND, ...(strip ? ['-map_metadata', '-1'] : []), out];
 }
 // Clips joined into one, in one run. clips: [{ file, secs, audio, cut }], secs: its picture's length without what is cut, cut: seconds left out at its
 // start (0, or one frame: a clip made with Continue starts with the frame the one before ends on). Everything goes to w x h (black bars) at fps.
@@ -809,13 +810,13 @@ function ensureGuard() {
   return guarded ||= guardForgeDirs(forge, data.settings, true).then(r => { if (r.learned) { keep('forgeOutdirs', data.settings.forgeOutdirs); saveData(); } return r; }, e => { guarded = null; throw e; });
 }
 // Export a clip as GIF / animated WebP / MP4, next to it. Listed on the clip's gallery entry (entry.exports).
-// fps 32 and 60 are "smooth" (Studio draws the frames in between); loop: '' or 'pingpong'; mark: true / false from the Add my watermark box.
+// fps: one of FPS, or the clip's own. 32 and 60 are "smooth" (Studio draws the frames in between); loop: '' or 'pingpong'; mark: true / false from the Add my watermark box.
 const FPS = [8, 12, 16, 32, 60];
 async function exportVideo({ file, time, kind, w = 0, h = 0, fps = 16, at, loop = '', mark }) {
   const en = entryOf(file, time);
   if (en?.kind !== 'video') throw Object.assign(new Error('not in gallery'), { code: 404 });
   const side = v => v === 0 || (Number.isInteger(v) && v >= 16 && v <= 4096);
-  if (!['gif', 'webp', 'mp4'].includes(kind) || !FPS.includes(fps) || !['', 'pingpong'].includes(loop) || !side(w) || !side(h) || !w !== !h) throw Object.assign(new Error('bad export settings'), { code: 400 });
+  if (!['gif', 'webp', 'mp4'].includes(kind) || !(FPS.includes(fps) || fps === en.fps) || !['', 'pingpong'].includes(loop) || !side(w) || !side(h) || !w !== !h) throw Object.assign(new Error('bad export settings'), { code: 400 });
   if (kind === 'gif' && fps > 16) throw Object.assign(new Error('A GIF can’t go above 16 frames per second: pick WebP or MP4'), { code: 400 });
   if (!ffmpegOk()) throw new Error(NO_FFMPEG);
   const m = wantMark(typeof mark === 'boolean' ? mark : undefined), ow = (w || en.w) - (kind === 'mp4' ? (w || en.w) % 2 : 0), oh = (h || en.h) - (kind === 'mp4' ? (h || en.h) % 2 : 0);
@@ -823,7 +824,7 @@ async function exportVideo({ file, time, kind, w = 0, h = 0, fps = 16, at, loop 
   const { dir, name } = path.parse(file);
   const out = pickFilename(dir, [name, w && `${w}x${h}`, `${fps}fps`, loop].filter(Boolean).join(' '), 'Number Suffix', fs.existsSync, '.' + kind);
   if (kind === 'mp4' && !w && fps === en.fps && !loop && !m) fs.copyFileSync(file, out, fs.constants.COPYFILE_EXCL); // a plain copy: nothing to change
-  else await ffmpeg(exportArgs({ kind, src: file, out, w, h, fps, at, loop, mark: m && { stamp: m.file, ...markBox(ow, oh, m.sw, m.sh, m.spec) } }));
+  else await ffmpeg(exportArgs({ kind, src: file, out, w, h, fps, at, loop, own: fps === en.fps, mark: m && { stamp: m.file, ...markBox(ow, oh, m.sw, m.sh, m.spec) } }));
   en.exports = [...(en.exports || []), { file: out, kind, w: w || en.w, h: h || en.h, fps, ...(loop && { loop }), ...(m && { marked: true }), bytes: fs.statSync(out).size, time: new Date().toISOString() }];
   saveData();
   return en;

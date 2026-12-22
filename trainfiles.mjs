@@ -14,8 +14,8 @@ const HF = 'https://huggingface.co/', DETURBO = HF + 'ostris/Z-Image-De-Turbo/re
 // low: [GB, preset] another preset for cards with less than that. from: a file's own address when it is in another repository.
 // convert: the model is one file in its maker's own names, which OneTrainer cannot read: copied with diffusers' names for each run.
 export const KINDS = {
-  xl: { label: 'SDXL family', gb: 12, preset: 'training_presets/SDXL/#sdxl 1.0 LoRA.json', rates: [5e-5, 1e-4, 3e-4] },
-  sd: { label: 'SD 1.5', gb: 8, preset: 'training_presets/SD1.5/#sd 1.5 LoRA.json', rates: [5e-5, 1e-4, 3e-4] },
+  xl: { label: 'SDXL family', gb: 12, preset: 'training_presets/SDXL/#sdxl 1.0 LoRA.json', rates: [1e-4, 3e-4, 5e-4] },
+  sd: { label: 'SD 1.5', gb: 8, preset: 'training_presets/SD1.5/#sd 1.5 LoRA.json', rates: [1e-4, 3e-4, 5e-4] },
   anima: { label: 'Anima', gb: 8, preset: 'training_presets/Anima/#anima LoRA.json', rates: [1.5e-5, 3e-5, 1e-4], res: [[16, 1024], [12, 768], [0, 512]],
     official: 'Anima Base 1.0 (the official one)', license: HF + 'circlestone-labs/Anima', main: 'transformer/diffusion_pytorch_model.safetensors',
     from: HF + 'circlestone-labs/Anima-Base-v1.0-Diffusers/resolve/073c3a9db359c31ad0e8aa268d15775473c2176c/', files: [

@@ -824,6 +824,7 @@
         <label class="lbl" for="trRank">Size of the LoRA</label><select id="trRank"><option value="8">Small (rank 8)</option><option value="16" selected>Medium (rank 16)</option><option value="32">Large (rank 32)</option></select>
         <label class="lbl" for="trLr">Learning speed</label><select id="trLr"><option value="0">Careful</option><option value="1" selected>Standard</option><option value="2">Fast</option></select>
         <label class="lbl" for="trRep">Repeats per picture</label><input type="number" id="trRep" min="1" max="50" value="4">
+        <p class="hint">Studio fills this in from the number of pictures: a small set has to be repeated more often.</p>
         <p class="hint" id="trSum"></p>
         <p class="trtime" id="trTime"></p>
         <label class="chk"><input type="checkbox" id="trKeep"> Keep every version</label>
@@ -1608,7 +1609,7 @@
   <div class="sheetbody">
     <p class="hint" id="opWhat">An Anima checkpoint draws your character again in 16 poses, places and clothes. You throw out the ones that came out wrong and train a LoRA on the rest.</p>
     <div class="trbox" id="opNeed" hidden><p>This needs an Anima checkpoint, and none is in Forge’s folder.</p><div class="row"><button class="primary sm" type="button" id="opGet">Open CivitAI</button></div></div>
-    <div class="row tight"><button class="ghost sm" type="button" id="opShown">Use the picture in Create</button></div>
+    <div class="row tight"><button class="ghost sm" type="button" id="opShown">Use the picture in Create</button><button class="ghost sm" type="button" id="opLast" hidden>Back to the last views</button></div>
     <label class="drop pidrop" id="opDrop" title="Choose or drop a picture"><input type="file" id="opFile" accept="image/*" hidden><span><svg class="i"><use href="#i-image"/></svg><b>Drop, paste (Ctrl+V) or choose a picture</b>One character, seen from the front, face clearly visible. Only use pictures you have the right to use.</span></label>
     <div id="opHave" hidden>
       <div class="ophave">

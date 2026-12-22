@@ -1252,6 +1252,8 @@ button.chip:hover { border-color: var(--accent); background: var(--soft); }
 .cvused { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .cvused li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .cvused li > b { overflow-wrap: anywhere; }
+#piMissing .cvused { gap: 14px; }
+#piMissing .cvused li > .hint { flex-basis: 100%; } /* name, what it is, buttons: a line each, so no button wraps alone */
 .cvbar { height: 5px; border-radius: 99px; background: var(--field); overflow: hidden; margin: 4px 0; }
 .cvbar i { display: block; height: 100%; background: var(--busy); transition: width .5s ease; }
 .cvjob.done .cvbar i { background: var(--ok); }

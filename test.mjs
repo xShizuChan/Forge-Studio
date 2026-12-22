@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
+import { mayReplace, recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES, tidyAlpha } from './public/emote.js';
@@ -28,7 +28,7 @@ import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords, firstSettings
 import { notesFrom, creatorOf } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
 import { explainError } from './public/errors.js';
-import { editLoras, editSize, changedCells, likeness, fitParts, editIdeas, editAvoid } from './public/edit.js';
+import { editLoras, editSize, changedCells, likeness, fitParts, editIdeas, editAvoid, whose, beyond } from './public/edit.js';
 import { eyesOf, mouthOf, spotMask } from './public/avatar.js';
 import { VIEWS, whoLooks, viewPrompt, lookTags, cropBox, trimEdges, W as VIEW_W, H as VIEW_H } from './public/onepic.js';
 import * as FL from './public/arrange.js';
@@ -55,7 +55,7 @@ import { helperDefault, VISION } from './ollama.mjs';
 import crypto from 'node:crypto';
 import { KINDS, filesOf, trainRes, isSmall, isKlein9, fluxWhy, kreaNames, presetOf, prepareFlux, blocksOf, renamed, prepare } from './trainfiles.mjs';
 import { trainerProblem, trainConfig, trainConcepts, trainProgress, trainSteps, loraNameTaken, setup as trainSetup } from './train.mjs';
-import { trainProgressText, trainGpuWhy, TRAIN_GB, KIND_NAMES, trainLeft, aboutTime, guessText } from './public/train.js';
+import { trainProgressText, trainGpuWhy, TRAIN_GB, KIND_NAMES, trainLeft, aboutTime, guessText, repeatsFor } from './public/train.js';
 import { placeNote, TOURS } from './public/tour.js';
 
 const t = { date: new Date(2026, 10, 29, 9, 5, 7), seed: 42, preset: 'Maple – Krea real', model: 'MyModel.safetensors' };
@@ -67,6 +67,11 @@ const taken = new Set(['D/x.png', 'D/x-1.png'].map(p => p.replace('/', process.p
 const ex = p => taken.has(p);
 assert.match(pickFilename('D', 'x', 'Number Suffix', ex), /x-2\.png$/);
 assert.match(pickFilename('D', 'x', 'Override', ex), /x\.png$/);
+{ // Override: a picture may replace an older one of its name, but never a copy its source, nor the source its copy (a joined clip has the first clip's seed)
+  const old = { file: 'D:\\p\\1.png' }, copy = { file: 'D:\\p\\2.png', edited: ['x'] }, clip = { file: 'D:\\p\\3.mp4', kind: 'video' }, h = [old, copy, clip];
+  assert.equal(mayReplace({ file: 'n' }, 'D:\\p\\1.png', h), true); assert.equal(mayReplace({ file: 'n' }, 'd:\\P\\2.png', h), false); assert.equal(mayReplace({ file: 'n' }, 'D:\\p\\9.png', h), true); assert.equal(mayReplace(copy, 'D:\\p\\2.png', h), false);
+  for (const o of [{ fixed: 'face' }, { upscaled: 2 }, { cutout: true }, { edited: ['x'] }, { view: 'from the side' }, { vmode: 'join' }]) assert.equal(mayReplace({ file: 'n', ...o }, 'D:\\p\\3.mp4', h), false, JSON.stringify(o));
+}
 assert.match(pickFilename('D', 'y', 'Number Suffix', ex), /y\.png$/);
 // a video's name must be free for its poster and exports too: x.mp4 is free, but x.poster.png / x-1 12fps.gif are taken
 const vids = new Set(['D/x.poster.png', 'D/x-1 12fps.gif'].map(p => path.join(...p.split('/'))));
@@ -1735,7 +1740,7 @@ assert.equal(KINDS.xl.preset, 'training_presets/SDXL/#sdxl 1.0 LoRA.json');
   assert.equal(cfg.workspace_dir, path.join('C:\\S\\train\\mika', 'workspace')); assert.equal(cfg.cache_dir, path.join('C:\\S\\train\\mika', 'cache'));
   assert.deepEqual(Object.keys(cfg).sort(), ['base_model_name', 'cache_dir', 'concept_file_name', 'epochs', 'learning_rate', 'lora_alpha', 'lora_rank', 'output_model_destination', 'samples', 'tensorboard', 'workspace_dir']);
   assert.deepEqual(trainConcepts({ name: 'mika', path: 'D:\\ds', repeats: 4 }), [{ name: 'mika', path: 'D:\\ds', enabled: true, include_subdirectories: false, balancing: 4, balancing_strategy: 'REPEATS', text: { prompt_source: 'sample' } }]);
-  assert.equal(trainSteps(24, 4, 10, 2), 480); assert.equal(trainSteps(5, 1, 1, 4), 2); assert.equal(trainSteps(10, 1, 3, 0), 30);
+  assert.deepEqual([5, 16, 45, 75, 200, 0].map(n => repeatsFor(n)), [20, 19, 7, 4, 4, 20]); assert.deepEqual([repeatsFor(16, 2), repeatsFor(45, 2)], [10, 4]); assert.equal(trainSteps(24, 4, 10, 2), 480); assert.equal(trainSteps(5, 1, 1, 4), 2); assert.equal(trainSteps(10, 1, 3, 0), 30);
   assert.equal(trainProgressText({ epoch: 2, epochs: 10, step: 45, steps: 100, loss: 0.1234 }), 'Epoch 3 of 10 · step 45 of 100 · loss 0.12');
   assert.equal(trainProgressText({ epoch: 10, epochs: 10 }), 'Epoch 10 of 10'); assert.match(trainProgressText({}), /^Starting OneTrainer/);
   const has = set => f => set.has(f.toLowerCase());
@@ -2104,6 +2109,11 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     for (let e = 1; e <= 2; e++) { for (let i = 1; i <= 10; i++) noteProgress(me, { step: i, steps: 10 }, now += 2000); noteProgress(me, { epoch: e, epochs: 2 }, now); if (e === 1) { noteProgress(me, { step: 0, steps: 10 }, now); assert.equal(me.n, 10); } }
     assert.equal(learned({ ...me, t0: 0 }).step, 2); assert.equal(learned({ ...me, t0: -50e3 }).start, 50); assert.equal(learned({ t0: 0, at: 1000e3, from: 400, last: 1080e3, n: 440, warm: [180e3, 40] }).start, 100); assert.equal(me.total, 20); assert.equal(me.n, 20); assert.equal((me.last - me.at) / 1000 / (me.n - me.from), 2);
   }
+  { // OneTrainer writes every step twice (the new loss, then the new count): 40 steps are measured, not 20, or the speed is never kept
+    const me = { epoch: 0, epochs: 0, step: 0, steps: 0, at: 0, from: 0, total: 99 }; let now = 0; noteProgress(me, { epoch: 0, epochs: 1 }, now);
+    for (let i = 1; i <= 60; i++) { noteProgress(me, { step: i - 1, steps: 60, loss: .1 }, now += 1990); noteProgress(me, { step: i, steps: 60, loss: .1 }, now += 10); }
+    assert.equal(me.n - me.from, 40); assert.equal(learned({ ...me, t0: 0 }).step, 2);
+  }
   const P = { step: 1, start: 60 };
   assert.equal(trainLeft({ t0: 0, total: 100, pace: P, now: 60e3 }), 110); // nothing measured yet: the estimate runs down
   assert.equal(trainLeft({ t0: 0, at: 100e3, from: 3, last: 200e3, n: 53, total: 103, pace: P, now: 200e3 }), 110); // measured: 2 s a step
@@ -2222,8 +2232,8 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.ok(!('save_every' in trainConfig(c0)) && !('save_every' in trainConfig({ ...c0, versions: null }))); assert.deepEqual([c1.save_every, c1.save_every_unit, c1.save_skip_first], [2, 'EPOCH', 4]);
   assert.equal(epochsText([4, 6, 8]), '4, 6 and 8 epochs'); assert.equal(epochsText([1]), '1 epoch');
   const cells = versionCells([{ epoch: 4, lora: 'mika-e04' }, { epoch: 10, lora: 'mika' }], versionPrompts('mika', false));
-  assert.deepEqual(cells.map(c => c.seed), [1111, 1111, 2222, 2222, 3333, 3333]); assert.equal(cells[1].prompt, '<lora:mika:1>, mika'); assert.equal(cells[4].prompt, '<lora:mika-e04:1>, mika, red raincoat, city street at night, rain'); assert.equal(cells[0].cap, 'after 4 epochs · trigger word alone');
-  assert.match(versionPrompts('mika', true)[1].text, /^mika sitting and smiling/); assert.equal(versionPrompts('', false)[0].text, '1girl');
+  assert.deepEqual(cells.map(c => c.seed), [1111, 1111, 2222, 2222, 3333, 3333]); assert.equal(cells[1].prompt, '<lora:mika:1>, mika, masterpiece, best quality'); assert.equal(cells[4].prompt, '<lora:mika-e04:1>, mika, red raincoat, city street at night, rain, masterpiece, best quality'); assert.equal(cells[0].cap, 'after 4 epochs · trigger word alone');
+  assert.match(versionPrompts('mika', true)[1].text, /^mika sitting and smiling/); assert.ok(versionPrompts('mika', true).every(p => !/quality/.test(p.text))); assert.equal(versionPrompts('', false)[0].text, '1girl, masterpiece, best quality');
 
   // the files: a stand-in Forge folder and trainings that ended, were cut off, or were left by a Studio that closed
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-e-')), D = path.join(T, 'forge', 'models', 'Lora'), root = path.join(T, 'studio'); fs.mkdirSync(D, { recursive: true });
@@ -2257,10 +2267,18 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
       assert.deepEqual(held.splice(0), [true, false, true, false]); await assert.rejects(post({ op: 'pick', id, epoch: 4 }), e => e.code === 404);
     }
     { // keep every version: names change, nothing goes; the final one; keep them all
-      bin = []; let id = made('kira', { '0-save-1-4': st('four'), '1-save-2-6': st('six') }, st('ten')); tr.tidy();
+      bin = []; let id = made('kira', { '0-save-1-4': st('four'), '1-save-2-6': st('six') }, st('ten')); const save = path.join(root, 'train', id, 'workspace', 'save'), hour = new Date(Date.now() - 36e5);
+      for (const f of fs.readdirSync(save)) fs.utimesSync(path.join(save, f), hour, hour); tr.tidy();
       let r = await post({ op: 'pick', id, epoch: 6, keep: true }); assert.deepEqual(['kira', 'kira-e04', 'kira-e10'].map(n => markOf(n + '.safetensors')), ['six', 'four', 'ten']); assert.deepEqual(bin, []); assert.deepEqual(r.versions, []);
+      assert.deepEqual(['kira', 'kira-e04'].map(n => Date.now() - fs.statSync(path.join(D, n + '.safetensors')).mtimeMs < 6e4), [true, false], 'the picked one is new: Forge works out its fingerprint again');
       id = made('rin', { '0-save-1-4': st('four') }, st('ten')); tr.tidy(); await post({ op: 'pick', id, epoch: 10, keep: false }); assert.equal(markOf('rin.safetensors'), 'ten'); assert.deepEqual(bin, ['rin-e04.safetensors', 'rin-e04.json']);
       id = made('yui', { '0-save-1-4': st('four') }); tr.tidy(); assert.equal((await get()).versions[0].main, 0); r = await post({ op: 'versionsdone', id }); assert.deepEqual(r.versions, []); assert.equal(markOf('yui-e04.safetensors'), 'four');
+    }
+    { // something that can't be read just now (another program has it, or a record cut off by a power cut): the versions stay for the next start
+      const id = made('sora', { '0-save-1-4': st('four') }, st('ten')), home = path.join(root, 'train', id), notes = path.join(home, 'versions.json'), was = fs.readFileSync(notes); fs.writeFileSync(notes, '');
+      tr.tidy(); assert.equal(fs.readdirSync(path.join(home, 'workspace', 'save')).length, 1); assert.ok(fs.existsSync(path.join(home, 'out', 'sora.safetensors'))); fs.writeFileSync(notes, was);
+      const odd = path.join(home, 'workspace', 'save', '2026-01-01_00-00-01-save-2-6-0.safetensors'); fs.mkdirSync(odd); tr.tidy(); assert.ok(fs.existsSync(odd), 'a version that does not open keeps the folder'); assert.equal(markOf('sora-e04.safetensors'), 'four');
+      fs.rmdirSync(odd); tr.tidy(); assert.ok(!fs.existsSync(path.join(home, 'workspace'))); await post({ op: 'versionsdone', id });
     }
     { // a file the user replaced is not ours any more: never moved, never thrown away. A name taken meanwhile: everything stays
       bin = []; const id = made('aoi', { '0-save-1-4': st('four'), '1-save-2-6': st('six') }, st('ten')); tr.tidy(); fs.writeFileSync(path.join(D, 'aoi-e04.safetensors'), 'a file of the user’s'); fs.writeFileSync(path.join(D, 'aoi-e10.safetensors'), 'one more');
@@ -2652,6 +2670,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.deepEqual(used({ models: ['sub\\illu.safetensors [0123abcd]', 'Use same checkpoint', '', undefined], prompts: ['1girl, <lora:mika test:0.8>'], modules: ['C:\\x\\VAE\\ae.safetensors', 'qwen', 'Use same choices'] }),
       ['lora/sub/mika test.safetensors', 'stable-diffusion/sub/illu.safetensors', 'text_encoder/qwen.safetensors', 'vae/ae.safetensors']);
     assert.deepEqual(used({ models: ['illu.safetensors'] }), ['stable-diffusion/sub/illu.safetensors'], 'without its sub-folder');
+    assert.deepEqual(used({ models: ['illu', 'lu', 'anima v2'] }), ['stable-diffusion/sub/illu.safetensors'], 'an imported picture names it without its ending');
     assert.deepEqual(used({ models: ['gone.safetensors'], prompts: ['<lora:gone:1>'], modules: ['gone'] }), []);
 
     const at = d => new Date(Date.UTC(2026, 0, d)).toISOString(), t = d => Date.UTC(2026, 0, d);
@@ -2718,6 +2737,13 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   const w = 320, h = 320, pic = (fn = () => null) => { const d = new Uint8Array(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4, c = fn(x, y) || [(x >> 5) % 2 ? 180 : 90, (y >> 4) % 2 ? 160 : 100, 120]; d.set([...c, 255], i); } return d; };
   const base = pic(), at = (m, x, y) => m.mask[(y >> 3) * m.cols + (x >> 3)] > 0, patch = pic((x, y) => x >= 96 && x < 160 && y >= 160 && y < 224 ? [250, 20, 40] : null);
   assert.equal(changedCells(base, base, w, h).share, 0, 'the same picture: nothing changed');
+  { // a see-through picture: what a change adds beyond its outline stays, the gray it was made on does not
+    const S = 20, see = fn => Uint8ClampedArray.from({ length: S * S * 4 }, (_, i) => fn((i >> 2) % S, Math.floor((i >> 2) / S))[i % 4]), body = (x, y) => x > 4 && x < 15;
+    const was = see((x, y) => [90, 60, 50, !body(x, y) || y < 9 ? 0 : y === 9 ? 128 : 255]), ear = (x, y) => x > 6 && x < 11 && y > 3 && y < 10;
+    const cat = see((x, y) => ear(x, y) ? [30, 30, 40, 255] : [200, 200, 203, 255]), a = (x, y) => cat[(y * S + x) * 4 + 3];
+    assert.equal(beyond(was, cat, S, S), true); assert.equal(a(8, 6), 255, 'the ear'); assert.equal(a(2, 2), 0, 'the gray'); assert.equal(a(8, 12), 0, 'inside: painted in place'); assert.equal(a(8, 9), 255, 'no seam under the ear'); assert.equal(a(13, 9), 0, 'the soft edge elsewhere');
+    assert.equal(beyond(was, see(() => [200, 200, 200, 255]), S, S), false, 'nothing beyond it'); assert.equal(beyond(see(() => [1, 2, 3, 255]), see(() => [9, 9, 9, 255]), S, S), false, 'not see-through');
+  }
   const m = changedCells(base, patch, w, h); assert.ok(at(m, 128, 190) && !at(m, 20, 20) && !at(m, 300, 190), 'only the patch'); assert.ok(m.share > 0.04 && m.share < 0.12, String(m.share));
   const warm = patch.map((v, i) => i % 4 === 0 ? Math.min(255, v + 10) : v), m2 = changedCells(base, warm, w, h);
   assert.ok(at(m2, 128, 190) && !at(m2, 20, 20) && Math.round(m2.shift[0]) === 10 && Math.round(m2.shift[2]) === 0, 'a checkpoint that draws everything redder: measured, not counted');
@@ -2725,6 +2751,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.ok(likeness(base, base, w, h) > 0.99 && likeness(base, warm, w, h) > 0.6, 'still the same picture'); let r = 7; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647, blob = Array.from({ length: 400 }, () => rnd() * 255);
   assert.ok(likeness(base, pic((x, y) => Array(3).fill(blob[Math.floor((y + 5) / 23) * 20 + Math.floor((x + 9) / 27)])), w, h) < 0.35, 'another picture');
   assert.ok(editIdeas('1boy, black hair').every(t => !/\bher\b|\bshe\b/i.test(t)) && editIdeas('1girl, 1boy').some(t => /\bher\b/.test(t)) && editIdeas().length === 6);
+  assert.deepEqual(['1girl, solo', '1boy, black hair', 'a young man in a coat', '1boy, 1girl, hug', 'a woman and a man', '', undefined, 'mannequin, boyish'].map(whose), ['her', 'his', 'his', 'her', 'her', 'her', 'her', 'her']); // both, or nobody named: her
   assert.ok(/speech bubble, text/.test(editAvoid('close her eyes')) && !/speech bubble/.test(editAvoid('add a speech bubble that says hi')));
 
   const who = whoLooks('masterpiece, best quality, <lora:Mika:0.8>, 1girl, solo, (long silver hair:1.2), bob cut, red eyes, hair ribbon, black dress, white collar, smile, from side, city street, looking at viewer, closed eyes');

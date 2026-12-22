@@ -246,6 +246,7 @@ function remember() { // every change goes through here (undo.js)
 // Presets hold everything except the Image to image / Inpaint / Video fields (i2i…, ip…, v…): loading a preset to change
 // the model must not reset the inpaint or video settings you are working with.
 const noMode = f => Object.fromEntries(Object.entries(f).filter(([k]) => !/^(i2i|ip|v)[A-Z]/.test(k)));
+const cleanForm = () => noMode(BASE); // for a job of its own kind (a change in words, a training view): nothing that is switched on in Create goes along, like a refiner
 
 // One line per settings section, shown in its header while it is collapsed. Optional: sections without an entry show nothing.
 const SECTION_SUMMARY = {
@@ -1861,7 +1862,7 @@ async function checkBroken(en, job) {
   const boot = `${forgeInfo.state} ${forgeInfo.since}`;
   if (!window.Corrupt || brokenFor === boot) return;
   try {
-    const img = new Image(); img.src = stillUrl(en); await img.decode();
+    const img = new Image(); img.src = stillUrl(en); await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; }); // not decode(): in a hidden tab it can wait until you look at it, and the queue with it
     const W = img.naturalWidth, H = img.naturalHeight, c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
     c.width = W; c.height = H; x.drawImage(img, 0, 0);
     const s = window.Corrupt.shrink(x.getImageData(0, 0, W, H).data, W, H);
@@ -3169,7 +3170,7 @@ $$('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 $$('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d && d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close(); }));
 
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); return generate(); }
+  if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); return e.target.closest('dialog') && e.target.matches('input, textarea, select') ? undefined : generate(); } // not from a box in a window, which has its own button
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); return window.CmdK?.open(); } // the command bar (cmdk.js), also while typing
   if (e.key === 'Enter' && e.target.matches('.list li, .grid figure')) return e.target.click();
   if (e.key === 'Escape' && document.documentElement.dataset.drawer && !$('dialog[open]') && !$('[popover]:not(#toasts):popover-open')) return setDrawer('');

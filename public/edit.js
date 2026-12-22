@@ -51,6 +51,22 @@ export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least
   const out = dilate(mask, cols, rows, grow);
   return { cols, rows, mask: out, d, share: out.reduce((t, v) => t + (v ? 1 : 0), 0) / (n || 1), shift: shift.map(v => v * 255) };
 }
+// A see-through picture is changed on a plain gray (a checkpoint knows no see-through), and what the change put beyond its outline is kept:
+// whatever is not that gray. was: the picture, part: the changed part (RGBA pixels, both w × h; part is worked on). Inside the outline
+// nothing is left in it (that part is painted in place). → was anything beyond the outline added?
+export const GROUND = 200;
+export function beyond(was, part, w, h) {
+  const off = i => Math.max(Math.abs(part[i] - GROUND), Math.abs(part[i + 1] - GROUND), Math.abs(part[i + 2] - GROUND)), new_ = i => was[i + 3] === 0 && part[i + 3] > 0 && off(i) > 40; let any = false;
+  const keep = new Uint8Array(w * h);
+  for (let y = 0, n = 0; y < h; y++) for (let x = 0; x < w; x++, n++) {
+    const i = n * 4, a = was[i + 3]; if (!part[i + 3] || a === 255) continue;
+    if (!a) keep[n] = Math.min(part[i + 3], Math.max(0, off(i) - 12) * 8);
+    else if ([[-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h && new_(i + (dy * w + dx) * 4))) keep[n] = part[i + 3]; // the old soft edge, now in the middle of something: no seam
+    if (keep[n]) any = true;
+  }
+  for (let n = 0; n < keep.length; n++) part[n * 4 + 3] = keep[n];
+  return any;
+}
 // How much b is still the picture a, whatever its colors: 1 when its lines are in the same places, about 0 for a picture drawn without
 // looking at a (it compares where the brightness steps from one cell to the next). RGBA pixels, both w × h.
 export function likeness(a, b, w, h, cell = 8) {
@@ -85,6 +101,7 @@ function setup() {
   const load = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('Could not read that picture')); i.src = src; });
   const canvas = (w, h, pic) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; if (pic) x.drawImage(pic, 0, 0, w, h); return c; };
   const pixels = c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  const flat = c => { const x = c.getContext('2d'); x.globalCompositeOperation = 'destination-over'; x.fillStyle = `rgb(${GROUND},${GROUND},${GROUND})`; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; return c; }; // under a see-through picture
 
   // The form for an Anima checkpoint m: its text encoder and VAE are its own (from its card), the ones selected in Create or saved for the
   // type, else the first of each that fits. null: there are none.
@@ -96,11 +113,10 @@ function setup() {
   // One change as a queue job. h: a gallery picture; which: the checkpoint → the job (the model's own picture comes to done(entry, small, pic)), or null (a toast says why).
   async function change(h, words, done, which = ckpt.value) {
     const m = ckpts().find(x => bare(x) === which) || ckpts()[0], add = addon(); if (!m || !add) return null;
-    const pic = await load(stillUrl(h)), [width, height] = editSize(pic.naturalWidth, pic.naturalHeight), small = canvas(width, height, pic), use = formFor(m);
+    const pic = await load(stillUrl(h)), [width, height] = editSize(pic.naturalWidth, pic.naturalHeight), small = flat(canvas(width, height, pic)), use = formFor(m);
     if (!use) { toast('Anima needs a text encoder and a VAE, and Studio found none. Pick them once in Create with the type Anima.', 'bad'); return null; }
     const fast = recommendFor('anima', use.checkpoint).cfg <= 2; // a turbo checkpoint draws in few steps without CFG
-    const over = { ...use, prompt: `<lora:${add.name}:1> ${words}`, negative: editAvoid(words), sampler: 'Euler', scheduler: 'Simple', steps: fast ? 10 : 18, cfg: fast ? 1 : 6, shift: 6, seed: -1, subseed: -1, subseedStrength: 0,
-      styles: [], batch: 1, script: '', ad: false, cn: false, fc: false, ld: false, dd: false, spectrum: false, recFace: false, recHands: false, recUp: false, recCut: false, i2iSizeMode: 'size', width, height, i2iResize: '0', i2iDenoise: 1 };
+    const over = { ...cleanForm(), ...use, prompt: `<lora:${add.name}:1> ${words}`, negative: editAvoid(words), sampler: 'Euler', scheduler: 'Simple', steps: fast ? 10 : 18, cfg: fast ? 1 : 6, shift: 6, i2iSizeMode: 'size', width, height, i2iResize: '0', i2iDenoise: 1 };
     const j = withMode('img2img', () => snapshot(over, 1, { url: small.toDataURL('image/png'), w: width, h: height })); if (!j) return null; // snapshot said why
     Object.assign(j.body.payload.override_settings, { anima_do_reference: true, reference_max_side: 0 }); // Forge puts both back afterward
     // Forge keeps the last prompt it read and skips reading it when the same words and picture come again (Try again), and it only looks at
@@ -111,7 +127,7 @@ function setup() {
       onEntry: en => { if (stopReq) forget(en); }, // stopped: half a picture is of no use
       onDone: ens => { const raw = ens.find(x => !x.grid) || ens[0]; if (raw) Promise.resolve(done(raw, small, pic)).catch(e => { toast('Could not finish the change: ' + e.message, 'bad'); }); } });
   }
-  const forget = async raw => { const r = await bulk('forget', [raw]); if (r) dropGone(r.gone); }; // the model's own answer: only its changed part is kept
+  const forget = async raw => { const r = await bulk('forget', [raw]); if (r) { dropGone(r.gone); drawImages(); } }; // the model's own answer: only its changed part is kept
   // The part of an answer that a mask of cells keeps (0 / 255 each), at w × h, in the picture's own tone → a canvas, see-through elsewhere.
   function part(ans, { cols, rows, shift }, mask, w, h) {
     const k = canvas(cols, rows), kx = k.getContext('2d'), d = kx.createImageData(cols, rows); for (let i = 0; i < mask.length; i++) d.data[i * 4 + 3] = mask[i]; kx.putImageData(d, 0, 0);
@@ -126,15 +142,17 @@ function setup() {
   }
   // pic with the changed part of the answer pasted in, at pic's own size → { c, share, same }
   async function paste(raw, small, pic) {
-    const ans = await load(stillUrl(raw)), m = compare(ans, small), c = canvas(pic.naturalWidth, pic.naturalHeight, pic);
-    c.getContext('2d').drawImage(part(ans, m, m.mask, c.width, c.height), 0, 0); return { c, share: m.share, same: m.same };
+    const ans = await load(stillUrl(raw)), m = compare(ans, small), c = canvas(pic.naturalWidth, pic.naturalHeight, pic), was = pixels(c), x = c.getContext('2d'), p = part(ans, m, m.mask, c.width, c.height), px = p.getContext('2d');
+    x.globalCompositeOperation = 'source-atop'; x.drawImage(p, 0, 0); x.globalCompositeOperation = 'source-over'; // a see-through picture keeps its outline
+    const f = px.getImageData(0, 0, c.width, c.height); if (beyond(was, f.data, c.width, c.height)) { px.putImageData(f, 0, 0); x.drawImage(p, 0, 0); }
+    return { c, share: m.share, same: m.same };
   }
 
   // ---------- the window ----------
   function draw() {
     const h = now(), before = trail.at(-2); if (!h) return;
     img.src = stillUrl(h); was.hidden = true; if (before) was.src = stillUrl(before);
-    const n = trail.length - 1; $('#edDone').hidden = !n; go.disabled = !!job || !ready(); text.disabled = !!job;
+    const n = trail.length - 1; $('#edDone').hidden = !n; go.disabled = !!job || !ready(); text.disabled = $('#edBack').disabled = !!job; $('#edAgain').disabled = !!job || !last;
     $('#edIdeas').innerHTML = editIdeas(h.prompt).map(t => `<button class="chip" type="button">${esc(t)}</button>`).join('');
   }
   function ready(p = 'ed') { // what is missing, if anything, in that window's own box (#edNeed…, the avatar's #avNeed…)
@@ -166,7 +184,7 @@ function setup() {
     }, 400);
   }
   async function run(from, words) {
-    const mine = opened; go.disabled = true; say.textContent = 'Getting ready…';
+    if (job) return; const mine = opened; job = {}; draw(); say.textContent = 'Getting ready…'; // {}: until the real one is there, so a double click starts one
     let j; try {
       j = await change(from, words, async (raw, small, pic) => {
         j.came = true; if (mine === opened) say.textContent = 'Putting it into the picture…';
@@ -180,17 +198,17 @@ function setup() {
         await forget(raw);
         if (en) { D.history.unshift(en); showResult(en); if (en.error) toast(en.error, 'bad'); }
         if (job === j) job = null; if (mine !== opened) return; // the window shows another picture by now: this one is in the gallery
-        if (en) { trail = [...trail.slice(0, trail.indexOf(from) + 1), en]; last = { from, words }; text.value = ''; }
+        if (en) { trail = [...trail.slice(0, trail.indexOf(from) + 1), en]; text.value = ''; }
         say.textContent = msg || 'Done. It is a new picture in your gallery.'; draw(); if (dlg.open) text.focus();
       });
-    } catch (e) { say.textContent = ''; toast(e.message, 'bad'); }
-    if (!j) { say.textContent = ''; return draw(); }
-    job = j; draw(); start(j); watch();
+    } catch (e) { toast(e.message, 'bad'); }
+    if (mine === opened) { job = j || null; if (j) last = { from, words }; else say.textContent = ''; draw(); } // last, for Try again: this one, also when nothing came of it
+    if (j) { start(j); if (job === j) watch(); }
   }
   go.onclick = () => { const w = text.value.trim(); if (!w) { say.textContent = 'Type what should change first.'; return text.focus(); } run(now(), w); };
-  text.onkeydown = e => { if (e.key === 'Enter' && !go.disabled) { e.preventDefault(); go.click(); } };
+  text.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (!go.disabled) go.click(); } };
   $('#edIdeas').onclick = e => { const b = e.target.closest('button'); if (b && !text.disabled) { text.value = b.textContent; text.focus(); } };
-  $('#edBack').onclick = () => { if (job || trail.length < 2) return; trail.pop(); last = null; say.textContent = 'One step back. The picture you left stays in the gallery.'; draw(); };
+  $('#edBack').onclick = () => { if (job || trail.length < 2) return; const words = trail.pop().edited?.at(-1); last = words ? { from: now(), words } : null; say.textContent = 'One step back. The picture you left stays in the gallery.'; draw(); };
   $('#edAgain').onclick = () => { if (job || !last) return; run(last.from, last.words); };
   const peek = on => { if (trail.length > 1) was.hidden = !on; }, hold = $('#edHold');
   hold.onpointerdown = () => peek(true); for (const t of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) hold.addEventListener(t, () => peek(false));

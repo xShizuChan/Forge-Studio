@@ -197,7 +197,7 @@ function setup() {
     $('#exFps [data-own]')?.remove(); // the clip's own rate, when the list doesn't have it (30 fps from the video engine): nothing is drawn in between
     if (h.fps && ![...$('#exFps').options].some(o => +o.value === h.fps)) { const o = new Option(`${h.fps} (as it is)`, h.fps); o.dataset.own = ''; $('#exFps').add(o, [...$('#exFps').options].find(x => +x.value > h.fps)); }
     for (const o of $('#exFps').options) o.hidden = o.disabled = exKind === 'gif' && +o.value > 16; // a GIF's frame times are whole hundredths of a second: no 32 or 60
-    $('#exFps').value = store.get('exFps', exKind === 'mp4' ? '16' : '12'); if ($('#exFps').selectedOptions[0]?.disabled || !$('#exFps').value) $('#exFps').value = exKind === 'mp4' && $('#exFps [data-own]') ? h.fps : '12';
+    $('#exFps').value = store.get('exFps', exKind === 'mp4' ? '16' : '12'); if ($('#exFps').selectedOptions[0]?.disabled || !$('#exFps').value) $('#exFps').value = exKind !== 'mp4' ? '12' : $('#exFps [data-own]') ? h.fps : '16'; // the last choice isn't there for this clip
     $('#exAt').value = store.get('exAt', 'top'); $('#exPing').checked = store.get('exPing') === '1';
     $('#exMarkRow').hidden = !window.Share?.markReady(); $('#exMark').checked = !!D.settings.watermark?.on?.export; // the Settings switch sets the box; this export's answer is the box
     exNote();

@@ -133,7 +133,7 @@ function setup() {
     const x = { h, prompt, n: list.length, plan, whole: { pieces: [], text: '' }, both: null, sel: null, drafts: [], was: shown, work: Promise.resolve(), stopped: false,
       loras: findLoras(prompt).map(t => { const k = t.name.trim().toLowerCase(), l = lists.loras.find(l => [l.name, l.alias].some(a => a?.trim().toLowerCase() === k));
         return { name: t.name.trim(), words: String(netMeta(l?.path || '').json?.['activation text'] || '').split(/[,\n]/).filter(s => s.trim()) }; }),
-      over: { ...own, negative: h.negative ?? '', seed, subseed: r.form.subseed ?? -1, subseedStrength: r.form.subseedStrength ?? 0, styles: [], batch: 1, script: '',
+      over: { ...cleanForm(), checkpoint: f.checkpoint, arch: f.arch, modules: f.modules, ...own, negative: h.negative ?? '', seed, subseed: r.form.subseed ?? -1, subseedStrength: r.form.subseedStrength ?? 0, styles: [], batch: 1, script: '',
         cn: false, fc: false, ld: false, hr: false, ad: false, ...plan } };
     x.parts = groupPieces(list).map(g => partOf(x, g)); const n = x.parts.length;
     let usual = []; try { usual = JSON.parse(store.get('usual') || '{}')[f.checkpoint]; } catch {}

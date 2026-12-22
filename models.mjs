@@ -160,7 +160,8 @@ export function usedKeys(cats, { models = [], prompts = [], modules = [] }) {
     const n = String(m || '').replace(/ \[[0-9a-f]+\]$/i, '').replace(/\\/g, '/').toLowerCase();
     if (!n || n === 'use same checkpoint') continue;
     const ck = all.filter(c => c.kind === 'ckpt'), exact = ck.filter(c => c.rel.toLowerCase() === 'stable-diffusion/' + n);
-    (exact.length ? exact : ck.filter(c => c.rel.toLowerCase().endsWith('/' + n))).forEach(add);
+    const bare = s => '/' + s.replace(EXT, ''), found = exact.length ? exact : ck.filter(c => c.rel.toLowerCase().endsWith('/' + n));
+    (found.length ? found : ck.filter(c => bare(c.rel.toLowerCase()).endsWith(bare(n)))).forEach(add); // an imported picture names it without its ending
   }
   const loras = new Set(prompts.flatMap(p => findLoras(p || '').map(t => lastPart(t.name.trim()))));
   const mods = new Set(modules.map(lastPart).filter(n => n && n !== 'use same choices'));

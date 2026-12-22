@@ -279,7 +279,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       out = fs.createWriteStream(j.part, { flags: 'wx' }); // fails if a .part of that name exists already (never touch it)
       await new Promise((ok, bad) => { out.once('open', ok); out.once('error', bad); }); mine = true;
       const res = await get(j.url, getKey()); j.res = res;
-      if (res.statusCode === 401 || res.statusCode === 403) throw new Error(j.v.paidAccess ? 'CivitAI says no: this version costs Buzz there (early access or paid). Buy it on CivitAI with the account whose API key is in Settings, then try again'
+      if (res.statusCode === 401 || res.statusCode === 403) throw new Error(incognito() ? 'CivitAI wants to know who you are for this download, and in incognito Studio leaves your API key out. Turn incognito off for this one' : j.v.paidAccess ? 'CivitAI says no: this version costs Buzz there (early access or paid). Buy it on CivitAI with the account whose API key is in Settings, then try again'
         : 'CivitAI wants an API key for this download: add yours in Settings');
       if (res.statusCode >= 400) throw new Error(`CivitAI ${res.statusCode}`);
       if (/text\/html|application\/json/.test(res.headers['content-type'] || '')) throw new Error('CivitAI sent a page instead of the file (log in or add an API key in Settings)');

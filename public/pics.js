@@ -65,7 +65,7 @@ function setup() {
   // ---------- Find duplicates: exact copies from the server, look-alikes by a 9 × 8 fingerprint worked out here ----------
   let dup = null; // { exact: [[h]], near: [[h]], sel: Set(h), shown, stop, cells: [h] (what is drawn) }
   async function grayOf(url) { // 72 gray values: the picture at 36 × 32, then each 4 × 4 block averaged (a straight 9 × 8 draw skips pixels)
-    const img = new Image(); img.src = url; await img.decode();
+    const img = new Image(); img.src = url; await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('Could not read a picture')); }); // not decode(): it can stand still in a hidden tab
     const c = document.createElement('canvas'); c.width = 36; c.height = 32;
     const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, 36, 32);
     const d = x.getImageData(0, 0, 36, 32).data, g = new Array(72).fill(0);
@@ -145,7 +145,8 @@ function setup() {
   // ---------- LoRA dataset (picindex.mjs makes it; batch 6's Train tab reuses POST /studio/pics/dataset) ----------
   let dsFiles = [], dsParent = '', dsTyped = false, dsTimer = 0;
   const safe = s => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim();
-  let dsThen = null; // what to do with the finished folder (onepic.js goes on to the Train tab)
+  let dsNext = null, dsThen = null; // what to do with the finished folder (onepic.js goes on to the Train tab): of the window that is open, and of the export that runs
+  let dsWas = null; // the user's own “Leave out these tags” while another window's stand there
   async function openDataset(hs, { drop, then = null } = {}) { // drop: tags for “Leave out these tags”
     const stills = hs.filter(h => !isVid(h));
     if (!stills.length) return toast('Select pictures first: clips can’t go into a dataset', 'bad');
@@ -153,7 +154,7 @@ function setup() {
     const s = D.settings, base = String(s.saveFolder || '').replace(/\\[^\\]*\[.*$/, '').replace(/\\$/, ''); // the save folder up to its first [token]
     // next to the save folder, not inside it: the save folder's scan would take the copies in as gallery pictures
     dsParent = s.datasetFolder ? s.datasetFolder.replace(/\\[^\\]+$/, '') : base ? (base.includes('\\') ? base.replace(/\\[^\\]+$/, '') : base) + '\\LoRA datasets' : '';
-    dsThen = then; if (drop !== undefined) $('#dsDrop').value = drop;
+    dsNext = then; if (drop !== undefined) { dsWas ??= $('#dsDrop').value; $('#dsDrop').value = drop; } else if (dsWas !== null) { $('#dsDrop').value = dsWas; dsWas = null; }
     dsTyped = false; $('#dsTrigger').value = ''; $('#dsFolder').value = dsParent ? dsParent + '\\dataset' : '';
     const can = (forgeUp && lists.taggers?.length > 0) || stills.every(h => picTags.has(h.file));
     $('#dsTagger').checked = can; $('#dsTagger').disabled = !can; $('#dsInstall').hidden = can || !forgeUp || lists.taggers?.length > 0;
@@ -172,8 +173,8 @@ function setup() {
     $('#dsBar').max = r.total || 1; $('#dsBar').value = r.done; $('#dsCount').textContent = `${r.done} of ${r.total}`;
     clearTimeout(dsTimer);
     if (r.busy) { dsTimer = setTimeout(async () => { let n; try { n = await api('/studio/pics/dataset'); } catch { n = r; } running(n); }, 700); return; }
-    idle(); $('#dsDlg').close();
-    const then = dsThen; dsThen = null; if (then && !r.error && !r.stopped) then(r, $('#dsTrigger').value.trim());
+    const then = dsThen; dsThen = null; idle(); if (then || !dsNext) $('#dsDlg').close(); // else: that was another dataset, and this window's pictures still wait for Start
+    if (then && !r.error && !r.stopped) then(r);
     if (r.error) toast(`The dataset stopped: ${r.error}. What was copied (${plural(r.images, 'picture')}) stays in ${r.folder}`, 'bad');
     else toast(`${r.stopped ? 'Stopped' : 'Dataset ready'}: ${plural(r.images, 'picture')} in ${r.folder}` + (r.skipped ? ` (${r.skipped} skipped: clips, or pictures no longer there)` : ''));
   }
@@ -184,6 +185,7 @@ function setup() {
     if (body.tagger && !store.get('taggerUsed') && dsFiles.some(x => !picTags.has(x.file))) toast(FIRST);
     let r; try { r = await api('/studio/pics/dataset', { method: 'POST', body }); } catch (e) { return toast(e.message, 'bad'); }
     if (!incog) D.settings.datasetFolder = r.folder; // the server keeps it (not while incognito)
+    const next = dsNext; dsThen = next && (x => next(x, body.trigger));
     running(r);
   };
   $('#dsCancel').onclick = async () => {

@@ -354,13 +354,17 @@ function move(from, to, overwrite) {
   rm(from);
 }
 const posterOf = f => f.replace(/\.mp4$/i, '.poster.png'); // a video's first frame, next to it (gallery thumbnail, "Use in")
+// A copy made from another gallery entry (fixed, upscaled, cut out, changed, joined clips) has its source's seed and date, so the name
+// rules give both the same name: Override never lets one of the two replace the other, whichever is saved first.
+const isCopy = e => !!(e.fixed || e.upscaled || e.cutout || e.edited || e.view || e.vmode === 'join');
+export const mayReplace = (entry, to, history) => !isCopy(entry) && !history.some(h => h !== entry && isCopy(h) && h.file.toLowerCase() === to.toLowerCase());
 function saveEntry(entry) {
-  // a fixed, upscaled, cut-out or changed copy has its source's seed and date, so the name rules give the source's name: never replace that one
-  const derived = !!(entry.fixed || entry.upscaled || entry.cutout || entry.edited || entry.view), was = path.parse(entry.file).name, ext = path.extname(entry.file), over = !derived && data.settings.replaceAction === 'Override';
+  const was = path.parse(entry.file).name, ext = path.extname(entry.file); let over = data.settings.replaceAction === 'Override';
   const tails = [...(entry.poster ? ['.poster.png'] : []), ...(entry.exports || []).map(x => path.basename(x.file).slice(was.length))]; // "<name> 128x128 12fps.gif"
   let to;
   for (let tries = 0; ; tries++) { // Number Suffix: if a name gets taken between the check and the move, pick the next one
-    to = saveTarget(entry, ext, tails, derived ? 'Number Suffix' : undefined);
+    to = saveTarget(entry, ext, tails, over ? undefined : 'Number Suffix');
+    if (over && !mayReplace(entry, to, data.history)) { over = false; continue; }
     try { move(entry.file, to, over); break; } catch (e) { if (e.code !== 'EEXIST' || tries > 20) throw e; }
   }
   const dir = path.dirname(to), now = path.parse(to).name;
@@ -578,7 +582,7 @@ function noteModelUse(payload) {
 const afterOk = (t, priv) => typeof t === 'string' && data.history.some(h => h.time === t && h.kind === 'video' && (!h.incog || priv)) ? t : undefined;
 let generating = 0; // Studio jobs running: Forge's settings are not saved meanwhile (they hold the override above)
 let upscaling = 0; // upscales running (no override): with generating, what Stop / Restart / Quit and "Studio was closed" wait for
-const making = () => generating + upscaling + comfy.making(); // a video engine job counts too
+const making = () => generating + upscaling + joining + comfy.making(); // joining clips and a video engine job count too
 // from: { file, time, what } for Fix face / hands (the page's ADetailer with "Skip img2img" on a gallery picture): a picture that comes
 // back unchanged (nothing found) is dropped, and a new one keeps the source's settings text, prompt and seed (Forge's would say Steps 1).
 // after: the time of the clip this one continues (the page's Continue), for Join clips. A normal clip never remembers an incognito one.
@@ -597,14 +601,14 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
   generating++;
   try {
     const res = splitImages(await forge('POST', `/sdapi/v1/${route}`, payload, true));
-    if (!priv) noteModelUse(payload);
+    const used = () => { if (!priv) setImmediate(noteModelUse, payload); }; // it looks through the model folders: only once everything is on the disk
     const info = typeof res.info === 'string' ? JSON.parse(res.info) : res.info || {};
     const first = info.index_of_first_image || 0;
     // on unless turned off; never in incognito. Switched on while this ran: the auto-save from before it counts.
     // want: false for a job that keeps its pictures unsaved (a sheet's cells)
     const autoSave = !priv && want !== false && (incog?.settings || data.settings).autoSave !== false;
     const keep = keepIndexes(res.images.length, info, !!payload.script_name), dr = mode === 'txt2img' ? cleanDraft(draft) : null;
-    if (video && keep.length > 1) return [await saveVideo(keep.map(i => res.images[i]), info.infotexts?.[keep[0]] || '', { payload, preset, vmode, autoSave, tmp, priv, seed: info.all_seeds?.[0] ?? info.seed, after: afterOk(after, priv) })];
+    if (video && keep.length > 1) { const clip = await saveVideo(keep.map(i => res.images[i]), info.infotexts?.[keep[0]] || '', { payload, preset, vmode, autoSave, tmp, priv, seed: info.all_seeds?.[0] ?? info.seed, after: afterOk(after, priv) }); used(); return [clip]; }
     const entries = [];
     fs.mkdirSync(dir, { recursive: true });
     for (const i of keep) {
@@ -627,7 +631,7 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
       addEntry(entry, priv);
       entries.push(autoSave ? trySave(entry) : entry);
     }
-    saveData();
+    saveData(); used();
     return entries;
   } finally {
     generating--;
@@ -701,11 +705,11 @@ export function samePixels(a, b) {
   const px = ps => Buffer.concat(ps.filter(p => p.type === 'IHDR' || p.type === 'IDAT').map(p => p.data)), pa = pngParts(a), pb = pngParts(b);
   return pa.length > 0 && pb.length > 0 && px(pa).equals(px(pb));
 }
-export function sheetPng(png) {
+export function sheetPng(png, max = SHEET_MAX) {
   const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(typeof png === 'string' ? png : '');
   const buf = m && Buffer.from(m[1], 'base64');
   if (!buf || buf.length < 24 || !buf.subarray(0, 8).equals(PNG_SIG)) throw Object.assign(new Error('That is not a PNG picture'), { code: 400 });
-  if (buf.length > SHEET_MAX) throw Object.assign(new Error('The sheet is too big: 40 MB at most'), { code: 413 });
+  if (buf.length > max) throw Object.assign(new Error(`The picture is too big: ${max / 1e6} MB at most`), { code: 413 });
   return buf;
 }
 async function sheet(req) {
@@ -725,9 +729,10 @@ async function sheet(req) {
 // new view of a character to train a LoRA on (onepic.js: view, with its own prompt, checkpoint and seed; file: the gallery picture it was
 // made from, none for one from the PC). A view is never saved by itself: the dataset gets a copy.
 async function edited(req) {
-  const b = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most')), src = b.file && entryOf(b.file, b.time), str = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
+  const max = 160e6; // a picture upscaled as far as Studio goes (67 megapixels) fits
+  const b = JSON.parse(await readCapped(req, max * 1.4, 'The picture is too big: 160 MB at most')), src = b.file && entryOf(b.file, b.time), str = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
   if (b.view === undefined || b.file ? !src || src.kind === 'video' : false) throw Object.assign(new Error('not in gallery'), { code: 404 });
-  const image = sheetPng(b.png).toString('base64'), priv = !!incog || b.priv === true || !!src?.incog;
+  const image = sheetPng(b.png, max).toString('base64'), priv = !!incog || b.priv === true || !!src?.incog;
   if (b.view === undefined) return derived(src, { image }, priv, 'edit', { edited: [...(Array.isArray(src.edited) ? src.edited : []), str(b.words, 300)].slice(-20) });
   return derived({ file: src?.file, mode: 'img2img', preset: 'training view', prompt: str(b.prompt, 5000), negative: '', infotext: '', model: str(b.model, 300), seed: Number.isFinite(b.seed) ? b.seed : -1 },
     { image }, priv, 'view', { view: str(b.view, 80) || 'view' }, false);
@@ -1630,7 +1635,7 @@ async function civitaiModels() {
     return [{ rel: c.rel, file, size: st.size, mtime: st.mtimeMs, side, sha: shas[file.toLowerCase()] }];
   });
 }
-const civitai = civitaiSetup({ forgeDir, forge, getKey: () => data.settings.civitaiKey || '', listModels: civitaiModels, canAuto: () => !incog && data.settings.civitaiUpdates === true,
+const civitai = civitaiSetup({ forgeDir, forge, getKey: () => incog ? '' : data.settings.civitaiKey || '', // it says who you are: never in incognito listModels: civitaiModels, canAuto: () => !incog && data.settings.civitaiUpdates === true,
   incognito: () => !!incog, cacheFile: path.join(ROOT, 'civitai-cache.json') });
 // The prompt helper (ollama.mjs): Ollama on 127.0.0.1 only; installing it and downloading a model only when the user asks.
 const ollama = ollamaSetup({ settings: () => data.settings });

@@ -96,7 +96,7 @@ function setup() {
   async function open(h) {
     if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
     if (!listed) return toast('Wait until Forge is connected: the model list is not loaded yet');
-    src = null; $('#opNeed').hidden = !!E().ckpts().length; $('#opShown').hidden = !shown || isVid(shown); look.value = wear.value = ''; E().fillCkpt(ckpt, $('#opMore'), {}); draw(); dlg.showModal();
+    src = null; $('#opNeed').hidden = !!E().ckpts().length; $('#opShown').hidden = !shown || isVid(shown); $('#opLast').hidden = !lastLeft().length; look.value = wear.value = ''; E().fillCkpt(ckpt, $('#opMore'), {}); draw(); dlg.showModal();
     if (h && !isVid(h)) try { take(await E().load(stillUrl(h)), h); } catch (e) { toast(e.message, 'bad'); }
   }
   async function file(f) {
@@ -115,7 +115,13 @@ function setup() {
   }
 
   // ---------- making the pictures ----------
-  function make(views, s) { // s: what this set is made of: { half, look, wear, form, h, png, tags, kept }
+  let last = null; // { set, all }: the newest result, to come back to it after Close
+  function results(set, all) { // the window with the views, once nothing else is open
+    if (!all.length) return; last = { set, all };
+    if ($('dialog[open]')) return setTimeout(() => { if (last?.all === all) results(set, all); }, 500);
+    window.Sets.open(set, all, ['<button class="primary" data-foot="use">Use these for a LoRA…</button>', '<button class="ghost" data-foot="again" title="Makes the ones you left out again: they come out different">Make the left-out ones again</button>']);
+  }
+  function make(views, s) { // s: what this set is made of: { half, look, wear, form, h, png, tags, kept, priv (made in incognito, or from such a picture: it stays that) }
     const wide = E().canvas(W * 2, H), x = wide.getContext('2d'); x.fillStyle = 'rgb(200,200,200)'; x.fillRect(0, 0, W * 2, H); x.drawImage(s.half, 0, 0);
     const mask = E().canvas(W * 2, H), m = mask.getContext('2d'); m.fillStyle = '#000'; m.fillRect(0, 0, W * 2, H); m.fillStyle = '#fff'; m.fillRect(W + GAP / 2, 0, W, H);
     const start = { url: wide.toDataURL('image/png'), w: W * 2, h: H }, black = mask.toDataURL('image/png').split(',')[1];
@@ -125,14 +131,13 @@ function setup() {
       each(j) {
         Object.assign(j.body.payload, { mask: black, mask_blur: 2, inpainting_fill: 1, inpaint_full_res: false, inpainting_mask_invert: 0 }); // 1: from the gray. Never 2 (noise): with Anima that takes a minute per step
         if (forgeOpts?.anima_do_reference) j.body.payload.override_settings.anima_do_reference = false; // Forge's own edit mode, left on in its settings, would get in the way
-        Object.assign(j.body, { priv: incog || !!s.h?.incog }); Object.assign(j, { pageOnly: true, noRecent: true, hush: true, onEntry: en => { if (stopReq) E().forget(en); } });
+        Object.assign(j.body, { priv: s.priv || incog }); Object.assign(j, { pageOnly: true, noRecent: true, hush: true, onEntry: en => { if (stopReq) E().forget(en); } });
       },
       cell(c) { c.wait = cut(c, s).catch(e => { c.lost = true; toast(`Could not keep “${c.cap}”: ${e.message}`, 'bad'); }); },
       async finish(set, made) {
-        await Promise.all(made.map(c => c.wait));
-        const all = [...s.kept, ...made.filter(c => !c.lost)]; if (!all.length) return;
-        window.Sets.open(set, all, ['<button class="primary" data-foot="use">Use these for a LoRA…</button>', '<button class="ghost" data-foot="again" title="Makes the ones you left out again: they come out different">Make the left-out ones again</button>']);
+        await Promise.all(made.map(c => c.wait)); results(set, [...s.kept, ...made.filter(c => !c.lost)]);
       },
+      none: set => results(set, s.kept), // stopped before the first one: the ones kept from before are still there
       btns: (c, i) => c.out ? `<button class="ghost sm" data-act="in" data-i="${i}">Take it back</button>` : `<button class="ghost sm" data-act="out" data-i="${i}">Leave out</button>`,
       act(c, a) { c.out = a === 'out'; window.Sets.redraw(); },
       foot: {
@@ -154,21 +159,19 @@ function setup() {
   async function use(cells, s) {
     if (cells.length < 4) return toast('Training needs 5 pictures at least: keep 4 of these or more', 'bad');
     let first = s.h; // a file from the PC becomes a gallery picture now, so the dataset can take it
-    if (!first) try { [first] = await api('/studio/edited', { method: 'POST', body: { view: 'the first picture', prompt: s.tags, png: s.png, priv: incog } }); D.history.unshift(first); s.h = first; } catch (e) { return toast(e.message, 'bad'); }
-    $('#setDlg').close();
-    window.Pics.openDataset([first, ...cells.map(c => c.entry)], { drop: lookTags(s.look), then: (r, word) => {
-      show('train'); for (const [id, v] of [['trData', r.folder], ['trTrig', word], ['trName', word]]) if (v) { $('#' + id).value = v; $('#' + id).dispatchEvent(new Event('input', { bubbles: true })); }
+    if (!first) try { [first] = await api('/studio/edited', { method: 'POST', body: { view: 'the first picture', prompt: s.tags, png: s.png, priv: s.priv || incog } }); D.history.unshift(first); s.h = first; } catch (e) { return toast(e.message, 'bad'); }
+    window.Pics.openDataset([first, ...cells.map(c => c.entry)], { drop: lookTags(s.look), then: (r, word) => { // Cancel there comes back to the views
+      $('#setDlg').close(); show('train'); for (const [id, v] of [['trData', r.folder], ['trTrig', word], ['trName', word]]) if (v) { $('#' + id).value = v; $('#' + id).dispatchEvent(new Event('input', { bubbles: true })); }
     } });
   }
   go.onclick = () => {
     const m = E().ckpts().find(x => E().bare(x) === ckpt.value) || E().ckpts()[0], use = m && E().formFor(m); if (!src || !m) return;
     if (!use) return toast('Anima needs a text encoder and a VAE, and Studio found none. Pick them once in Create with the type Anima.', 'bad');
     const k = Math.min(1, 2048 / Math.max(src.pic.naturalWidth, src.pic.naturalHeight));
-    const form = { ...use, sampler: 'Euler a', scheduler: 'Simple', steps: 26, cfg: 4.5, shift: 3, seed: -1, subseed: -1, subseedStrength: 0, styles: [], batch: 1, script: '', ad: false, cn: false, fc: false, ld: false, dd: false, spectrum: false,
-      recFace: false, recHands: false, recUp: false, recCut: false, i2iSizeMode: 'size', width: W * 2, height: H, i2iResize: '0', i2iDenoise: 1 };
+    const form = { ...cleanForm(), ...use, sampler: 'Euler a', scheduler: 'Simple', steps: 26, cfg: 4.5, shift: 3, i2iSizeMode: 'size', width: W * 2, height: H, i2iResize: '0', i2iDenoise: 1 };
     const half = E().canvas(W, H); half.getContext('2d').drawImage(cv, 0, 0);
     const png = src.h ? '' : E().canvas(Math.round(src.pic.naturalWidth * k), Math.round(src.pic.naturalHeight * k), src.pic).toDataURL('image/png');
-    if (make(VIEWS, { half, look: look.value.trim(), wear: wear.value.trim(), form, h: src.h, png, tags: viewPrompt({ view: 'front view, looking at viewer' }, look.value, wear.value).tags, kept: [] })) dlg.close(); // sets.js says so, and opens them when they are done
+    if (make(VIEWS, { half, look: look.value.trim(), wear: wear.value.trim(), form, h: src.h, priv: incog || !!src.h?.incog, png, tags: viewPrompt({ view: 'front view, looking at viewer' }, look.value, wear.value).tags, kept: [] })) dlg.close(); // sets.js says so, and opens them when they are done
   };
   at.oninput = draw; look.oninput = draw; $('#opFill').onclick = describe;
   $('#opShown').onclick = async () => { const h = shown; if (h) try { take(await E().load(stillUrl(h)), h); } catch (e) { toast(e.message, 'bad'); } };
@@ -176,6 +179,8 @@ function setup() {
   const drop = $('#opDrop'); drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); file([...e.dataTransfer.files].find(f => f.type.startsWith('image/'))); };
   dlg.addEventListener('paste', e => { const f = [...e.clipboardData.files].find(f => f.type.startsWith('image/')); if (f) { e.preventDefault(); file(f); } });
+  const lastLeft = () => last ? last.all.filter(c => D.history.includes(c.entry)) : [];
+  $('#opLast').onclick = () => { dlg.close(); results(last.set, lastLeft()); };
   $('#opGet').onclick = () => { dlg.close(); show('civitai'); };
   $('#trOne').onclick = () => open(null);
   window.OnePic = { open };

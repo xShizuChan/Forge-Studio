@@ -15,6 +15,9 @@ export function trainProgress(line) {
 }
 // The sum line: every picture repeats times per epoch, batch pictures per step.
 export const trainSteps = (images, repeats, epochs, batch) => Math.ceil(images * repeats / Math.max(1, batch)) * epochs;
+// Repeats per picture for a folder of n pictures: about 75 steps an epoch, 750 with the usual ten, so a small set repeats more often. (An
+// SDXL character from 16 pictures: not there after 170 steps, half there after 400.)
+export const repeatsFor = (n, batch = 4) => Math.min(20, Math.max(4, Math.ceil(75 * batch / Math.max(1, n))));
 // "Epoch 3 of 10 · step 45 of 100 · loss 0.12" (the epoch being trained: one more than the ones done)
 export const trainProgressText = s => !s.epochs ? 'Starting OneTrainer… (loading the checkpoint and caching the pictures takes a few minutes)'
   : [`Epoch ${Math.min((s.epoch || 0) + 1, s.epochs)} of ${s.epochs}`, s.steps && `step ${s.step || 0} of ${s.steps}`, s.loss != null && `loss ${(+s.loss).toFixed(2)}`].filter(Boolean).join(' · ');
@@ -58,12 +61,13 @@ export const versionEpoch = file => { const m = /-save-\d+-(\d+)-\d+\.safetensor
 // The LoRA files that are versions of this name (mika-e04, mika-e10; case does not count): their names without the extension.
 export const versionClash = (name, files) => [...new Set(files.filter(f => /\.(safetensors|pt|ckpt)$/i.test(f)).map(f => f.replace(/\.[^.]+$/, '')))]
   .filter(s => s.toLowerCase().startsWith(name.toLowerCase() + '-e') && /^\d{2,3}$/.test(s.slice(name.length + 2)));
-// Three test prompts: the last one shows a version that trained too long (it draws the training pictures instead). text: sentences, not tags.
+// Three test prompts: the last one shows a version that trained too long (it draws the training pictures instead). text: sentences, not
+// tags; tags get the usual quality words, or a checkpoint that is used to them draws every version badly.
 export function versionPrompts(trigger, text) {
-  const t = String(trigger || '').trim(), who = t || (text ? 'A person' : '1girl');
-  return [{ cap: t ? 'trigger word alone' : 'nothing else asked', text: who },
-    { cap: 'new pose', text: text ? `${who} sitting and smiling at the viewer` : `${who}, sitting, smiling, looking at viewer` },
-    { cap: 'other outfit and place', text: text ? `${who} wearing a red raincoat on a city street at night in the rain` : `${who}, red raincoat, city street at night, rain` }];
+  const t = String(trigger || '').trim(), who = t || (text ? 'A person' : '1girl'), q = text ? '' : ', masterpiece, best quality';
+  return [{ cap: t ? 'trigger word alone' : 'nothing else asked', text: who + q },
+    { cap: 'new pose', text: text ? `${who} sitting and smiling at the viewer` : `${who}, sitting, smiling, looking at viewer${q}` },
+    { cap: 'other outfit and place', text: text ? `${who} wearing a red raincoat on a city street at night in the rain` : `${who}, red raincoat, city street at night, rain${q}` }];
 }
 // One picture per version and prompt, row by row: a row has one prompt and one seed, a column one version. list: [{ epoch, lora }]
 export const versionCells = (list, prompts) => prompts.flatMap((p, row) => list.map(v =>
@@ -78,6 +82,7 @@ function setup() {
   const dir = $('#trDir'), data = $('#trData'), base = $('#trBase'), go = $('#trGo'), stop = $('#trStop');
   let st = {}, timer = null, shownDone = '', looked = null, lookFor = ''; // looked: { images, bare } of the dataset box's folder
   let info = null, infoFor = ''; // what the server says about the chosen checkpoint (op base)
+  let repMine = false; // the repeats were typed: Studio leaves them alone
   let tested = null; // { id, s, made }: the last test pictures, so the dialog can be opened again
   const keepBox = $('#trKeep'), keeping = () => store.get('trainKeepAll') === '1', keepSet = on => { store.set('trainKeepAll', on ? '1' : '0'); keepBox.checked = on; };
   keepBox.checked = keeping(); keepBox.onchange = () => keepSet(keepBox.checked);
@@ -95,6 +100,7 @@ function setup() {
   }
   function sum() {
     const b = st.batch?.[archOf(base.value)] || 0, n = looked?.images, plan = st.versions && versionPlan(num($('#trEpochs')));
+    if (n && !repMine) $('#trRep').value = repeatsFor(n, b || 4);
     $('#trSum').textContent = n && b ? `${plural(n, 'picture')} × ${num($('#trRep'))} repeats × ${num($('#trEpochs'))} epochs ÷ batch ${b} = ${trainSteps(n, num($('#trRep')), num($('#trEpochs')), b)} steps${plan ? ` · also saved after ${epochsText(plan.at)}` : ''}` : '';
     const gpuWhy = trainGpuWhy(window.gpuGB?.(), archOf(base.value));
     const f = st.files?.[info?.kind], ready = !f || (info.main ? f.main : f.parts), get = st.get || {};
@@ -210,8 +216,9 @@ function setup() {
     const ckpt = nameOf(m), t = typeDefaults(r.kind), own = netMeta(m.filename).json?.vae_te, memory = D.settings.ckptMemory !== false && D.ckptSettings?.[ckpt] || (({ how, ...s }) => s)(window.CkptMem?.seed(ckpt) || {});
     const use = shootoutForm({ ...t, arch: r.kind }, ckpt, r.kind, t, memory, Array.isArray(own) ? own.map(fileName) : []);
     if (!use) return toast(`${m.model_name} needs a text encoder and VAE, and none is set for its model type. Pick them once in Create with that type, or in Browse.`, 'bad');
-    const form = { ...t, ...use, hr: false, ad: false, styles: [], cn: false, fc: false, ld: false, batch: 1, script: '', negative: '', subseed: -1, subseedStrength: 0 }; // nothing else from the form on screen
-    const cells = versionCells(can, versionPrompts(r.trigger, poseForm(r.kind, ckpt) === 'text')).map(({ prompt, seed, cap, ...data }) => ({ over: { ...form, prompt, seed }, cap, data }));
+    const form = { ...cleanForm(), ...t, ...use }; // nothing else from the form on screen
+    const text = poseForm(r.kind, ckpt) === 'text', negative = text ? '' : 'worst quality, low quality, blurry, nsfw, explicit';
+    const cells = versionCells(can, versionPrompts(r.trigger, text)).map(({ prompt, seed, cap, ...data }) => ({ over: { ...form, prompt, negative, seed }, cap, data }));
     Sets.make('versions', `Pick the best version of ${r.name}`, cells, { mode: 'txt2img', cols: can.length, each: j => { j.noRecent = true; j.versions = r.id; },
       hint: 'Every version made the same three pictures. Look for the one that gets your character or style right. If “other outfit and place” looks like your training pictures again, that version has trained too long.',
       btns: (c, i) => `<button class="primary sm" data-act="use" data-i="${i}">Use after ${epochsText([c.data.epoch])}</button>`,
@@ -285,6 +292,8 @@ function setup() {
     if (!$('#trTrig').value.trim()) return toast('Type the trigger word first: every caption starts with it', 'bad'), $('#trTrig').focus();
     post({ op: 'caption', dataset: data.value.trim(), trigger: $('#trTrig').value.trim(), style: $('#trCapStyle').value, leave: $('#trCapLeave').value, all: $('#trCapAll').checked });
   };
+  $('#trRep').addEventListener('input', () => { repMine = true; });
+  $('#trRep').addEventListener('change', e => { if (!e.target.value) { repMine = false; sum(); } }); // left empty: Studio's again
   for (const el of [base, $('#trRep'), $('#trEpochs')]) el.addEventListener('input', sum);
   (window.COMMANDS ||= []).push({ name: 'Train a LoRA', hint: 'Teach a checkpoint a character or a style (OneTrainer)', run: () => show('train') });
   // Shown: the checkpoints are read again (a page that opens on this tab has no lists yet, and a merge or download may have added one)

@@ -46,7 +46,8 @@ function setup() {
   const dlg = $('#avDlg'), cv = $('#avPic'), say = $('#avSay'), go = $('#avGo'), cut = $('#avCut'), ckpt = $('#avCkpt'), E = () => window.Edit;
   const NAMES = ['1 still', '2 blink', '3 talking', '4 talking and blinking'];
   let av = null; // the picture on show: { h, pic, busy, eyes, mouth (canvases with only that spot), shut (the mouth one is the closed mouth: it was open), alpha, frames }
-  let mic = null, raf = 0, talk = 0, blink = 0, nextBlink = 0, fake = 0, on = -1; // talk, blink, fake: until when (performance.now()); on: the frame on the canvas
+  const made = new Map(); // the last four of this visit by their picture's file, as they were left: big canvases, so not more
+  let mic = null, asking = false, raf = 0, talk = 0, blink = 0, nextBlink = 0, fake = 0, on = -1; // talk, blink, fake: until when (performance.now()); on: the frame on the canvas
 
   // ---------- making the frames ----------
   // One change of the picture (edit.js): the answer and how much each cell moved. It waits its turn in the queue.
@@ -62,17 +63,17 @@ function setup() {
       }, 400);
     }, bad);
   });
-  async function make(a) {
+  async function make(a) { // → { eyes, mouth, shut, alpha, note }: an avatar made before stays until all of it is there
     const who = whose(a.h.prompt), W = a.pic.naturalWidth, H = a.pic.naturalHeight;
     const layer = (c, cells) => E().part(c.ans, c, spotMask(cells, c.cols, c.rows), W, H);
     const step = async (n, text, words, find) => { a.step = `${text} (${n} of 2)…`; a.now = ''; const c = await changed(a, words); return c.same && { c, found: find(c) }; };
     let eyes = null; for (let i = 0; i < 2 && !eyes?.found; i++) eyes = await step(1, 'Closing the eyes', `Close ${who} eyes.`, c => eyesOf(c.d, c.cols, c.rows)); // now and then another picture comes back: once more
     if (!eyes?.found) throw new Error('Could not find the eyes. It works best when the face is large and seen from the front, with open eyes.');
-    const find = c => mouthOf(c.d, c.cols, c.rows, eyes.found); let mouth = await step(2, 'Opening the mouth', `Open ${who} mouth.`, find); a.shut = false;
-    if (!mouth?.found) { mouth = await step(2, 'Closing the mouth', `Close ${who} mouth.`, find); a.shut = true; } // no change: it is open in the picture already
+    const find = c => mouthOf(c.d, c.cols, c.rows, eyes.found); let mouth = await step(2, 'Opening the mouth', `Open ${who} mouth.`, find), shut = false, note = '', alpha = null;
+    if (!mouth?.found) { mouth = await step(2, 'Closing the mouth', `Close ${who} mouth.`, find); shut = true; } // no change: it is open in the picture already
     if (!mouth?.found) throw new Error('Could not find the mouth. It works best when the face is large and seen from the front.');
-    a.eyes = layer(eyes.c, eyes.found.cells); a.mouth = layer(mouth.c, mouth.found.cells);
-    a.step = 'Cutting out the background…'; a.now = ''; if (!a.h.cutout) a.alpha = await outline(a.pic).catch(e => { a.note = /no background remover/i.test(e.message) ? 'The background stays: this Forge has no background remover. The Cutout tab can install it.' : 'The background stays: ' + e.message; return null; });
+    a.step = 'Cutting out the background…'; a.now = ''; if (!a.h.cutout) alpha = await outline(a.pic).catch(e => { note = /no background remover/i.test(e.message) ? 'The background stays: this Forge has no background remover. The Cutout tab can install it.' : 'The background stays: ' + e.message; return null; });
+    return { eyes: layer(eyes.c, eyes.found.cells), mouth: layer(mouth.c, mouth.found.cells), shut, alpha, note };
   }
   // The picture's outline (the background remover chosen in Studio), without specks: a canvas that is solid where the character is.
   async function outline(pic) {
@@ -84,7 +85,8 @@ function setup() {
   function frames(a) { // still, blink, talking, both: all cut to the same box, so they sit exactly on each other
     const W = a.pic.naturalWidth, H = a.pic.naturalHeight, open = !!a.shut;
     const all = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([eyes, talks]) => {
-      const c = E().canvas(W, H, a.pic), x = c.getContext('2d'); if (eyes) x.drawImage(a.eyes, 0, 0); if (!!talks !== open) x.drawImage(a.mouth, 0, 0);
+      const c = E().canvas(W, H, a.pic), x = c.getContext('2d'); x.globalCompositeOperation = 'source-atop'; // a see-through picture keeps its outline
+      if (eyes) x.drawImage(a.eyes, 0, 0); if (!!talks !== open) x.drawImage(a.mouth, 0, 0);
       if (a.alpha && cut.checked) { x.globalCompositeOperation = 'destination-in'; x.drawImage(a.alpha, 0, 0); } return c;
     });
     const b = alphaBox(E().pixels(all[0]), W, H); if (!b) return all;
@@ -99,17 +101,21 @@ function setup() {
     if (has) { if (!raf) raf = requestAnimationFrame(loop); } else { cv.width = a.pic.naturalWidth; cv.height = a.pic.naturalHeight; cv.getContext('2d').drawImage(a.pic, 0, 0); }
   }
   async function run() {
-    const a = av; if (!a || a.busy) return; a.busy = true; a.frames = null; a.note = ''; draw();
+    const a = av; if (!a || a.busy) return; a.busy = true; draw();
     const t = setInterval(() => { if (av === a) say.textContent = a.now ? `${a.step} ${a.now}` : a.step || ''; }, 300);
-    try { await make(a); a.frames = frames(a); a.end = a.note || 'Done. It blinks by itself; test the voice below.'; if (!dlg.open || av !== a) toast('Your talking avatar is ready: open it again from the same picture’s Vary menu'); }
-    catch (e) { a.end = e.message; }
+    try { Object.assign(a, await make(a)); a.frames = frames(a); a.end = a.note || 'Done. It blinks by itself; test the voice below.'; if (!dlg.open || av !== a) toast('Your talking avatar is ready: open it again from the same picture’s Vary menu'); }
+    catch (e) { a.end = e.message + (a.frames && e.message ? ' The one you had is still here.' : ''); }
     clearInterval(t); a.busy = false; if (av === a) { say.textContent = a.end; draw(); }
   }
   async function open(h) {
     if (!canRedo(h)) return;
     if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
     if (!listed) return toast('Wait until Forge is connected: the model list is not loaded yet');
-    if (av?.h.file !== h.file) { let pic; try { pic = await E().load(stillUrl(h)); } catch (e) { return toast(e.message, 'bad'); } av = { h, pic }; say.textContent = ''; E().fillCkpt(ckpt, $('#avMore'), h); } // the same picture again: as it was left
+    if (av?.h.file !== h.file) {
+      let a = made.get(h.file); if (!a) try { a = { h, pic: await E().load(stillUrl(h)) }; } catch (e) { return toast(e.message, 'bad'); }
+      if (dlg.open) return; av = a; say.textContent = a.end || ''; E().fillCkpt(ckpt, $('#avMore'), h);
+      made.delete(h.file); made.set(h.file, a); for (const [k, v] of made) if (made.size > 4 && v !== a && !v.busy) made.delete(k);
+    }
     E().ready('av'); draw(); dlg.showModal(); draw();
   }
 
@@ -129,7 +135,8 @@ function setup() {
   function hush() { if (!mic) return; for (const t of mic.stream.getTracks()) t.stop(); mic.ctx.close().catch(() => {}); mic = null; }
   $('#avMic').onclick = async () => {
     if (mic) { hush(); return draw(); }
-    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { return toast(e.name === 'NotAllowedError' ? 'The browser did not allow the microphone. Click the icon left of the address to change that.' : 'No microphone found', 'bad'); }
+    if (asking) return; asking = true; // a second click would open a second stream that nothing stops
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { return toast(e.name === 'NotAllowedError' ? 'The browser did not allow the microphone. Click the icon left of the address to change that.' : 'No microphone found', 'bad'); } finally { asking = false; }
     if (!dlg.open) return stream.getTracks().forEach(t => t.stop()); // closed while the browser asked
     const ctx = new AudioContext(), an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an); mic = { stream, ctx, an, buf: new Float32Array(an.fftSize), room: 0.01 }; fake = 0; draw();
   };

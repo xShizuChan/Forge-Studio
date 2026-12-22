@@ -513,7 +513,13 @@ function setup() {
   (window.COMMANDS ||= []).push({ name: 'CivitAI pictures', hint: 'Pictures with their settings, to use in Create', keys: 'civitai feed images browse',
     run: () => { if (!isPics()) { f.kind = 'pictures'; store.set('civitai', JSON.stringify(f)); fill(); if (started) load(true); } show('civitai'); } });
   window.Civitai = {
-    keyState, updates, openId,
+    keyState, updates, openId, fmtSize,
+    // missing.js: a look-up's answer ({ versionId, version, name, folder, file }), downloaded like a file of a model's page
+    get: (r, btn) => download({ name: r.name, folder: r.folder, versions: [0] }, { id: r.versionId, name: r.version }, r.file, btn),
+    search(query, type) { // the Models list, searched for a name
+      Object.assign(f, { kind: 'models', query, type }); store.set('civitai', JSON.stringify(f)); fill();
+      const was = started; show('civitai'); if (was) load(true); // the first visit loads by itself
+    },
     shown() { // first visit: filters and the first page; afterward just keep what's there
       syncBlur(); keyState(); fill(); // the blur switch follows Settings (another tab may have changed it)
       if (started) return; started = true;

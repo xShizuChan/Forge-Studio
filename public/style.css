@@ -1821,3 +1821,5 @@ input.dsmax { width: 90px; flex: none; }
 .mkpgs input { position: absolute; top: 8px; left: 8px; }
 .mkpgs canvas { width: 96px; height: auto; border-radius: 4px; background: #fff; }
 .storyplan { margin: 12px 0 0; }
+#sModelSort { width: auto; }
+#sModelsSeg ~ .search { min-width: 180px; }

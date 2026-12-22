@@ -49,6 +49,11 @@ export function safeName(name, type) {
   if (!stem || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(stem)) stem = '_' + stem;
   return stem.slice(0, 150) + ext;
 }
+// The file of a version that a picture's fingerprint names (any of CivitAI's hashes, or the start of its SHA256), else its main one.
+export function pickFile(files = [], hash = '') {
+  const h = String(hash).toUpperCase(), sha = f => String(f.hashes?.SHA256 || '').toUpperCase();
+  return (h && files.find(f => Object.values(f.hashes || {}).some(v => String(v).toUpperCase() === h) || sha(f).startsWith(h))) || files.find(f => f.primary) || files[0];
+}
 // Is target really inside folder (after resolving ..)? The folder itself and anything outside are refused.
 export function inside(folder, target) {
   const r = path.relative(path.resolve(folder), path.resolve(target));
@@ -376,7 +381,9 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
     if (!v?.id) return { none: true };
     const type = v.model?.type, files = v.files || [], stem = n => String(n || '').replace(/\.[^.]+$/, '');
     const sha = files.map(f => (f.hashes?.SHA256 || '').toUpperCase()).find(x => x && have.bySha.has(x)), on = files.find(f => onDisk(have, f, type));
+    const get = pickFile(files, h), usable = !!get && !!safeName(get.name, type); // the one to download, and where it goes
     return { modelId: v.modelId, versionId: v.id, name: v.model?.name || '', version: v.name || '', type, baseModel: v.baseModel || '', installed: !!(sha || on),
+      ...(usable && { file: { id: get.id, name: get.name, sizeKB: get.sizeKB }, folder: get.type === 'VAE' ? 'VAE' : FOLDERS[type] || '' }),
       installedName: sha ? have.bySha.get(sha) : on ? stem(safeName(on.name, type)) : '', files: files.map(f => stem(f.name)).filter(Boolean) };
   }
   route.busy = () => !!busy; // server.mjs: no rename while files are being read

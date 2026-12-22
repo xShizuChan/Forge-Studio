@@ -178,7 +178,7 @@ export function setup({ file, forge, forgeUp, busy, history, entryOf, incognito,
           try { if (await forgeUp() && await taggerModel()) { const t = await tagFile(h.file, () => job.stop); tags = t ? t.split(', ') : []; if (r) { r.tags = t; dirty(); } } else useTagger = false; }
           catch (e) { if (job.stop) break; console.warn('Dataset: the tagger could not look at', path.basename(h.file) + ':', e.message); }
         }
-        tags ||= promptStyle(h.prompt) === 'tags' ? promptAsTags(h.prompt) : []; // no tagger: the prompt's own tags, or the trigger alone
+        tags ||= h.view || promptStyle(h.prompt) === 'tags' ? promptAsTags(h.prompt) : []; // no tagger: the prompt's own tags (h.view: a training view of onepic.js, always tags), or the trigger alone
         const name = String(job.images + 1).padStart(3, '0');
         fs.copyFileSync(h.file, path.join(job.folder, name + path.extname(h.file).toLowerCase()), fs.constants.COPYFILE_EXCL);
         fs.writeFileSync(path.join(job.folder, name + '.txt'), captionOf(tags, opt), { flag: 'wx' }); // never over a file that is there

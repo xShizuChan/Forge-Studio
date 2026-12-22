@@ -25,7 +25,7 @@ export function fitParts(modules, fits) {
 // Which part of a picture changed: a and b are RGBA pixels, both w × h. In cells of 8 px: the cell's mean color moved clearly (over hi)
 // or it joins such a cell and moved a little (over lo); groups under `least` cells are noise. The mask is grown by `grow` cells.
 // Some checkpoints also draw everything a little darker or warmer: that shift is measured (the middle one of all cells) and does not count.
-// → { cols, rows, mask (0 / 255 per cell), share (0 to 1), shift: [r, g, b] (how b's colors moved as a whole, 0 to 255) }
+// → { cols, rows, mask (0 / 255 per cell), d (how much each cell moved, 0 to 1), share (0 to 1), shift: [r, g, b] (how b's colors moved as a whole, 0 to 255) }
 const middle = v => Float32Array.from(v).sort()[v.length >> 1] || 0;
 export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least = 4, grow = 2 } = {}) {
   const cols = Math.floor(w / cell), rows = Math.floor(h / cell), n = cols * rows, ch = [0, 1, 2].map(() => new Float32Array(n)), mask = new Uint8Array(n), seen = new Uint8Array(n);
@@ -36,6 +36,7 @@ export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least
   const shift = ch.map(middle).map(v => Math.abs(v) > 0.1 ? 0 : v), d = ch[0].map((_, i) => Math.max(...shift.map((s, c) => Math.abs(ch[c][i] - s)))), noise = middle(d); // over a tenth: most of the picture really changed
   if (noise < 0.08) { lo = Math.max(lo, noise * 1.6); hi = Math.max(hi, noise * 3); }
   hi = Math.max(hi, 0.4 * (Float32Array.from(d).sort()[Math.floor(n * 0.995)] || 0)); // next to closed eyes, a fold drawn a little differently is nothing
+  if (d.filter(v => v > 0.25).length < 6 && d.filter(v => v > 0.15).length < 40) hi = Infinity; // no spot changed strongly: the model only drew the same picture again
   for (let s = 0; s < n; s++) {
     if (seen[s] || d[s] <= hi) continue;
     const got = [s]; seen[s] = 1;
@@ -48,11 +49,11 @@ export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least
     if (got.length >= least) for (const i of got) mask[i] = 255;
   }
   const out = dilate(mask, cols, rows, grow);
-  return { cols, rows, mask: out, share: out.reduce((t, v) => t + (v ? 1 : 0), 0) / (n || 1), shift: shift.map(v => v * 255) };
+  return { cols, rows, mask: out, d, share: out.reduce((t, v) => t + (v ? 1 : 0), 0) / (n || 1), shift: shift.map(v => v * 255) };
 }
-// Is b still the picture a, whatever its colors (made night, say)? Its lines are in the same places: the two maps of brightness steps
-// between cells go together. RGBA pixels, both w × h. A picture drawn without looking at the first one does not pass.
-export function samePicture(a, b, w, h, cell = 8) {
+// How much b is still the picture a, whatever its colors: 1 when its lines are in the same places, about 0 for a picture drawn without
+// looking at a (it compares where the brightness steps from one cell to the next). RGBA pixels, both w × h.
+export function likeness(a, b, w, h, cell = 8) {
   const cols = Math.floor(w / cell), rows = Math.floor(h / cell);
   const steps = px => {
     const l = new Float64Array(cols * rows), out = [];
@@ -65,12 +66,13 @@ export function samePicture(a, b, w, h, cell = 8) {
   return pq / (Math.sqrt(pp * qq) || 1);
 }
 // Examples to click, in the words that work best, for the one in the picture (his / her by the prompt).
+export const whose = (prompt = '') => /\b(\d\+?boys?|boy|man|male)\b/i.test(prompt) && !/\b(\d\+?girls?|girl|woman|female)\b/i.test(prompt) ? 'his' : 'her';
 export function editIdeas(prompt = '') {
-  const he = /\b(\d\+?boys?|boy|man|male)\b/i.test(prompt) && !/\b(\d\+?girls?|girl|woman|female)\b/i.test(prompt), who = he ? 'his' : 'her';
+  const who = whose(prompt), he = who === 'his';
   return [`Change ${who} outfit to a blue kimono`, `Change ${who} hair color to black`, `Close ${who} eyes`, 'Add round glasses', 'Add black cat ears', `${he ? 'He' : 'She'} raises one hand and waves`];
 }
 // What to keep out: speech bubbles turn up by themselves with "say" and "talk", unless the change asks for text.
-export const editAvoid = words => 'worst quality, low quality, blurry' + (/\b(text|letters?|words?|sign|logo|bubbles?|title|caption)\b/i.test(words) ? '' : ', speech bubble, text');
+export const editAvoid = words => 'worst quality, low quality, blurry, nsfw, explicit' + (/\b(text|letters?|words?|sign|logo|bubbles?|title|caption)\b/i.test(words) ? '' : ', speech bubble, text');
 
 if (globalThis.document) setup();
 
@@ -91,13 +93,13 @@ function setup() {
     const parts = [Array.isArray(own) ? own.map(fileName) : [], f.arch === 'anima' ? f.modules || [] : [], d.modules || [], fitParts(lists.modules, x => modFits(modelCat(x.filename)).includes('anima'))].map(l => l.filter(has)).find(l => l.length);
     return parts ? shootoutForm({ ...f, arch: '' }, bare(m), 'anima', d, {}, parts) : null;
   }
-  // One change as a queue job. pic: { file, time, url } of a gallery picture → the job (its raw picture comes to done(entry, small)), or null (a toast says why).
-  async function change(h, words, done, seed = -1) {
-    const m = ckpts().find(x => bare(x) === ckpt.value) || ckpts()[0], add = addon(); if (!m || !add) return null;
+  // One change as a queue job. h: a gallery picture; which: the checkpoint → the job (the model's own picture comes to done(entry, small, pic)), or null (a toast says why).
+  async function change(h, words, done, which = ckpt.value) {
+    const m = ckpts().find(x => bare(x) === which) || ckpts()[0], add = addon(); if (!m || !add) return null;
     const pic = await load(stillUrl(h)), [width, height] = editSize(pic.naturalWidth, pic.naturalHeight), small = canvas(width, height, pic), use = formFor(m);
     if (!use) { toast('Anima needs a text encoder and a VAE, and Studio found none. Pick them once in Create with the type Anima.', 'bad'); return null; }
     const fast = recommendFor('anima', use.checkpoint).cfg <= 2; // a turbo checkpoint draws in few steps without CFG
-    const over = { ...use, prompt: `<lora:${add.name}:1> ${words}`, negative: editAvoid(words), sampler: 'Euler', scheduler: 'Simple', steps: fast ? 10 : 18, cfg: fast ? 1 : 6, shift: 6, seed, subseed: -1, subseedStrength: 0,
+    const over = { ...use, prompt: `<lora:${add.name}:1> ${words}`, negative: editAvoid(words), sampler: 'Euler', scheduler: 'Simple', steps: fast ? 10 : 18, cfg: fast ? 1 : 6, shift: 6, seed: -1, subseed: -1, subseedStrength: 0,
       styles: [], batch: 1, script: '', ad: false, cn: false, fc: false, ld: false, dd: false, spectrum: false, recFace: false, recHands: false, recUp: false, recCut: false, i2iSizeMode: 'size', width, height, i2iResize: '0', i2iDenoise: 1 };
     const j = withMode('img2img', () => snapshot(over, 1, { url: small.toDataURL('image/png'), w: width, h: height })); if (!j) return null; // snapshot said why
     Object.assign(j.body.payload.override_settings, { anima_do_reference: true, reference_max_side: 0 }); // Forge puts both back afterward
@@ -105,19 +107,27 @@ function setup() {
     // the start picture while it reads: it would draw something else entirely. A hair of difference in the shift makes it read.
     j.body.payload.distilled_cfg_scale = 6 + Math.random() / 1000;
     Object.assign(j.body, { autoSave: false, priv: incog || !!h.incog });
-    return Object.assign(j, { per: 0, pageOnly: true, noRecent: true, thumb: stillUrl(h), label: `Change · ${words.slice(0, 60)}`,
-      onDone: ens => { const raw = ens.find(x => !x.grid) || ens[0]; if (raw) Promise.resolve(done(raw, small, pic)).catch(e => { toast('Could not finish the change: ' + e.message, 'bad'); }); },
-      onCut: ens => ens.forEach(forget) }); // stopped: half a picture is of no use
+    return Object.assign(j, { per: 0, pageOnly: true, noRecent: true, hush: true, thumb: stillUrl(h), label: `Change · ${words.slice(0, 60)}`,
+      onEntry: en => { if (stopReq) forget(en); }, // stopped: half a picture is of no use
+      onDone: ens => { const raw = ens.find(x => !x.grid) || ens[0]; if (raw) Promise.resolve(done(raw, small, pic)).catch(e => { toast('Could not finish the change: ' + e.message, 'bad'); }); } });
   }
   const forget = async raw => { const r = await bulk('forget', [raw]); if (r) dropGone(r.gone); }; // the model's own answer: only its changed part is kept
-  // pic with the changed part of the answer pasted in, at pic's own size → { c, share }
+  // The part of an answer that a mask of cells keeps (0 / 255 each), at w × h, in the picture's own tone → a canvas, see-through elsewhere.
+  function part(ans, { cols, rows, shift }, mask, w, h) {
+    const k = canvas(cols, rows), kx = k.getContext('2d'), d = kx.createImageData(cols, rows); for (let i = 0; i < mask.length; i++) d.data[i * 4 + 3] = mask[i]; kx.putImageData(d, 0, 0);
+    const c = canvas(w, h, ans), x = c.getContext('2d');
+    if (shift.some(v => Math.abs(v) >= 1)) { const f = x.getImageData(0, 0, w, h); for (let i = 0; i < f.data.length; i += 4) for (let n = 0; n < 3; n++) f.data[i + n] -= shift[n]; x.putImageData(f, 0, 0); }
+    x.globalCompositeOperation = 'destination-in'; x.drawImage(k, 0, 0, w, h); return c; // cells drawn big: a soft edge about a cell wide
+  }
+  // What the model's answer changed: changedCells, and same (is it still that picture?).
+  function compare(ans, small) {
+    const was = pixels(small), is = pixels(canvas(small.width, small.height, ans));
+    return { ...changedCells(was, is, small.width, small.height), same: likeness(was, is, small.width, small.height) > 0.35 };
+  }
+  // pic with the changed part of the answer pasted in, at pic's own size → { c, share, same }
   async function paste(raw, small, pic) {
-    const ans = await load(stillUrl(raw)), W = pic.naturalWidth, H = pic.naturalHeight, m = changedCells(pixels(small), pixels(canvas(small.width, small.height, ans)), small.width, small.height);
-    const k = canvas(m.cols, m.rows), kx = k.getContext('2d'), d = kx.createImageData(m.cols, m.rows); for (let i = 0; i < m.mask.length; i++) d.data[i * 4 + 3] = m.mask[i]; kx.putImageData(d, 0, 0);
-    const part = canvas(W, H, ans), px = part.getContext('2d');
-    if (m.shift.some(v => Math.abs(v) >= 1)) { const f = px.getImageData(0, 0, W, H); for (let i = 0; i < f.data.length; i += 4) for (let c = 0; c < 3; c++) f.data[i + c] -= m.shift[c]; px.putImageData(f, 0, 0); } // back to the picture's own tone
-    px.globalCompositeOperation = 'destination-in'; px.drawImage(k, 0, 0, W, H); // cells drawn big: a soft edge about a cell wide
-    const c = canvas(W, H, pic); c.getContext('2d').drawImage(part, 0, 0); return { c, share: m.share };
+    const ans = await load(stillUrl(raw)), m = compare(ans, small), c = canvas(pic.naturalWidth, pic.naturalHeight, pic);
+    c.getContext('2d').drawImage(part(ans, m, m.mask, c.width, c.height), 0, 0); return { c, share: m.share, same: m.same };
   }
 
   // ---------- the window ----------
@@ -127,22 +137,24 @@ function setup() {
     const n = trail.length - 1; $('#edDone').hidden = !n; go.disabled = !!job || !ready(); text.disabled = !!job;
     $('#edIdeas').innerHTML = editIdeas(h.prompt).map(t => `<button class="chip" type="button">${esc(t)}</button>`).join('');
   }
-  function ready() { // what is missing, if anything
+  function ready(p = 'ed') { // what is missing, if anything, in that window's own box (#edNeed…, the avatar's #avNeed…)
     const has = ckpts().length, add = addon();
-    $('#edNeed').hidden = !listed || !!(has && add);
-    $('#edNeedText').textContent = !has ? 'This needs an Anima checkpoint, and none is in Forge’s folder.' : 'This needs an edit LoRA for Anima: a small file that teaches the checkpoint to change a picture. “Anima Edit” on CivitAI is one that works (350 MB, free; its license does not allow paid work).';
-    $('#edGet').textContent = has ? 'Show it on CivitAI' : 'Open CivitAI';
+    $(`#${p}Need`).hidden = !listed || !!(has && add);
+    $(`#${p}NeedText`).textContent = !has ? 'This needs an Anima checkpoint, and none is in Forge’s folder.' : 'This needs an edit LoRA for Anima: a small file that teaches the checkpoint to change a picture. “Anima Edit” on CivitAI is one that works (350 MB, free; its license does not allow paid work).';
+    $(`#${p}Get`).textContent = has ? 'Show it on CivitAI' : 'Open CivitAI';
     return !!(has && add);
   }
-  function fillCkpt(h) {
-    const list = ckpts().map(bare), stem = v => String(v || '').replace(/\.(safetensors|ckpt|gguf)$/i, ''), fav = [h.model, store.get('edCkpt'), readForm().checkpoint, typeDefaults('anima').checkpoint].map(x => list.find(v => x && stem(v) === stem(x))).find(Boolean) || list[0] || ''; // the picture's own first: it changes the least around it
-    fill(ckpt, list.map(v => [v, v.replace(/\.[^.]+$/, '')]), fav); ckpt.value = fav; $('#edMore').hidden = list.length < 2;
+  // A checkpoint box (row: hidden with fewer than two): the picture's own first, for it changes the least around it; then the last one picked.
+  function fillCkpt(sel, row, h) {
+    const list = ckpts().map(bare), stem = v => String(v || '').replace(/\.(safetensors|ckpt|gguf)$/i, '');
+    const fav = [h.model, store.get('edCkpt'), readForm().checkpoint, typeDefaults('anima').checkpoint].map(x => list.find(v => x && stem(v) === stem(x))).find(Boolean) || list[0] || '';
+    fill(sel, list.map(v => [v, stem(v)]), fav); sel.value = fav; row.hidden = list.length < 2;
   }
   function open(h) {
     if (!canRedo(h)) return;
     if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
     if (!listed) return toast('Wait until Forge is connected: the model list is not loaded yet');
-    trail = [h]; job = last = null; opened++; text.value = ''; say.textContent = ''; fillCkpt(h); draw(); dlg.showModal(); text.focus();
+    trail = [h]; job = last = null; opened++; text.value = ''; say.textContent = ''; fillCkpt(ckpt, $('#edMore'), h); draw(); dlg.showModal(); text.focus();
   }
   // While a change is made: the dock's own words, and what to say when the job left without a picture (stopped, removed, failed).
   function watch() {
@@ -160,8 +172,9 @@ function setup() {
         j.came = true; if (mine === opened) say.textContent = 'Putting it into the picture…';
         let msg = '', en = null;
         try {
-          const { c, share } = await paste(raw, small, pic);
-          if (!share) msg = 'Nothing changed. Say it another way, shorter and one thing at a time.';
+          const { c, share, same } = await paste(raw, small, pic);
+          if (!same) msg = 'The checkpoint drew a whole new picture instead of changing this one, so it was thrown away. Try again, or say it another way.';
+          else if (!share) msg = 'Nothing changed. Say it another way, shorter and one thing at a time.';
           else [en] = await api('/studio/edited', { method: 'POST', body: { file: from.file, time: from.time, words, png: c.toDataURL('image/png'), priv: !!raw.incog } });
         } catch (e) { msg = 'Could not finish the change: ' + e.message; }
         await forget(raw);
@@ -183,14 +196,14 @@ function setup() {
   hold.onpointerdown = () => peek(true); for (const t of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) hold.addEventListener(t, () => peek(false));
   hold.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); peek(true); } }; hold.onkeyup = () => peek(false);
   ckpt.onchange = () => store.set('edCkpt', ckpt.value);
-  $('#edGet').onclick = () => { dlg.close(); if (ckpts().length) window.Civitai.openId(2650553, 3089149); else show('civitai'); };
+  for (const b of [$('#edGet'), $('#avGet')]) b.onclick = () => { b.closest('dialog').close(); if (ckpts().length) window.Civitai.openId(2650553, 3089149); else show('civitai'); };
   dlg.addEventListener('close', () => { clearInterval(timer); for (const i of [img, was]) i.removeAttribute('src'); });
   document.addEventListener('click', e => { // in the Vary menus, under the preview and in an open picture
     const b = e.target.closest('.libmenu [data-edit]'); if (!b) return;
     const h = b.closest('#lightbox') ? lbItems[lbIndex] : shown; if (!h) return;
     if ($('#lightbox').open) $('#lightbox').close(); open(h);
   });
-  window.Edit = { open, change, forget, load, canvas, pixels, ready: () => !!(ckpts().length && addon()), fillCkpt };
+  window.Edit = { open, change, part, compare, forget, load, canvas, pixels, ckpts, bare, formFor, fillCkpt, ready }; // also for onepic.js and avatar.js
   (window.COMMANDS ||= []).push({ name: 'Say what to change', hint: 'Change a picture with words: clothes, hair, eyes, small things', keys: 'edit words instruct change outfit hair kimono glasses remove add',
     run: () => { const h = $('#lightbox').open ? lbItems[lbIndex] : shown; if (!canRedo(h)) return toast('Make or open a picture first'); if ($('#lightbox').open) $('#lightbox').close(); open(h); } });
 }

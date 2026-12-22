@@ -1427,7 +1427,7 @@ async function run(job, queued) {
         if (isVid(en) && !stopReq) window.Video.done(en.secs);
       }
       if (fix) break; // job.done stays: this picture is made again once Forge is back
-      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); mlAdd(job, entries); window.Explain?.timed(job, entries); window.Lapse?.done(job, entries); recipeAfter(job, entries); } else job.onCut?.(entries); // stopped or skipped: what Forge sent back is a cut-off picture
+      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); mlAdd(job, entries); window.Explain?.timed(job, entries); window.Lapse?.done(job, entries); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
     }
     if (fix) { // the job waits at the front; the queue goes on when Forge is back (setForge → pump)
       msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);

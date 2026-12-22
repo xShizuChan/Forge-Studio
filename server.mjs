@@ -355,8 +355,8 @@ function move(from, to, overwrite) {
 }
 const posterOf = f => f.replace(/\.mp4$/i, '.poster.png'); // a video's first frame, next to it (gallery thumbnail, "Use in")
 function saveEntry(entry) {
-  // a fixed, upscaled or cut-out copy has its source's seed and date, so the name rules give the source's name: never replace that one
-  const derived = !!(entry.fixed || entry.upscaled || entry.cutout), was = path.parse(entry.file).name, ext = path.extname(entry.file), over = !derived && data.settings.replaceAction === 'Override';
+  // a fixed, upscaled, cut-out or changed copy has its source's seed and date, so the name rules give the source's name: never replace that one
+  const derived = !!(entry.fixed || entry.upscaled || entry.cutout || entry.edited || entry.view), was = path.parse(entry.file).name, ext = path.extname(entry.file), over = !derived && data.settings.replaceAction === 'Override';
   const tails = [...(entry.poster ? ['.poster.png'] : []), ...(entry.exports || []).map(x => path.basename(x.file).slice(was.length))]; // "<name> 128x128 12fps.gif"
   let to;
   for (let tries = 0; ; tries++) { // Number Suffix: if a name gets taken between the check and the move, pick the next one
@@ -720,14 +720,15 @@ async function sheet(req) {
   saveData();
   return done;
 }
-// A picture the page made out of a gallery picture: a change in words with only the changed part pasted in (edit.js), or a new view of
-// a character to train a LoRA on (onepic.js: view, with its own prompt, checkpoint and seed; it stays unsaved, the dataset gets a copy).
+// A picture the page made. A change in words, with only the changed part pasted into a gallery picture (edit.js: file, time, words); or a
+// new view of a character to train a LoRA on (onepic.js: view, with its own prompt, checkpoint and seed; file: the gallery picture it was
+// made from, none for one from the PC). A view is never saved by itself: the dataset gets a copy.
 async function edited(req) {
-  const b = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most')), src = entryOf(b.file, b.time);
-  if (!src || src.kind === 'video') throw Object.assign(new Error('not in gallery'), { code: 404 });
-  const image = sheetPng(b.png).toString('base64'), priv = !!incog || b.priv === true || !!src.incog, str = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
+  const b = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most')), src = b.file && entryOf(b.file, b.time), str = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
+  if (b.view === undefined || b.file ? !src || src.kind === 'video' : false) throw Object.assign(new Error('not in gallery'), { code: 404 });
+  const image = sheetPng(b.png).toString('base64'), priv = !!incog || b.priv === true || !!src?.incog;
   if (b.view === undefined) return derived(src, { image }, priv, 'edit', { edited: [...(Array.isArray(src.edited) ? src.edited : []), str(b.words, 300)].slice(-20) });
-  return derived({ file: src.file, mode: 'img2img', preset: 'training view', prompt: str(b.prompt, 5000), negative: '', infotext: '', model: str(b.model, 300), seed: Number.isFinite(b.seed) ? b.seed : -1 },
+  return derived({ file: src?.file, mode: 'img2img', preset: 'training view', prompt: str(b.prompt, 5000), negative: '', infotext: '', model: str(b.model, 300), seed: Number.isFinite(b.seed) ? b.seed : -1 },
     { image }, priv, 'view', { view: str(b.view, 80) || 'view' }, false);
 }
 // Tag suggestions: Forge's tag-autocomplete list, read on first use and kept (until Forge's folder changes). Missing: an empty

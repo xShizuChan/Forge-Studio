@@ -71,7 +71,8 @@ function setup() {
   const dlg = $('#setDlg');
 
   // ---------- the helper ----------
-  // cells: [{ over, cap, data, draft? }]. over: form fields for that picture; draft: the whole form of a draft (Finish makes it in full).
+  // cells: [{ over, cap, data, draft?, src? }]. over: form fields for that picture; draft: the whole form of a draft (Finish makes it in full);
+  // src: its own start image ({ url, w, h }) instead of the form's.
   // opts: { mode, shot (the Draft switch counts), keep (pictures are saved, not left unsaved), quiet (finish even with a dialog open),
   //   hint, cols (grid columns on a wide window), foot ({ name: fn(set, madeCells) } for data-foot buttons), cell(cell, set), finish(set, madeCells),
   //   none(set) (over without a picture), each(job, cell) (a last word on every job) }. → the set, or null (a toast says why).
@@ -80,11 +81,10 @@ function setup() {
     if (queue.length + cells.length > Q_MAX) { toast(`The queue holds ${Q_MAX} waiting jobs at most: ${title} needs ${plural(cells.length, 'place')}`, 'bad'); return null; }
     const id = `${PAGE_ID}-${++nid}`, jobs = [], set = { ...opts, id, kind, title, cells: [] };
     for (const [i, c] of cells.entries()) {
-      const job = withMode(opts.mode || mode, () => (opts.shot ? shot : snapshot)(c.over, 1)); // Create's "Then" steps never run on a set's pictures (app.js recipeAfter)
+      const job = withMode(opts.mode || mode, () => (opts.shot ? shot : snapshot)(c.over, 1, c.src)); // Create's "Then" steps never run on a set's pictures (app.js recipeAfter)
       if (!job) return null; // snapshot said why
       if (c.draft) { job.body.draft = draftOf(c.draft); job.form = c.draft; }
       Object.assign(job, { per: 0, set: { id, i }, label: `${job.body.draft ? 'Draft · ' : ''}${title} · ${c.cap}` });
-      opts.each?.(job, c);
       if (!opts.keep) job.body.autoSave = false; // kept unsaved, like a sheet's cells
       opts.each?.(job, c);
       set.cells.push({ jobId: job.id, cap: c.cap, data: c.data }); jobs.push(job);

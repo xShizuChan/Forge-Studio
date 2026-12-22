@@ -894,13 +894,22 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 #spotImg { display: block; } /* its size is set by spot.js fit() */
 #spotCv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 /* edit.js: the picture, and the one before it on top while the button is held */
-#editDlg { height: fit-content; max-height: 92vh; }
+#editDlg, #opDlg, #avDlg { height: fit-content; max-height: 92vh; }
 #editDlg input { width: 100%; }
 .edview { position: relative; width: fit-content; margin: 8px auto 0; }
 .edview img { display: block; max-width: 100%; max-height: 46vh; border-radius: 10px; }
 #edWas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .edrow { justify-content: center; margin-top: 8px; }
 #edIdeas { margin-top: 10px; }
+/* avatar.js */
+#avPic { display: block; max-width: 100%; max-height: 46vh; margin: 10px auto; border-radius: 10px; background: repeating-conic-gradient(var(--field) 0 25%, var(--stage) 0 50%) 0 0 / 16px 16px; }
+/* onepic.js: the picture beside its two boxes; a left-out picture is dim */
+.ophave { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 16px; margin-top: 10px; }
+#opPic { width: 100%; border-radius: 10px; display: block; }
+.ophave textarea { width: 100%; }
+#opDrop { min-height: 150px; margin-top: 10px; } #opDrop.slim { min-height: 0; padding: 8px 12px; } #opDrop.slim svg { display: none; }
+@media (max-width: 560px) { .ophave { grid-template-columns: 1fr; } #opPic { max-width: 220px; } }
+#setGrid figure:has([data-act="in"]) .setpic { opacity: .3; }
 #edHold { touch-action: none; }
 /* story.js: the story, then its scenes (a numbered list: the line of the story beside what the picture shows) */
 #storyDlg { height: fit-content; max-height: 92vh; }

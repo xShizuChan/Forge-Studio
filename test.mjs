@@ -28,6 +28,9 @@ import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords, firstSettings
 import { notesFrom, creatorOf } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
 import { explainError } from './public/errors.js';
+import { editLoras, editSize, changedCells, likeness, fitParts, editIdeas, editAvoid } from './public/edit.js';
+import { eyesOf, mouthOf, spotMask } from './public/avatar.js';
+import { VIEWS, whoLooks, viewPrompt, lookTags, cropBox, trimEdges, W as VIEW_W, H as VIEW_H } from './public/onepic.js';
 import * as FL from './public/arrange.js';
 import { addRecent, mergeRecent, removeRecent, MAX as RECENT_MAX } from './public/recent.js';
 import { speechWhy, findLoras, setLoraWeight, removeLora, tagWord, tagInsert, tagKey, promptTags, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
@@ -2697,4 +2700,51 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     } finally { https.get = real; }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   console.log('batch 11 ok');
+}
+
+{ // Say what to change (public/edit.js) and LoRA from one picture (public/onepic.js): what they work out without a page
+  assert.deepEqual(editLoras([{ name: 'AnimeEditV2', t: 'anima' }, { name: 'anima_edit_v3', t: 'anima' }, { name: 'Anima Edition', t: 'anima' }, { name: 'My edits', t: 'anima' }, { name: 'QwenEdit', t: 'qwen' }], l => l.t).map(l => l.name), ['AnimeEditV2', 'anima_edit_v3'], 'made for Anima, "edit" and not "edition"');
+  for (const [w, h] of [[832, 1216], [1280, 1856], [3000, 1000], [512, 512], [100, 4000]]) {
+    const [x, y] = editSize(w, h); assert.ok(x % 16 === 0 && y % 16 === 0 && x >= 256 && y >= 256, 'steps of 16'); if (Math.max(w, h) / Math.min(w, h) < 4) { assert.ok(x * y <= 1.12e6); assert.ok(Math.abs(x / y - w / h) < 0.05 * w / h, 'the same shape'); }
+  }
+  const vae = { filename: 'C:\\F\\models\\VAE\\a.safetensors', model_name: 'a' }, te = { filename: 'C:\\F\\models\\text_encoder\\t.safetensors', model_name: 't' }, no = { filename: 'C:\\F\\models\\text_encoder\\clip.safetensors', model_name: 'clip' };
+  assert.deepEqual(fitParts([vae, no, te], m => m !== no), ['t', 'a']); assert.deepEqual(fitParts([vae, no], m => m !== no), [], 'one without the other is no use');
+
+  // a made-up picture (stripes, so there are lines), and what the model could send back
+  const w = 320, h = 320, pic = (fn = () => null) => { const d = new Uint8Array(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4, c = fn(x, y) || [(x >> 5) % 2 ? 180 : 90, (y >> 4) % 2 ? 160 : 100, 120]; d.set([...c, 255], i); } return d; };
+  const base = pic(), at = (m, x, y) => m.mask[(y >> 3) * m.cols + (x >> 3)] > 0, patch = pic((x, y) => x >= 96 && x < 160 && y >= 160 && y < 224 ? [250, 20, 40] : null);
+  assert.equal(changedCells(base, base, w, h).share, 0, 'the same picture: nothing changed');
+  const m = changedCells(base, patch, w, h); assert.ok(at(m, 128, 190) && !at(m, 20, 20) && !at(m, 300, 190), 'only the patch'); assert.ok(m.share > 0.04 && m.share < 0.12, String(m.share));
+  const warm = patch.map((v, i) => i % 4 === 0 ? Math.min(255, v + 10) : v), m2 = changedCells(base, warm, w, h);
+  assert.ok(at(m2, 128, 190) && !at(m2, 20, 20) && Math.round(m2.shift[0]) === 10 && Math.round(m2.shift[2]) === 0, 'a checkpoint that draws everything redder: measured, not counted');
+  assert.equal(changedCells(base, base.map((v, i) => i % 4 === 3 ? v : Math.min(255, v + (i % 7) * 3)), w, h).share, 0, 'drawn a little differently everywhere: nothing changed');
+  assert.ok(likeness(base, base, w, h) > 0.99 && likeness(base, warm, w, h) > 0.6, 'still the same picture'); let r = 7; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647, blob = Array.from({ length: 400 }, () => rnd() * 255);
+  assert.ok(likeness(base, pic((x, y) => Array(3).fill(blob[Math.floor((y + 5) / 23) * 20 + Math.floor((x + 9) / 27)])), w, h) < 0.35, 'another picture');
+  assert.ok(editIdeas('1boy, black hair').every(t => !/\bher\b|\bshe\b/i.test(t)) && editIdeas('1girl, 1boy').some(t => /\bher\b/.test(t)) && editIdeas().length === 6);
+  assert.ok(/speech bubble, text/.test(editAvoid('close her eyes')) && !/speech bubble/.test(editAvoid('add a speech bubble that says hi')));
+
+  const who = whoLooks('masterpiece, best quality, <lora:Mika:0.8>, 1girl, solo, (long silver hair:1.2), bob cut, red eyes, hair ribbon, black dress, white collar, smile, from side, city street, looking at viewer, closed eyes');
+  assert.deepEqual(who, { look: '1girl, long silver hair, bob cut, red eyes', wear: 'hair ribbon, black dress, white collar' }); assert.deepEqual(whoLooks(''), { look: '', wear: '' });
+  const v = VIEWS.find(x => x.name === 'From behind'), p = viewPrompt(v, who.look, who.wear), coat = viewPrompt(VIEWS.find(x => x.other), who.look, who.wear);
+  assert.ok(/multiple views.*1girl, solo, long silver hair, bob cut, red eyes, hair ribbon, black dress, white collar, on the left: front view\. on the right: the same girl, upper body, seen from behind/.test(p.prompt));
+  assert.ok(p.tags.startsWith('1girl, solo, long silver hair') && !/on the left|multiple views/.test(p.tags), 'its caption says nothing about the trick'); assert.ok(!/black dress/.test(coat.prompt), 'in other clothes');
+  assert.ok(/the same boy/.test(viewPrompt(v, '1boy, short hair', '').prompt)); assert.ok(viewPrompt(v, 'pink hair', '').tags.startsWith('1girl, solo, pink hair'));
+  assert.equal(lookTags('1girl, solo, long silver hair, red eyes'), 'long silver hair, red eyes', 'the trigger word learns the looks');
+  assert.equal(new Set(VIEWS.map(x => x.name)).size, VIEWS.length); assert.ok(VIEWS.filter(x => x.other).length >= 2);
+  for (const [a, b, at] of [[832, 1216, 0.5], [1920, 1080, 0], [1920, 1080, 1], [600, 3000, 0.5]]) { const c = cropBox(a, b, at); assert.ok(c.x >= 0 && c.x + c.w <= a + 0.01 && c.y === 0 && c.h <= b + 0.01 && Math.abs(c.w / c.h - VIEW_W / VIEW_H) < 1e-6); }
+  assert.equal(cropBox(1920, 1080, 1).x + cropBox(1920, 1080, 1).w, 1920, 'moved all the way to the right');
+  const soft = fn => pic((x, y) => fn?.(x, y) || [80 + (x * 7 + y * 3) % 23, 100, 120]); assert.deepEqual(trimEdges(soft(), w, h), { x: 0, y: 0, w, h }, 'no strip: nothing cut');
+  const strip = trimEdges(soft((x, y) => y < 14 || x < 9 ? [255, 255, 255] : null), w, h); assert.ok(strip.x >= 9 && strip.x < 13 && strip.y >= 14 && strip.y < 18 && strip.x + strip.w === w && strip.y + strip.h === h, JSON.stringify(strip));
+  assert.deepEqual(trimEdges(soft((x, y) => y < 100 ? [255, 255, 255] : null), w, h), { x: 0, y: 0, w, h }, 'a wide one belongs to the picture');
+  assert.ok(trimEdges(soft((x, y) => x >= w - 40 ? [255, 255, 255] : null), w, h).w <= w - 40, 'a wider plain strip goes too'); assert.equal(trimEdges(soft((x, y) => x >= w - 40 ? [y % 200, 255, 255] : null), w, h).w, w, 'but not a wider part with something in it');
+
+  // the talking avatar: the eyes and the mouth among everything that changed (how much each cell moved: noise, a wide faint part, the spots)
+  const cols = 100, rows = 120, moved = (...boxes) => { const d = new Float32Array(cols * rows).fill(0.03); for (const [x0, y0, x1, y1, v] of [[0, 100, 99, 119, 0.28], ...boxes]) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) d[y * cols + x] = v; return d; };
+  const eyes = eyesOf(moved([30, 40, 36, 44, 0.9], [54, 38, 60, 42, 0.8], [70, 10, 71, 11, 0.6]), cols, rows);
+  assert.deepEqual([eyes.x, eyes.y, eyes.dx, eyes.dy, eyes.cells.length], [45, 41, 24, -2, 70], 'the two sharpest spots, at about the same height');
+  assert.equal(eyesOf(moved([30, 40, 36, 44, 0.9]), cols, rows).dx, 14, 'one eye'); assert.equal(eyesOf(moved(), cols, rows), null, 'no strong change: no eyes');
+  const mouth = mouthOf(moved([44, 55, 48, 57, 0.4], [80, 60, 90, 70, 0.9], [45, 41, 46, 41, 0.9]), cols, rows, eyes);
+  assert.ok(mouth && mouth.x === 46 && mouth.y === 56 && mouth.cells.length === 15, 'under the eyes, not the stronger spot beside the face'); assert.equal(mouthOf(moved([80, 60, 90, 70, 0.9]), cols, rows, eyes), null, 'open already: nothing changes there');
+  const k = spotMask(mouth.cells, cols, rows); assert.ok(k[56 * cols + 46] === 255 && k[56 * cols + 42] === 255 && k[56 * cols + 41] === 0, 'two cells bigger');
+  console.log('batch 15 ok');
 }

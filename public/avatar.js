@@ -1,0 +1,154 @@
+// Forge Studio: Talking avatar (Vary menu → A talking avatar…). Two changes in words (edit.js) close the eyes and open the mouth of a picture;
+// of each only that spot goes into the picture, so nothing else moves between the frames. With the background cut out that makes the four
+// pictures an avatar app needs (still, blink, talking, talking and blinking). A module loaded after app.js and edit.js (uses $, api, toast,
+// start, queue, running, shown, lbItems, lbIndex, stillUrl, fileName, canRedo, listed, mode, cutModel); the helpers at the top touch no DOM (test.mjs).
+import { whose } from './edit.js';
+import { dilate } from './inpaint.js';
+import { alphaBox, tidyAlpha } from './emote.js';
+
+// Cells that hang together: one of them at least hi, the others at least lo (and inside, when given) → [{ cells, x, y (its middle), w, sum }], biggest first.
+function groups(d, cols, rows, hi, lo, inside = () => true) {
+  const seen = new Uint8Array(d.length), out = [];
+  for (let s = 0; s < d.length; s++) {
+    if (seen[s] || d[s] < hi || !inside(s % cols, Math.floor(s / cols))) continue;
+    const cells = [s]; let x0 = cols, x1 = 0, y0 = rows, y1 = 0, sum = 0; seen[s] = 1;
+    for (let q = 0; q < cells.length; q++) {
+      const x = cells[q] % cols, y = (cells[q] - x) / cols; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); sum += d[cells[q]];
+      for (let v = Math.max(0, y - 1); v <= Math.min(rows - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(cols - 1, x + 1); u++) { const i = v * cols + u; if (!seen[i] && d[i] >= lo && inside(u, v)) { seen[i] = 1; cells.push(i); } }
+    }
+    out.push({ cells, x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0 + 1, sum });
+  }
+  return out.sort((p, q) => q.sum - p.sum);
+}
+const most = v => v.reduce((t, x) => Math.max(t, x), 0);
+// Where the eyes are, from how much each cell changed when they closed (changedCells' d): nothing in the picture changes as strongly.
+// → { cells, x, y (the middle between them), dx, dy (from the left eye to the right one) }, or null.
+export function eyesOf(d, cols, rows) {
+  const top = most(d); if (top < 0.3) return null;
+  const [a, ...rest] = groups(d, cols, rows, top * 0.55, top * 0.22), b = rest.find(g => { const x = Math.abs(g.x - a.x), y = Math.abs(g.y - a.y); return g.sum > a.sum * 0.2 && y < x * 0.65 && x > a.w * 0.8 && x < a.w * 6; });
+  if (!b) return { cells: a.cells, x: a.x, y: a.y, dx: a.w * 2, dy: 0 }; // one eye: winking, or half the face is hidden
+  const [l, r] = a.x < b.x ? [a, b] : [b, a]; return { cells: [...a.cells, ...b.cells], x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, dx: r.x - l.x, dy: r.y - l.y };
+}
+// The mouth, from how much each cell changed when it opened: the strongest spot below the middle of the eyes, in the head's own direction
+// (a third to a bit over one eye distance down, under half to each side). → { cells }, or null: it did not change (it is open already).
+export function mouthOf(d, cols, rows, eyes) {
+  const far = Math.hypot(eyes.dx, eyes.dy), ux = eyes.dx / far, uy = eyes.dy / far;
+  const inside = (x, y) => { const px = x - eyes.x, py = y - eyes.y, down = (py * ux - px * uy) / far, side = (px * ux + py * uy) / far; return down > 0.32 && down < 1.2 && Math.abs(side) < 0.45; };
+  const top = most(d.map((v, i) => inside(i % cols, Math.floor(i / cols)) ? v : 0)); if (top < 0.12) return null;
+  return groups(d, cols, rows, top * 0.55, top * 0.25, inside)[0] || null;
+}
+// A spot's cells as a mask (0 / 255), a little bigger than the spot.
+export function spotMask(cells, cols, rows, grow = 2) { const m = new Uint8Array(cols * rows); for (const i of cells) m[i] = 255; return dilate(m, cols, rows, grow); }
+
+if (globalThis.document) setup();
+
+function setup() {
+  const dlg = $('#avDlg'), cv = $('#avPic'), say = $('#avSay'), go = $('#avGo'), cut = $('#avCut'), ckpt = $('#avCkpt'), E = () => window.Edit;
+  const NAMES = ['1 still', '2 blink', '3 talking', '4 talking and blinking'];
+  let av = null; // the picture on show: { h, pic, busy, eyes, mouth (canvases with only that spot), shut (the mouth one is the closed mouth: it was open), alpha, frames }
+  let mic = null, raf = 0, talk = 0, blink = 0, nextBlink = 0, fake = 0, on = -1; // talk, blink, fake: until when (performance.now()); on: the frame on the canvas
+
+  // ---------- making the frames ----------
+  // One change of the picture (edit.js): the answer and how much each cell moved. It waits its turn in the queue.
+  const changed = (a, words) => new Promise((ok, bad) => {
+    let came = false, j = null;
+    E().change(a.h, words, async (raw, small) => {
+      came = true; try { const ans = await E().load(stillUrl(raw)); await E().forget(raw); ok({ ans, ...E().compare(ans, small) }); } catch (e) { bad(e); }
+    }, ckpt.value).then(job => {
+      if (!(j = job)) return bad(new Error('')); // change said why
+      start(j); const t = setInterval(() => {
+        if (came) return clearInterval(t); if (running?.id === j.id) { a.now = $('#progText').textContent; return; }
+        if (!queue.some(q => q.id === j.id)) { clearInterval(t); bad(new Error('Stopped.')); }
+      }, 400);
+    }, bad);
+  });
+  async function make(a) {
+    const who = whose(a.h.prompt), W = a.pic.naturalWidth, H = a.pic.naturalHeight;
+    const layer = (c, cells) => E().part(c.ans, c, spotMask(cells, c.cols, c.rows), W, H);
+    const step = async (n, text, words, find) => { a.step = `${text} (${n} of 2)…`; a.now = ''; const c = await changed(a, words); return c.same && { c, found: find(c) }; };
+    let eyes = null; for (let i = 0; i < 2 && !eyes?.found; i++) eyes = await step(1, 'Closing the eyes', `Close ${who} eyes.`, c => eyesOf(c.d, c.cols, c.rows)); // now and then another picture comes back: once more
+    if (!eyes?.found) throw new Error('Could not find the eyes. It works best when the face is large and seen from the front, with open eyes.');
+    const find = c => mouthOf(c.d, c.cols, c.rows, eyes.found); let mouth = await step(2, 'Opening the mouth', `Open ${who} mouth.`, find); a.shut = false;
+    if (!mouth?.found) { mouth = await step(2, 'Closing the mouth', `Close ${who} mouth.`, find); a.shut = true; } // no change: it is open in the picture already
+    if (!mouth?.found) throw new Error('Could not find the mouth. It works best when the face is large and seen from the front.');
+    a.eyes = layer(eyes.c, eyes.found.cells); a.mouth = layer(mouth.c, mouth.found.cells);
+    a.step = 'Cutting out the background…'; a.now = ''; if (!a.h.cutout) a.alpha = await outline(a.pic).catch(e => { a.note = /no background remover/i.test(e.message) ? 'The background stays: this Forge has no background remover. The Cutout tab can install it.' : 'The background stays: ' + e.message; return null; });
+  }
+  // The picture's outline (the background remover chosen in Studio), without specks: a canvas that is solid where the character is.
+  async function outline(pic) {
+    const c = E().canvas(pic.naturalWidth, pic.naturalHeight, pic), { image } = await api('/studio/rembg-any', { method: 'POST', body: { image: c.toDataURL('image/png'), model: cutModel() } });
+    const o = E().canvas(c.width, c.height, await E().load(image)), x = o.getContext('2d'), d = x.getImageData(0, 0, o.width, o.height), a = new Uint8Array(o.width * o.height);
+    for (let i = 0; i < a.length; i++) a[i] = d.data[i * 4 + 3]; tidyAlpha(a, o.width, o.height); for (let i = 0; i < a.length; i++) d.data[i * 4 + 3] = a[i];
+    x.putImageData(d, 0, 0); return o;
+  }
+  function frames(a) { // still, blink, talking, both: all cut to the same box, so they sit exactly on each other
+    const W = a.pic.naturalWidth, H = a.pic.naturalHeight, open = !!a.shut;
+    const all = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([eyes, talks]) => {
+      const c = E().canvas(W, H, a.pic), x = c.getContext('2d'); if (eyes) x.drawImage(a.eyes, 0, 0); if (!!talks !== open) x.drawImage(a.mouth, 0, 0);
+      if (a.alpha && cut.checked) { x.globalCompositeOperation = 'destination-in'; x.drawImage(a.alpha, 0, 0); } return c;
+    });
+    const b = alphaBox(E().pixels(all[0]), W, H); if (!b) return all;
+    return all.map(c => { const o = E().canvas(b.w, b.h); o.getContext('2d').drawImage(c, -b.x, -b.y); return o; });
+  }
+
+  // ---------- the window ----------
+  function draw() {
+    const a = av; if (!a) return; const has = !!a.frames;
+    $('#avHave').hidden = !has; $('#avMore').hidden = has || ckpt.options.length < 2; $('#avAgain').hidden = !has; $('#avAgain').disabled = a.busy; $('#avCutRow').hidden = !a.alpha;
+    go.textContent = has ? 'Download the 4 pictures' : 'Make it talk'; go.disabled = a.busy || !(has || E().ready('av')); $('#avMic').textContent = mic ? 'Stop the microphone' : 'Test with my microphone'; on = -1;
+    if (has) { if (!raf) raf = requestAnimationFrame(loop); } else { cv.width = a.pic.naturalWidth; cv.height = a.pic.naturalHeight; cv.getContext('2d').drawImage(a.pic, 0, 0); }
+  }
+  async function run() {
+    const a = av; if (!a || a.busy) return; a.busy = true; a.frames = null; a.note = ''; draw();
+    const t = setInterval(() => { if (av === a) say.textContent = a.now ? `${a.step} ${a.now}` : a.step || ''; }, 300);
+    try { await make(a); a.frames = frames(a); a.end = a.note || 'Done. It blinks by itself; test the voice below.'; if (!dlg.open || av !== a) toast('Your talking avatar is ready: open it again from the same picture’s Vary menu'); }
+    catch (e) { a.end = e.message; }
+    clearInterval(t); a.busy = false; if (av === a) { say.textContent = a.end; draw(); }
+  }
+  async function open(h) {
+    if (!canRedo(h)) return;
+    if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
+    if (!listed) return toast('Wait until Forge is connected: the model list is not loaded yet');
+    if (av?.h.file !== h.file) { let pic; try { pic = await E().load(stillUrl(h)); } catch (e) { return toast(e.message, 'bad'); } av = { h, pic }; say.textContent = ''; E().fillCkpt(ckpt, $('#avMore'), h); } // the same picture again: as it was left
+    E().ready('av'); draw(); dlg.showModal(); draw();
+  }
+
+  // ---------- alive: it blinks by itself and opens its mouth when it hears you ----------
+  function level() { // how loud it is now, and whether that is speech: clearly over what the room sounds like
+    mic.an.getFloatTimeDomainData(mic.buf); let t = 0; for (const v of mic.buf) t += v * v; const v = Math.sqrt(t / mic.buf.length);
+    mic.room += (v - mic.room) * (v < mic.room ? 0.2 : 0.002); return v > Math.max(0.01, mic.room * 2.5);
+  }
+  function loop(t) {
+    raf = 0; const a = av; if (!dlg.open || !a?.frames) return;
+    if (t > nextBlink) { if (nextBlink) blink = t + 130; nextBlink = t + 2200 + Math.random() * 3800; }
+    if (mic ? level() : t < fake && Math.sin(t / 47) + Math.sin(t / 131) > -0.2 && Math.sin(t / 620) > -0.6) talk = t + 90; // fake: syllables and short breaks
+    const n = (t < blink ? 1 : 0) + (t < talk ? 2 : 0);
+    if (n !== on) { on = n; const f = a.frames[n]; if (cv.width !== f.width || cv.height !== f.height) { cv.width = f.width; cv.height = f.height; } const x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height); x.drawImage(f, 0, 0); }
+    raf = requestAnimationFrame(loop);
+  }
+  function hush() { if (!mic) return; for (const t of mic.stream.getTracks()) t.stop(); mic.ctx.close().catch(() => {}); mic = null; }
+  $('#avMic').onclick = async () => {
+    if (mic) { hush(); return draw(); }
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { return toast(e.name === 'NotAllowedError' ? 'The browser did not allow the microphone. Click the icon left of the address to change that.' : 'No microphone found', 'bad'); }
+    if (!dlg.open) return stream.getTracks().forEach(t => t.stop()); // closed while the browser asked
+    const ctx = new AudioContext(), an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an); mic = { stream, ctx, an, buf: new Float32Array(an.fftSize), room: 0.01 }; fake = 0; draw();
+  };
+  $('#avFake').onclick = () => { hush(); fake = performance.now() + 6000; draw(); };
+  cut.onchange = () => { if (av?.frames) { av.frames = frames(av); draw(); } };
+  ckpt.onchange = () => store.set('edCkpt', ckpt.value);
+  $('#avAgain').onclick = run;
+  go.onclick = () => {
+    if (!av?.frames) return run();
+    const name = fileName(av.h.file).replace(/\.[^.]+$/, '');
+    av.frames.forEach((c, i) => setTimeout(() => { const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = `${name} ${NAMES[i]}.png`; a.click(); }, i * 250)); // as the emote sizes in Cutout
+    toast('Four pictures are on their way to your Downloads folder');
+  };
+  dlg.addEventListener('close', () => { hush(); fake = 0; if (raf) cancelAnimationFrame(raf); raf = 0; });
+  document.addEventListener('click', e => { // in the Vary menus, under the preview and in an open picture
+    const b = e.target.closest('.libmenu [data-avatar]'); if (!b) return;
+    const h = b.closest('#lightbox') ? lbItems[lbIndex] : shown; if (!h) return;
+    if ($('#lightbox').open) $('#lightbox').close(); open(h);
+  });
+  (window.COMMANDS ||= []).push({ name: 'Talking avatar', hint: 'Makes a picture blink and talk along with your voice', keys: 'pngtuber vtuber avatar veadotube microphone stream talk mouth blink',
+    run: () => { const h = $('#lightbox').open ? lbItems[lbIndex] : shown; if (!canRedo(h)) return toast('Make or open a picture first'); if ($('#lightbox').open) $('#lightbox').close(); open(h); } });
+}

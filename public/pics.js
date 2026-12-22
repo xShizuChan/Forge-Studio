@@ -145,13 +145,15 @@ function setup() {
   // ---------- LoRA dataset (picindex.mjs makes it; batch 6's Train tab reuses POST /studio/pics/dataset) ----------
   let dsFiles = [], dsParent = '', dsTyped = false, dsTimer = 0;
   const safe = s => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim();
-  async function openDataset(hs) {
+  let dsThen = null; // what to do with the finished folder (onepic.js goes on to the Train tab)
+  async function openDataset(hs, { drop, then = null } = {}) { // drop: tags for “Leave out these tags”
     const stills = hs.filter(h => !isVid(h));
     if (!stills.length) return toast('Select pictures first: clips can’t go into a dataset', 'bad');
     dsFiles = stills.map(h => ({ file: h.file, time: h.time }));
     const s = D.settings, base = String(s.saveFolder || '').replace(/\\[^\\]*\[.*$/, '').replace(/\\$/, ''); // the save folder up to its first [token]
     // next to the save folder, not inside it: the save folder's scan would take the copies in as gallery pictures
     dsParent = s.datasetFolder ? s.datasetFolder.replace(/\\[^\\]+$/, '') : base ? (base.includes('\\') ? base.replace(/\\[^\\]+$/, '') : base) + '\\LoRA datasets' : '';
+    dsThen = then; if (drop !== undefined) $('#dsDrop').value = drop;
     dsTyped = false; $('#dsTrigger').value = ''; $('#dsFolder').value = dsParent ? dsParent + '\\dataset' : '';
     const can = (forgeUp && lists.taggers?.length > 0) || stills.every(h => picTags.has(h.file));
     $('#dsTagger').checked = can; $('#dsTagger').disabled = !can; $('#dsInstall').hidden = can || !forgeUp || lists.taggers?.length > 0;
@@ -171,6 +173,7 @@ function setup() {
     clearTimeout(dsTimer);
     if (r.busy) { dsTimer = setTimeout(async () => { let n; try { n = await api('/studio/pics/dataset'); } catch { n = r; } running(n); }, 700); return; }
     idle(); $('#dsDlg').close();
+    const then = dsThen; dsThen = null; if (then && !r.error && !r.stopped) then(r, $('#dsTrigger').value.trim());
     if (r.error) toast(`The dataset stopped: ${r.error}. What was copied (${plural(r.images, 'picture')}) stays in ${r.folder}`, 'bad');
     else toast(`${r.stopped ? 'Stopped' : 'Dataset ready'}: ${plural(r.images, 'picture')} in ${r.folder}` + (r.skipped ? ` (${r.skipped} skipped: clips, or pictures no longer there)` : ''));
   }

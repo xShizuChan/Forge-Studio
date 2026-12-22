@@ -131,10 +131,11 @@ const shared = lists => lists.length ? [...new Set(lists[0])].filter(p => lists.
 const QUALITY = /^(masterpiece|(best|amazing|high|good|normal|low|worst|medium) quality|score_\d+(_up)?|source_\w+|absurdres|highres|(very )?aesthetic|newest|recent|(very )?awa|year \d{4}|anime coloring|detailed shading|soft lighting|ultra[- ]detailed|extremely detailed|(4|8)k)$/i;
 export const isQuality = tag => QUALITY.test(String(tag).trim());
 // Looks (hair, eyes, body: short tags) join the name as the card's looks; framing, background and the like belong to the picture.
-const LOOK = /\b(hair|eyes?|pupils|bangs|braids?|ponytails?|twintails|ahoge|breasts|skin|ears|tail|horns?|wings|freckles|fangs?|eyebrows|eyelashes|petite|muscular|curvy)\b/i;
+const LOOK = /\b(hair|eyes?|pupils|bangs|bob|hime|buns?|drills|afro|dreadlocks|beard|mustache|scars?|moles?|heterochromia|braids?|ponytails?|twintails|ahoge|breasts|skin|ears|tail|horns?|wings|freckles|fangs?|eyebrows|eyelashes|petite|muscular|curvy)\b/i;
 // …but a hair ribbon, closed eyes or an eye patch belongs to an outfit or an expression
 const NOT_LOOK = /\b(ribbons?|ornaments?|bows?|flowers?|bands?|clips?|pins?|ties?|scrunchies?|accessor(y|ies)|closed|wink|patch|covering|tight|towel)\b/i;
 const SCENE = /^(solo|\d\+?(girl|boy)s?|(full|upper|lower) body|cowboy shot|portrait|close-?up|wide shot|looking at (the )?viewer|from (above|below|side|behind)|on (left|right) side|.*\bbackground)$/i;
+export const isLook = x => LOOK.test(x) && !NOT_LOOK.test(x) && x.split(' ').length <= 4, isScene = x => SCENE.test(x);
 // ponytail: a guess by shared comma parts and the two word lists above (whatever every preset of a type has in common: looks, the rest one
 // outfit "From presets"); a sentence stays in the outfit. The editor fixes the rest.
 // presets of one character → { name, trigger, negative, types, outfits: [From presets], expressions: [] }. Never changes them.
@@ -145,7 +146,7 @@ export function cardFromPresets(presets, name) {
     const tag = findLoras(ps[0].prompt || '')[0], lora = tag ? tag.name.trim() : '', w = Number(tag?.weight);
     const lists = ps.map(p => splitParts(p.prompt).filter(x => !(lora && findLoras(x).some(l => l.name.trim() === lora) && x.startsWith('<lora:'))));
     const firsts = new Set(lists.map(l => l[0] || '')), trigger = firsts.size === 1 && !isQuality([...firsts][0]) ? [...firsts][0] : '';
-    const parts = shared(lists).filter(x => x !== trigger && !isQuality(x) && !SCENE.test(x)), look = x => LOOK.test(x) && !NOT_LOOK.test(x) && x.split(' ').length <= 4;
+    const parts = shared(lists).filter(x => x !== trigger && !isQuality(x) && !isScene(x)), look = isLook;
     return { arch, n: ps.length, lora, weight: Number.isFinite(w) && tag.weight !== '' ? w : 1, trigger: [trigger, ...parts.filter(look)].filter(Boolean).join(', '), outfit: parts.filter(x => !look(x)).join(', '),
       negative: shared(ps.map(p => splitParts(p.negative))).join(', ') };
   });

@@ -5,6 +5,7 @@
 // so test.mjs feeds it headers. The key signatures follow Forge's own detection (huggingface_guess/detection.py).
 import fs from 'node:fs';
 import path from 'node:path';
+import { findLoras } from './public/prompttools.js';
 
 export const ARCHES = ['sd', 'xl', 'flux', 'klein', 'qwen', 'lumina', 'zit', 'wan', 'anima', 'pid', 'krea', 'qwen21', 'moss'];
 const MAX_HEADER = 100 * 1024 * 1024; // a real header is a few MB at most
@@ -138,7 +139,7 @@ export function scan(modelsDir, cacheFile, extra = []) {
         r = classify({ kind, name: e.name, header: /\.(safetensors|sft)$/i.test(e.name) ? readHeader(f) : null, sidecar }); dirty = true;
       }
       next[id] = { v: VERSION, size: st.size, mtime: st.mtimeMs, sm, r };
-      out[id] = { kind, rel: (far ? f : path.relative(modelsDir, f)).replace(/\\/g, '/'), ...r };
+      out[id] = { kind, rel: (far ? f : path.relative(modelsDir, f)).replace(/\\/g, '/'), size: st.size, ...r };
     }
   };
   for (const [d, kind] of extra) walk(d, kind, 0, true); // first: a folder that is also one of Forge's own keeps its short rel
@@ -147,6 +148,46 @@ export function scan(modelsDir, cacheFile, extra = []) {
     try { fs.writeFileSync(cacheFile + '.tmp', JSON.stringify(next)); fs.renameSync(cacheFile + '.tmp', cacheFile); } catch (e) { console.warn('Could not write the model cache:', e.message); }
   }
   return out;
+}
+
+// ---------- when Studio last made a picture with each file (Settings → Models): { since, used: { rel, lower case: ms } } ----------
+const lastPart = s => String(s || '').split(/[\\/]/).pop().toLowerCase();
+// What one picture was made with, as keys of the files in cats (a scan()). Names as Forge takes them: a checkpoint with its sub-folder
+// (a " [hash]" may follow), a LoRA by its file name without ending, a VAE / text encoder by file name, with or without ending.
+export function usedKeys(cats, { models = [], prompts = [], modules = [] }) {
+  const all = Object.values(cats), out = new Set(), add = c => out.add(c.rel.toLowerCase()), stem = s => lastPart(s).replace(EXT, '');
+  for (const m of models) {
+    const n = String(m || '').replace(/ \[[0-9a-f]+\]$/i, '').replace(/\\/g, '/').toLowerCase();
+    if (!n || n === 'use same checkpoint') continue;
+    const ck = all.filter(c => c.kind === 'ckpt'), exact = ck.filter(c => c.rel.toLowerCase() === 'stable-diffusion/' + n);
+    (exact.length ? exact : ck.filter(c => c.rel.toLowerCase().endsWith('/' + n))).forEach(add);
+  }
+  const loras = new Set(prompts.flatMap(p => findLoras(p || '').map(t => lastPart(t.name.trim()))));
+  const mods = new Set(modules.map(lastPart).filter(n => n && n !== 'use same choices'));
+  for (const c of all) {
+    if (c.kind === 'lora' && loras.has(stem(c.rel))) add(c);
+    if ((c.kind === 'vae' || c.kind === 'te') && (mods.has(lastPart(c.rel)) || mods.has(stem(c.rel)))) add(c);
+  }
+  return [...out];
+}
+// The first record, from the gallery: each file's newest picture; since = the oldest picture (now when there is none).
+export function seedUse(history, cats, now = Date.now()) {
+  let since = now; const used = {};
+  for (const h of history) {
+    const t = Date.parse(h.time); if (!t) continue;
+    since = Math.min(since, t);
+    const modules = [...String(h.infotext || '').matchAll(/Module \d+: ([^,\n]+)/g)].map(m => m[1].trim());
+    for (const k of usedKeys(cats, { models: [h.model], prompts: [h.prompt], modules })) used[k] = Math.max(used[k] || 0, t);
+  }
+  return { since, used };
+}
+// keys were used now → true when rec changed (at most one write an hour per file). Past 3000 files the longest unused go.
+export function noteUse(rec, keys, now = Date.now()) {
+  let changed = false;
+  for (const k of keys) if (!(now - rec.used[k] < 36e5)) { rec.used[k] = now; changed = true; }
+  const all = Object.entries(rec.used);
+  if (all.length > 3000) { rec.used = Object.fromEntries(all.sort((a, b) => b[1] - a[1]).slice(0, 2500)); changed = true; }
+  return changed;
 }
 
 // ---------- renaming a model file (Settings → Models): same folder, same extension, its sidecars follow ----------

@@ -373,6 +373,7 @@ async function loadLists(refresh) {
   window.Undo?.rebase(); // the lists filled in what was waiting: that is not a step to undo
   if ($('#netDlg').open) renderNet(); if ($('#settings').classList.contains('on')) renderModels(); // whatever view is open shows the new lists (the header's Refresh works on every view)
   askSorting(); readFlags(); upLabel();
+  document.dispatchEvent(new Event('models-changed')); // missing.js: PNG Info looks at its picture again
 }
 
 // ---------- what each model file is for: server.mjs reads the header of every file in Forge's model folders ----------
@@ -479,16 +480,33 @@ $('#sortSave').onclick = async () => {
 };
 // Settings > Models: every file with its type, to fix one later
 let modelsFilter = 'all';
+const fmtBytes = n => n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(n >= 10 * 2 ** 30 ? 0 : 1)} GB` : n >= 2 ** 20 ? `${Math.round(n / 2 ** 20)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+const MODEL_SORTS = { name: 'By name', size: 'Biggest first', unused: 'Longest unused first' };
 function renderModels() {
   const q = $('#sModelSearch').value.toLowerCase(), all = Object.keys(lists.cats).map(modelCat);
   const todo = all.filter(c => !c.arch).length;
   $$('#sModelsSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === modelsFilter));
   $('#sModelsTodo').textContent = `Needs sorting (${todo})`;
   const shown = all.filter(c => (modelsFilter === 'all' || (modelsFilter === 'todo' ? !c.arch : c.kind === modelsFilter)) && (!q || `${c.rel} ${archLabel(c.arch)} ${c.sub}`.toLowerCase().includes(q)));
-  $('#sModelList').innerHTML = shown.length ? catGroups(shown.map(c => ({ value: c.rel, label: fileName(c.rel), cat: c }))).map(([h, list]) => `<h3>${esc(h)} <span class="hint">${list.length}</span></h3>` +
-    list.map(({ cat: c }) => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc(KINDS[c.kind])}${c.tag ? ' · set by you' : c.how ? ` · found by its ${c.how === 'keys' ? 'contents' : c.how}` : ''}</span></span>${catSelect(c, 'modelpick')}<button type="button" class="mini" data-rename="${esc(c.rel)}" title="Rename ${esc(fileName(c.rel))}">Rename</button><button type="button" class="mini danger" data-delete="${esc(c.rel)}" title="Delete ${esc(fileName(c.rel))} (Recycle Bin)">Delete</button></div>`).join('')).join('')
+  const sized = all.some(c => c.size !== undefined), sort = sized ? store.get('modelSort', 'name') : 'name'; // an older server sends no sizes
+  $('#sModelSort').hidden = !sized; $('#sModelSort').value = sort;
+  $('#sModelUseNote').hidden = !sized || !lists.useSince;
+  if (lists.useSince) $('#sModelUseNote').textContent = `Last used counts pictures and clips made with Studio since ${new Date(lists.useSince).toLocaleDateString(undefined, { dateStyle: 'medium' })}. Pictures made on Forge's own page or in incognito are not counted, so "no use on record" does not always mean never used.`;
+  const total = list => sized ? fmtBytes(list.reduce((s, c) => s + (c.size || 0), 0)) : '';
+  const order = sort === 'size' ? (a, b) => b.size - a.size : (a, b) => (a.used || 0) - (b.used || 0) || b.size - a.size; // unused: no record first, biggest first among them
+  const groups = sort === 'name' // [heading, what's beside it, files]
+    ? catGroups(shown.map(c => ({ value: c.rel, label: fileName(c.rel), cat: c }))).map(([h, items]) => { const list = items.map(it => it.cat); return [h, sized ? `${list.length} · ${total(list)}` : list.length, list]; })
+    : [[MODEL_SORTS[sort], `${plural(shown.length, 'file')} · ${total(shown)}`, [...shown].sort(order)]];
+  const facts = c => [KINDS[c.kind], sized && fmtBytes(c.size || 0), sized && (c.used ? `used ${ago(c.used)}` : 'no use on record'), c.tag ? 'set by you' : c.how && `found by its ${c.how === 'keys' ? 'contents' : c.how}`].filter(Boolean).join(' · ');
+  $('#sModelList').innerHTML = shown.length ? groups.map(([h, sum, list]) => `<h3>${esc(h)} <span class="hint">${sum}</span></h3>` +
+    list.map(c => `<div class="sortrow"><span><b>${esc(fileName(c.rel))}</b><span class="hint">${esc(facts(c))}</span></span>${catSelect(c, 'modelpick')}<button type="button" class="mini" data-rename="${esc(c.rel)}" title="Rename ${esc(fileName(c.rel))}">Rename</button><button type="button" class="mini danger" data-delete="${esc(c.rel)}" title="Delete ${esc(fileName(c.rel))} (Recycle Bin)">Delete</button></div>`).join('')).join('')
     : `<p class="hint">${catsKnown() ? 'Nothing matches that.' : 'The list loads once Forge is connected.'}</p>`;
 }
+// Settings opened: read the files again, so "used" is as of now
+function freshModels() {
+  Promise.all([api('/studio/models'), api('/studio/model-use').catch(() => ({}))]).then(([cats, use]) => { lists.cats = cats; lists.useSince = use.since; renderModels(); }, () => {});
+}
+$('#sModelSort').onchange = e => { store.set('modelSort', e.target.value); renderModels(); };
 $('#sModelSearch').oninput = renderModels;
 $('#sModelsSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { modelsFilter = b.dataset.v; renderModels(); } };
 $('#sModelList').onchange = e => { const s = e.target.closest('.modelpick'); if (s) setTags([[s.dataset.rel, s.value]]).then(ok => ok && toast(`${fileName(s.dataset.rel)}: ${s.value === 'skip' ? 'left unsorted' : s.value ? archLabel(s.value) : 'automatic'}`)); };
@@ -2608,7 +2626,7 @@ function renderSettings() {
   window.CkptMem?.settings(); window.Civitai?.keyState(); window.Civitai?.updates(); // civitai.js: whether an API key is saved; the new-version check's state
   window.Share?.draw(); // share.js: the Discord webhook's state, the watermark card
   window.Pics?.settings(); // pics.js: Search inside pictures
-  renderModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeUpdates(); drawForgeRun(); pollForgeLog(); drawBackups();
+  renderModels(); freshModels(); drawAppearance(); drawForgeDir('s'); drawUpdates(); drawForgeUpdates(); drawForgeRun(); pollForgeLog(); drawBackups();
 }
 // ---------- backups (server.mjs /studio/backups): the data file once a day; Restore brings back the shared collections and settings ----------
 const bkWhen = n => { const [, y, m, d, hh, mi, ss] = /(\d{4})-(\d\d)-(\d\d)(?:-(\d\d)(\d\d)(\d\d))?/.exec(n) || [], day = new Date(+y, m - 1, +d, +hh || 0, +mi || 0, +ss || 0);

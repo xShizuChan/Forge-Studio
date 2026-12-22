@@ -3,6 +3,8 @@ studio-data.json
 studio-data.json.tmp
 model-cache.json
 model-cache.json.tmp
+model-use.json
+model-use.json.tmp
 civitai-cache.json
 scan-cache.json
 unsaved/

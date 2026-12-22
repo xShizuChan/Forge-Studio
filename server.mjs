@@ -16,7 +16,7 @@ import { setup as ollamaSetup } from './ollama.mjs';
 import { setup as trainSetup } from './train.mjs';
 import { setup as comfySetup, SAY as COMFY_SAY } from './comfy.mjs';
 import { route as danbooru } from './danbooru.mjs';
-import { scan as scanModels, planRename, planDelete, planMerge, renameFiles } from './models.mjs';
+import { scan as scanModels, planRename, planDelete, planMerge, renameFiles, usedKeys, seedUse, noteUse } from './models.mjs';
 import { renameIn } from './public/rename.mjs';
 import { whoIn } from './public/cards.js';
 import { pngChunks } from './public/pnginfo.js';
@@ -526,6 +526,31 @@ export function cleanDraft(d) {
   const out = Object.fromEntries(Object.entries(d).filter(([k, v]) => /^\w{1,60}$/.test(k) && !['__proto__', 'prompt', 'negative', 'seed'].includes(k) && ok(v)));
   return JSON.stringify(out).length > 20000 ? null : out;
 }
+// When each model file was last used (Settings → Models): a small file of its own, not part of studio-data.json or its backups.
+const MODEL_USE = path.join(ROOT, 'model-use.json');
+let modelUse = null;
+function saveUse() {
+  try { fs.writeFileSync(MODEL_USE + '.tmp', JSON.stringify(modelUse)); fs.renameSync(MODEL_USE + '.tmp', MODEL_USE); }
+  catch (e) { console.warn('Could not write the record of used models:', e.message); }
+}
+// cats: a fresh scan(). No file yet: started from the gallery (never from incognito pictures).
+function useRecord(cats) {
+  if (modelUse) return modelUse;
+  try { const j = JSON.parse(fs.readFileSync(MODEL_USE, 'utf8')); if (j?.used && typeof j.used === 'object') return modelUse = j; } catch {}
+  if (!Object.keys(cats).length) return { since: Date.now(), used: {} }; // no model folders found yet: started once there are
+  modelUse = seedUse(data.history.filter(h => !h.incog), cats); saveUse();
+  return modelUse;
+}
+const modelCats = () => scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs());
+// A picture was just made with this request. Never allowed to fail it.
+function noteModelUse(payload) {
+  try {
+    const o = payload.override_settings || {}, hr = payload.enable_hr ? payload : {}, cats = modelCats(), rec = useRecord(cats);
+    const keys = usedKeys(cats, { models: [o.sd_model_checkpoint, hr.hr_checkpoint_name, payload.refiner_checkpoint], prompts: [payload.prompt, hr.hr_prompt],
+      modules: [...(o.forge_additional_modules || []), ...(hr.hr_additional_modules || [])] });
+    if (noteUse(rec, keys) && rec === modelUse) saveUse();
+  } catch (e) { console.warn('Could not note the models used:', e.message); }
+}
 let generating = 0; // Studio jobs running: Forge's settings are not saved meanwhile (they hold the override above)
 let upscaling = 0; // upscales running (no override): with generating, what Stop / Restart / Quit and "Studio was closed" wait for
 const making = () => generating + upscaling + comfy.making(); // a video engine job counts too
@@ -546,6 +571,7 @@ async function generate({ payload, preset, mode, vmode, priv: asked, autoSave: w
   generating++;
   try {
     const res = splitImages(await forge('POST', `/sdapi/v1/${route}`, payload, true));
+    if (!priv) noteModelUse(payload);
     const info = typeof res.info === 'string' ? JSON.parse(res.info) : res.info || {};
     const first = info.index_of_first_image || 0;
     // on unless turned off; never in incognito. Switched on while this ran: the auto-save from before it counts.
@@ -1389,6 +1415,10 @@ async function renameModel({ rel, name }) {
     const tags = { ...data.modelTags }, tag = tags[from];
     if (tag && from !== to) { delete tags[from]; tags[to] = tag; }
     else if (!tag && old.arch && after && after.arch !== old.arch) tags[to] = old.arch;
+    try { // when it was last used moves with it too
+      const rec = useRecord(cats);
+      if (from !== to && rec.used[from]) { rec.used[to] = rec.used[from]; delete rec.used[from]; saveUse(); }
+    } catch (e) { console.warn('Could not move the record of use:', e.message); }
     if (JSON.stringify(tags) !== JSON.stringify(data.modelTags || {})) { data.modelTags = tags; changed.push('modelTags'); }
     for (const k of changed) data.rev[k] = (data.rev[k] || 0) + 1;
     const warns = []; let restarted = false;
@@ -1425,8 +1455,8 @@ async function deleteModel({ rel }) {
   if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
   renaming = true; // one file at a time, and no generation starts meanwhile
   try {
-    const models = path.join(forgeDir(), 'models'), cache = path.join(ROOT, 'model-cache.json');
-    const p = planDelete(scanModels(models, cache, extraModelDirs()), models, rel);
+    const models = path.join(forgeDir(), 'models'), cache = path.join(ROOT, 'model-cache.json'), cats = scanModels(models, cache, extraModelDirs());
+    const p = planDelete(cats, models, rel);
     if (!localPath(p.file)) no('That file is not on this PC: delete it where it is yourself', 400);
     if (OWN().some(d => within(d, p.file))) no('That is one of Studio’s own files', 400);
     // Forge idle first (a refresh waits behind its queue, and a restart would kill its job); Forge off is fine: nothing holds the file
@@ -1448,6 +1478,7 @@ async function deleteModel({ rel }) {
     if (left) warns.push(`${left} of the files beside it stayed (${sideWhy.split(/\r?\n/)[0]})`);
     civitai.forget(); // the CivitAI tab's "Installed" marks: read the folders again
     const key = rel.toLowerCase();
+    try { const rec = useRecord(cats); if (rec.used[key]) { delete rec.used[key]; saveUse(); } } catch (e) { console.warn('Could not drop the record of use:', e.message); }
     if (data.modelTags?.[key] !== undefined) { // your own type for it goes too
       const tags = { ...data.modelTags }; delete tags[key]; data.modelTags = tags; data.rev.modelTags = (data.rev.modelTags || 0) + 1;
       try { saveData(); } catch (e) { console.error('After the delete:', e.message); }
@@ -2290,7 +2321,11 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/type-presets' && req.method === 'POST') return send(res, 200, await saveTypePreset(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/netinfo') return send(res, 200, netInfo());
     // what each model file is for (models.mjs): Forge's own folders, headers only; nothing from the request is a path
-    if (url.pathname === '/studio/models') return send(res, 200, scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs()));
+    if (url.pathname === '/studio/models') { // a map of files and nothing else: the page reads every key. used: ms, when known
+      const cats = modelCats(), { used } = useRecord(cats);
+      return send(res, 200, Object.fromEntries(Object.entries(cats).map(([id, c]) => [id, { ...c, used: used[c.rel.toLowerCase()] }])));
+    }
+    if (url.pathname === '/studio/model-use' && req.method === 'GET') return send(res, 200, { since: useRecord(modelCats()).since });
     if (url.pathname === '/studio/queue') return send(res, 200, queueRoute(req, url, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '')); // the saved queue (app.js qSync)
     if (url.pathname === '/studio/train' || url.pathname.startsWith('/studio/train/')) { // Train a LoRA (train.mjs, OneTrainer)
       const out = await train(url, req, req.method === 'POST' ? (await readBody(req)).toString('utf8') : '');

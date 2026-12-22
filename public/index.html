@@ -1150,7 +1150,9 @@
         <div class="row">
           <div class="seg" id="sModelsSeg"><button data-v="all">All</button><button data-v="ckpt">Checkpoints</button><button data-v="lora">LoRAs</button><button data-v="vae">VAE</button><button data-v="te">Text encoders</button><button data-v="todo" id="sModelsTodo">Needs sorting</button></div>
           <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="sModelSearch" type="search" placeholder="Search files…" aria-label="Search model files"></label>
+          <select id="sModelSort" aria-label="Sort" hidden><option value="name">By name</option><option value="size">Biggest first</option><option value="unused">Longest unused first</option></select>
         </div>
+        <p class="hint" id="sModelUseNote" hidden></p>
         <div class="modellist" id="sModelList"></div>
         <label class="switchrow"><span><b>Remember sampler, steps and CFG for each checkpoint</b><span class="hint">When you generate, Studio notes the sampler, schedule, steps, CFG, shift and clip skip you used with that checkpoint, and puts them back when you pick it again. Nothing is noted while incognito.</span></span><input type="checkbox" class="switch" id="sCkptMem"></label>
         <div class="row"><button class="ghost sm danger" id="sCkptForget">Forget all (0)</button></div>
@@ -1859,6 +1861,7 @@
 <script type="module" src="manga.js"></script>
 <script type="module" src="share.js"></script>
 <script type="module" src="civitai.js"></script>
+<script type="module" src="missing.js"></script>
 <script type="module" src="video.js"></script>
 <script type="module" src="comfy-video.js"></script>
 <script type="module" src="undo.js"></script>

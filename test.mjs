@@ -2463,3 +2463,73 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   } finally { globalThis.fetch = realFetch; fs.rmSync(tmp, { recursive: true, force: true }); }
   console.log('batch 10 ok');
 }
+
+// batch 11: model sizes and last used (models.mjs), Get what's missing in PNG Info (missing.js, civitai.mjs pickFile)
+{
+  const { scan, usedKeys, seedUse, noteUse } = await import('./models.mjs');
+  const { jsonAfter, infoMeta, missingOf } = await import('./public/missing.js');
+  const { pickFile, setup } = await import('./civitai.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'b11-'));
+  try {
+    for (const [rel, n] of [['Stable-diffusion/anima.safetensors', 30], ['Stable-diffusion/sub/illu.safetensors', 40], ['Lora/sub/Mika Test.safetensors', 50], ['VAE/ae.safetensors', 60], ['text_encoder/qwen.safetensors', 70]]) {
+      const f = path.join(tmp, 'models', ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, Buffer.alloc(n));
+    }
+    const cats = scan(path.join(tmp, 'models'), path.join(tmp, 'cache.json'));
+    assert.deepEqual(Object.values(cats).map(c => c.size).sort(), [30, 40, 50, 60, 70], 'every file has its size');
+    const used = o => usedKeys(cats, o).sort();
+    assert.deepEqual(used({ models: ['sub\\illu.safetensors [0123abcd]', 'Use same checkpoint', '', undefined], prompts: ['1girl, <lora:mika test:0.8>'], modules: ['C:\\x\\VAE\\ae.safetensors', 'qwen', 'Use same choices'] }),
+      ['lora/sub/mika test.safetensors', 'stable-diffusion/sub/illu.safetensors', 'text_encoder/qwen.safetensors', 'vae/ae.safetensors']);
+    assert.deepEqual(used({ models: ['illu.safetensors'] }), ['stable-diffusion/sub/illu.safetensors'], 'without its sub-folder');
+    assert.deepEqual(used({ models: ['gone.safetensors'], prompts: ['<lora:gone:1>'], modules: ['gone'] }), []);
+
+    const at = d => new Date(Date.UTC(2026, 0, d)).toISOString(), t = d => Date.UTC(2026, 0, d);
+    const rec = seedUse([{ time: at(5), model: 'anima.safetensors', prompt: '' }, { time: at(3), model: 'anima.safetensors', prompt: '<lora:Mika Test:1>', infotext: 'a\nSteps: 2, Module 1: qwen, Module 2: ae, Version: x' }], cats, t(20));
+    assert.equal(rec.since, t(3), 'since the oldest picture');
+    assert.deepEqual(rec.used, { 'stable-diffusion/anima.safetensors': t(5), 'lora/sub/mika test.safetensors': t(3), 'vae/ae.safetensors': t(3), 'text_encoder/qwen.safetensors': t(3) });
+    assert.deepEqual(seedUse([], cats, 99), { since: 99, used: {} });
+
+    const use = { since: 0, used: { a: 1000 } };
+    assert.equal(noteUse(use, ['a'], 1000 + 1000), false, 'within the hour: no write'); assert.equal(use.used.a, 1000);
+    assert.equal(noteUse(use, ['a', 'b'], 1000 + 36e5), true); assert.deepEqual(use.used, { a: 1000 + 36e5, b: 1000 + 36e5 });
+    const big = { since: 0, used: Object.fromEntries(Array.from({ length: 3000 }, (_, i) => ['k' + i, i + 1])) };
+    noteUse(big, ['new'], 1e9); assert.equal(Object.keys(big.used).length, 2500); assert.ok(big.used.new && big.used.k2999 && !big.used.k0, 'the longest unused go');
+
+    assert.deepEqual(jsonAfter('x, Hashes: {"a": "]}", "b": [1, {"c": 2}]}, Version: 1', 'Hashes:'), { a: ']}', b: [1, { c: 2 }] });
+    assert.equal(jsonAfter('Hashes: {"a": 1', 'Hashes:'), null); assert.equal(jsonAfter('Hashes: {nope}', 'Hashes:'), null); assert.equal(jsonAfter('no label', 'Hashes:'), null);
+
+    const forge = '1girl, <lora:Mika:0.8>\nNegative prompt: bad\nSteps: 20, Sampler: Euler a, CFG scale: 7, Model: nothing, Model hash: 0000000000, Lora hashes: "Mika: 7c6bad76eb54", Module 1: ae, Module 2: t5';
+    assert.deepEqual(infoMeta(forge).hashes, { 'lora:Mika': '7c6bad76eb54' }); assert.equal(infoMeta(forge)['Model hash'], '0000000000');
+    const civ = 'a girl\nSteps: 20, Sampler: Euler, CFG scale: 7, Civitai resources: [{"type":"checkpoint","modelVersionId":123},{"type":"lora","weight":0.8,"modelVersionId":456}], Civitai metadata: {}';
+    assert.deepEqual(infoMeta(civ).civitaiResources.map(r => r.modelVersionId), [123, 456]);
+    const a1111 = 'a <lora:Mika:1>\nSteps: 20, Sampler: Euler, CFG scale: 7, Model: m, Hashes: {"model": "abcdef0123", "lora:Mika": "def012345678", "vae": "0123456789"}';
+    assert.deepEqual(infoMeta(a1111).resources, [{ type: 'vae', name: '', hash: '0123456789' }]); assert.equal(infoMeta(a1111).hashes['lora:Mika'], 'def012345678');
+
+    const read = (text, loras = []) => infotextToForm(text, { models: [{ title: 'anima.safetensors [1111111111]', model_name: 'anima', hash: '1111111111' }], loras });
+    const short = list => list.map(r => [r.kind, r.name, r.versionId, r.hash]);
+    assert.deepEqual(short(missingOf(forge, read(forge), ['ae.safetensors'])).sort(), [['ckpt', 'nothing', 0, '0000000000'], ['lora', 'Mika', 0, '7c6bad76eb54'], ['other', 't5', 0, '']]);
+    assert.equal(missingOf(forge, read(forge), ['ae.safetensors']).find(r => r.name === 't5').mod, true);
+    const have = 'x, <lora:Mika:1>\nSteps: 2, Sampler: Euler, CFG scale: 7, Model: anima, Model hash: 1111111111, Lora hashes: "Mika: 7c6bad76eb54", Module 1: ae';
+    assert.deepEqual(missingOf(have, read(have, [{ name: 'Mika' }]), ['ae.safetensors'], ['Mika']), [], 'what is installed is not missing');
+    assert.deepEqual(short(missingOf(civ, read(civ), [])), [['ckpt', '', 123, ''], ['lora', '', 456, '']]);
+    const tagged = 'x, <lora:Nohash:0.5>\nSteps: 2, Sampler: Euler, CFG scale: 7, Model: elsewhere';
+    assert.deepEqual(short(missingOf(tagged, read(tagged), [])).sort(), [['ckpt', 'elsewhere', 0, ''], ['lora', 'Nohash', 0, '']], 'no fingerprint: still listed, to be searched for');
+
+    const files = [{ id: 1, hashes: { AutoV3: 'AAAAAAAAAAAA' } }, { id: 2, primary: true, hashes: { SHA256: 'BBBBBBBBBBBB99' } }, { id: 3, hashes: { AutoV3: '7C6BAD76EB54' } }];
+    assert.equal(pickFile(files, '7c6bad76eb54').id, 3, 'AutoV3'); assert.equal(pickFile(files, 'bbbbbbbbbbbb').id, 2, 'start of SHA256');
+    assert.equal(pickFile(files, 'ffffffff').id, 2, 'else the main file'); assert.equal(pickFile([{ id: 9 }]).id, 9);
+
+    // the resources route names the file and its Forge folder, which is what Download sends on (CivitAI is stood in for)
+    const https = (await import('node:https')).default, real = https.get, { Readable } = await import('node:stream');
+    https.get = (u, o, cb) => {
+      const res = Object.assign(Readable.from([Buffer.from(JSON.stringify({ id: 62833, modelId: 58390, name: 'v1', model: { name: 'Detail', type: 'LORA' },
+        files: [{ id: 44319, name: 'add_detail.safetensors', sizeKB: 36000, type: 'Model', primary: true, hashes: { AutoV3: '7C6BAD76EB54' } }] }))]), { statusCode: 200, headers: {} });
+      queueMicrotask(() => cb(res)); return { on() {}, setTimeout() {} };
+    };
+    try {
+      const route = setup({ forgeDir: () => tmp, forge: async () => [], getKey: () => '', cacheFile: path.join(tmp, 'civ.json') });
+      const [r] = (await route(new URL('http://x/studio/civitai/resources'), { method: 'POST' }, JSON.stringify({ items: [{ hash: '7c6bad76eb54' }] }))).items;
+      assert.deepEqual([r.file, r.folder, r.versionId], [{ id: 44319, name: 'add_detail.safetensors', sizeKB: 36000 }, 'Lora', 62833]);
+    } finally { https.get = real; }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  console.log('batch 11 ok');
+}

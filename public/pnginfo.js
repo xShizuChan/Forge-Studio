@@ -243,11 +243,12 @@ function setup() {
       `<div${k === 'Model' && ck && !ck.found ? ' class="miss"' : ''}><dt>${esc(k)}</dt><dd>${esc(p[k])}${k === 'Model' && ck ? (ck.found ? ' <span class="ok">✓ installed</span>' : ' <span class="no">not installed</span>') : ''}</dd></div>`).join('') + '</dl>'; }).join('');
     const loras = r.loras.length ? `<h3>LoRAs</h3><div class="chips">${r.loras.map(l => `<span class="chip${l.installed === false ? ' miss' : ''}" title="${l.installed === false ? 'Not installed' : l.installed ? 'Installed' : ''}">${esc(l.name)}${l.weight !== undefined ? ` <b>${l.weight}</b>` : ''}${l.installed === false ? ' · missing' : l.installed ? ' ✓' : ''}</span>`).join('')}</div>` : '';
     const why = window.Explain?.html(r, r.form.i2iDenoise !== undefined && !r.form.hr ? 'img2img' : 'txt2img');
-    out.innerHTML = block('Prompt', prompt, 'p') + block('Negative prompt', negative, 'n') + tags + dn + loras + grid +
+    out.innerHTML = block('Prompt', prompt, 'p') + block('Negative prompt', negative, 'n') + tags + dn + loras + '<div id="piMissing"></div>' + grid +
       (r.notes.length ? `<p class="note">${r.notes.map(esc).join('<br>')}</p>` : '') +
       (why ? `<h3>Why it looks this way</h3><ul class="whylist">${why}</ul>` : '') +
       `<details class="more"><summary>Raw text (read by ${esc(cur.how)})</summary><pre class="block">${esc(cur.text)}</pre></details>`;
     out._copy = { p: prompt, n: negative, t: tg?.text };
+    window.Missing?.draw(cur.text, r); // missing.js: what isn't installed, into #piMissing
   }
   // Describe this picture: the WD14 Tagger extension inside Forge lists what it sees (tags scored above 0.35).
   async function describe() {
@@ -332,12 +333,13 @@ function setup() {
     const r = infotextToForm(text, ctx());
     if (r.empty) return toast('This picture has no settings to use', 'bad');
     window.Undo?.mark(only ? 'Used a picture’s prompt' : 'Used all settings from a picture');
+    if (window.Missing) r.form.prompt = window.Missing.fix(text, r.form.prompt); // LoRAs found under another name
     writeForm(only ? { prompt: r.form.prompt, negative: r.form.negative } : r.form);
     if (!only) { selPreset = null; renderPresets(); }
     show('create');
     if (r.notes.length) toast((only ? 'Prompt loaded. ' : 'Settings loaded. ') + r.notes.join('. '), 'bad');
     else toast(only ? 'Prompt loaded' : 'All settings loaded');
-    const miss = r.loras.filter(l => l.installed === false);
+    const miss = r.loras.filter(l => l.installed === false && !window.Missing?.owned(text, l.name));
     if (miss.length) toast(`LoRA${miss.length > 1 ? 's' : ''} not installed: ${miss.map(l => l.name).join(', ')}`, 'bad');
   }
 
@@ -377,5 +379,6 @@ function setup() {
   draw();
   (window.COMMANDS ||= []).push({ name: 'Style DNA: find my closest style', hint: 'PNG Info: the checkpoint, LoRAs and style words you own that come closest',
     keys: 'style dna closest checkpoint lora match picture', run: () => { show('pnginfo'); dna(); } });
-  window.PngInfo = { read, parseInfo, infoDiff, formOf: t => infotextToForm(t, ctx()), varySize, useAll };
+  const redraw = () => { if (cur) { cur.res = infotextToForm(cur.text, ctx()); draw(); } }; // Forge's lists changed
+  window.PngInfo = { read, parseInfo, infoDiff, formOf: t => infotextToForm(t, ctx()), varySize, useAll, redraw };
 }

@@ -35,7 +35,7 @@ import * as FL from './public/arrange.js';
 import { addRecent, mergeRecent, removeRecent, MAX as RECENT_MAX } from './public/recent.js';
 import { speechWhy, findLoras, setLoraWeight, removeLora, tagWord, tagInsert, tagKey, promptTags, sureType, loraClash, promptStyle, styleClash } from './public/prompttools.js';
 import * as GF from './public/galfilter.js';
-import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells, whoIn } from './public/cards.js';
+import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells, whoIn, looksIn } from './public/cards.js';
 import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
 import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, isForge, forgePython, killList, withChildren, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
 import zlib from 'node:zlib';
@@ -1548,11 +1548,12 @@ console.log('ok');
     assert.deepEqual(fs.readdirSync(ds).sort(), ['.studio-dataset', '001.png', '001.txt']); assert.equal(fs.readFileSync(path.join(ds, '001.txt'), 'utf8'), 'mika, 1girl');
     await assert.rejects(call(r, 'POST', 'dataset', { files, folder: ds, trigger: 'mika' }), e => e.code === 409 && /already has files/.test(e.message));
     { // made from one picture: the looks that its captions leave out are noted, for the LoRA to list them
-      const at = path.join(dir, 'ds-one'); let w = await call(r, 'POST', 'dataset', { files: [{ file: cp, time: 't3' }], folder: at, trigger: 'mika', tagger: false, drop: ['blonde hair', 'green\neyes'], looks: true });
+      const at = path.join(dir, 'ds-one'); let w = await call(r, 'POST', 'dataset', { files: [{ file: cp, time: 't3' }], folder: at, trigger: 'mika', tagger: false, drop: ['blonde hair', 'green\neyes', 'maid outfit'], looks: ['blonde hair', 'green\neyes', 5] });
       for (let i = 0; w.busy && i < 100; i++) { await new Promise(ok => setTimeout(ok, 20)); w = await call(r, 'GET', 'dataset'); }
       assert.deepEqual([looksOf(at), looksOf(ds), looksOf(path.join(dir, 'none'))], ['blonde hair, green eyes', '', '']);
       const [alone, pose, outfit] = versionPrompts('mika', false, '1girl, solo', looksOf(at)).map(p => p.text); assert.ok(/^mika, 1girl, solo, looking/.test(alone) && [pose, outfit].every(t => t.startsWith('mika, 1girl, solo, blonde hair, green eyes, ')));
       assert.equal(versionPrompts('mika', true, '', 'blonde hair')[1].text, 'mika with blonde hair, sitting on a chair and smiling at the viewer');
+      assert.deepEqual(looksIn(['long silver hair', 'maid outfit', 'emerald eyes', 'mole'], ['long silver hair', 'mole', 'red eyes']), ['long silver hair', 'emerald eyes', 'mole'], 'a typed outfit is left out of the captions, but it is no look');
     }
     // without the tagger: the prompt's own tags (it reads like tags)
     const ds2 = path.join(dir, 'ds2'); v = await call(r, 'POST', 'dataset', { files: [{ file: cp, time: 't3' }], folder: ds2, trigger: 'mika', tagger: false, max: 5 });
@@ -2306,7 +2307,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     { // a training from Start to its end, with a stand-in OneTrainer: the LoRA and its versions list the looks that the dataset notes
       const O = path.join(T, 'ot'), ds = path.join(T, 'ds'), base = path.join(T, 'base.safetensors'), was = process.env.STUDIO_TRAIN_PY; fs.mkdirSync(ds);
       for (const n of ['base.safetensors', 'four', 'ten']) fs.writeFileSync(path.join(T, n), st(n));
-      for (const [f, t] of [['venv/Scripts/python.exe', ''], [KINDS.xl.preset, '{}'], ['scripts/train.py', `const fs = require('fs'), c = JSON.parse(fs.readFileSync(process.argv.at(-1), 'utf8')), s = c.workspace_dir + '/save/'; fs.mkdirSync(s, { recursive: true });
+      for (const [f, t] of [['package.json', '{}'], ['venv/Scripts/python.exe', ''], [KINDS.xl.preset, '{}'], ['scripts/train.py', `const fs = require('fs'), c = JSON.parse(fs.readFileSync(process.argv.at(-1), 'utf8')), s = c.workspace_dir + '/save/'; fs.mkdirSync(s, { recursive: true });
         fs.copyFileSync('../four', s + '2026-01-01_00-00-00-save-1-4-0.safetensors'); fs.copyFileSync('../ten', c.output_model_destination);`]]) { fs.mkdirSync(path.dirname(path.join(O, f)), { recursive: true }); fs.writeFileSync(path.join(O, f), t); }
       for (let i = 0; i < 5; i++) { fs.writeFileSync(path.join(ds, i + '.png'), 'x'); fs.writeFileSync(path.join(ds, i + '.txt'), 'mika, 1girl, smile'); } fs.writeFileSync(path.join(ds, '.studio-dataset'), 'Made by Studio.\nLooks: blonde hair, green eyes\n');
       const two = setup({ root, forgeDir: () => path.join(T, 'forge'), settings: () => ({ trainerDir: O }), models: () => ({ b: { kind: 'ckpt', rel: base, arch: 'xl' } }), busy: () => false, incognito: () => false, hold: () => {}, forge: async () => ({}), forgeUp: async () => false, forgeCtl: { managed: () => false } });
@@ -2866,4 +2867,12 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   assert.deepEqual([lips.cells.length, Math.max(...lips.cells.map(i => i % cols))], [13, 46], 'from the side: the lips that turned darker, with the end of the old mouth, not the sky that got lighter'); assert.equal(mouthOf(side, cols, rows, { ...oneEye, x: 53, y: 42 }, side.map(v => -v)), null, 'only lighter: no mouth opened'); assert.equal(mouthOf(moved([46, 56, 46, 56, 0.3]), cols, rows, eyes), null, 'one cell: the open mouth opened a little more'); assert.ok(mouthOf(moved([46, 56, 47, 57, 0.15]), cols, rows, eyes), 'a tiny one counts');
   const k = spotMask(mouth.cells, cols, rows); assert.ok(k[56 * cols + 46] === 255 && k[56 * cols + 42] === 255 && k[56 * cols + 41] === 0, 'two cells bigger');
   console.log('batch 15 ok');
+}
+
+// ---- the page's files ----
+{ // each one reads without a mistake: most run only in a browser, so nothing above opens them
+  const { execFile } = await import('node:child_process'), dir = path.join(import.meta.dirname, 'public'), all = fs.readdirSync(dir).filter(f => f.endsWith('.js')), bad = [];
+  await Promise.all(Array.from({ length: 8 }, async () => { for (let f; f = all.pop();) await new Promise(ok => execFile(process.execPath, ['--check', path.join(dir, f)], e => { if (e) bad.push(`${f}: ${/\w*Error: .*/.exec(e.message)?.[0]}`); ok(); })); }));
+  assert.deepEqual(bad, []);
+  console.log('page files ok');
 }

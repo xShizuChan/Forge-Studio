@@ -136,6 +136,8 @@ const LOOK = /\b(hair|eyes?|pupils|bangs|bob|hime|buns?|drills|afro|dreadlocks|b
 const NOT_LOOK = /\b(ribbons?|ornaments?|bows?|flowers?|bands?|clips?|pins?|ties?|scrunchies?|accessor(y|ies)|closed|wink|patch|covering|tight|towel)\b/i;
 const SCENE = /^(solo|\d\+?(girl|boy)s?|(full|upper|lower) body|cowboy shot|portrait|close-?up|wide shot|looking at (the )?viewer|from (above|below|side|behind)|on (left|right) side|.*\bbackground)$/i;
 export const isLook = x => LOOK.test(x) && !NOT_LOOK.test(x) && x.split(' ').length <= 4, isScene = x => SCENE.test(x);
+// The looks among the tags that a dataset's captions leave out: the ones it was given (onepic.js), and typed ones that read like looks.
+export const looksIn = (tags, given) => tags.filter(t => given.includes(t) || isLook(t));
 // ponytail: a guess by shared comma parts and the two word lists above (whatever every preset of a type has in common: looks, the rest one
 // outfit "From presets"); a sentence stays in the outfit. The editor fixes the rest.
 // presets of one character → { name, trigger, negative, types, outfits: [From presets], expressions: [] }. Never changes them.

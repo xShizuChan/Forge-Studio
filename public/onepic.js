@@ -171,7 +171,8 @@ function setup() {
     const form = { ...cleanForm(), ...use, sampler: 'Euler a', scheduler: 'Simple', steps: 26, cfg: 4.5, shift: 3, i2iSizeMode: 'size', width: W * 2, height: H, i2iResize: '0', i2iDenoise: 1 };
     const half = E().canvas(W, H); half.getContext('2d').drawImage(cv, 0, 0);
     const png = src.h ? '' : E().canvas(Math.round(src.pic.naturalWidth * k), Math.round(src.pic.naturalHeight * k), src.pic).toDataURL('image/png');
-    if (make(VIEWS, { half, look: look.value.trim(), wear: wear.value.trim(), form, h: src.h, priv: incog || !!src.h?.incog, png, tags: viewPrompt({ view: 'front view, looking at viewer' }, look.value, wear.value).tags, kept: [] })) dlg.close(); // sets.js says so, and opens them when they are done
+    const [l, w] = [look, wear].map(e => e.value.trim().replace(/\s*\n\s*/g, ', ')); // a new line parts tags as a comma does
+    if (make(VIEWS, { half, look: l, wear: w, form, h: src.h, priv: incog || !!src.h?.incog, png, tags: viewPrompt({ view: 'front view, looking at viewer' }, l, w).tags, kept: [] })) dlg.close(); // sets.js says so, and opens them when they are done
   };
   at.oninput = draw; look.oninput = draw; $('#opFill').onclick = describe;
   $('#opShown').onclick = async () => { const h = shown; if (h) try { take(await E().load(stillUrl(h)), h); } catch (e) { toast(e.message, 'bad'); } };

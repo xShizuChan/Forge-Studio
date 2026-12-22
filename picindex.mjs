@@ -156,12 +156,12 @@ export function setup({ file, forge, forgeUp, busy, history, entryOf, incognito,
     const trigger = typeof b.trigger === 'string' ? b.trigger.trim() : '';
     if (trigger.length > 100 || /[\r\n]/.test(trigger)) throw no('The trigger word is one line of 100 characters at most');
     const max = b.max === undefined ? 40 : b.max; if (!Number.isInteger(max) || max < 5 || max > 100) throw no('Keep 5 to 100 tags');
-    const drop = (Array.isArray(b.drop) ? b.drop : []).filter(x => typeof x === 'string').slice(0, 200).map(x => x.slice(0, 100));
+    const tags = l => (Array.isArray(l) ? l : []).filter(x => typeof x === 'string').slice(0, 200).map(x => x.slice(0, 100)), drop = tags(b.drop), looks = tags(b.looks).slice(0, 20).join(', ').replace(/\s+/g, ' ').trim();
     const asked = (Array.isArray(b.files) ? b.files : []).slice(0, 5000), hits = [...new Set(asked.map(x => x && entryOf(x.file, x.time)).filter(Boolean))];
     if (!hits.length) throw no('None of these pictures is in the gallery any more', 404);
     const dir = exportDir(b.folder);
     if (fs.readdirSync(dir).length) throw no('That folder already has files in it: pick a new one', 409);
-    fs.writeFileSync(path.join(dir, DATASET_MARK), 'A LoRA dataset made by Forge Studio. Studio\'s Import skips this folder: its pictures are copies.\n' + (b.looks === true && drop.length ? `Looks: ${drop.slice(0, 20).join(', ').replace(/\s+/g, ' ')}\n` : ''));
+    fs.writeFileSync(path.join(dir, DATASET_MARK), 'A LoRA dataset made by Forge Studio. Studio\'s Import skips this folder: its pictures are copies.\n' + (looks ? `Looks: ${looks}\n` : ''));
     if (!incognito()) keepFolder(dir); // the Train tab offers it later; not remembered while incognito
     const job = ds = { busy: true, done: 0, total: hits.length, error: '', folder: dir, images: 0, skipped: asked.length - hits.length, stop: false };
     fill(job, hits, { trigger, drop, max, tagger: b.tagger !== false });

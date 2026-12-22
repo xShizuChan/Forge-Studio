@@ -603,7 +603,7 @@ async function upscale({ file, time, scale, upscaler, priv: asked }) {
 }
 // A new gallery entry for a picture Forge made from a gallery picture (upscale, background removed): the source's prompt and
 // settings, its own file and size. Incognito and auto-save as for a generation; the source stays as it is.
-function derived(src, res, priv, tag, extra) {
+function derived(src, res, priv, tag, extra, save = true) { // save false: never saved by itself
   const buf = Buffer.from(String(res?.image || '').replace(/^data:[^,]*,/, ''), 'base64'), size = pngSize(buf);
   if (!buf.length) throw new Error('Forge sent no picture back');
   const date = new Date(), dir = priv ? INCOG : UNSAVED, out = path.join(dir, `${date.getTime()}-${tag}.png`);
@@ -613,7 +613,7 @@ function derived(src, res, priv, tag, extra) {
     prompt: src.prompt, ...(src.chars && { chars: src.chars }), negative: src.negative, infotext: src.infotext, ...(size && { w: size[0], h: size[1] }), source: src.file, ...extra, ...(src.grid && { grid: true }), ...(src.sheet && { sheet: true }),
   };
   addEntry(entry, priv);
-  const autoSave = !priv && (incog?.settings || data.settings).autoSave !== false; // as in generate()
+  const autoSave = save && !priv && (incog?.settings || data.settings).autoSave !== false; // as in generate()
   const done = autoSave ? trySave(entry) : entry;
   saveData();
   return [done];
@@ -668,6 +668,16 @@ async function sheet(req) {
   const done = !priv && (incog?.settings || data.settings).autoSave !== false ? trySave(entry) : entry; // as in generate()
   saveData();
   return done;
+}
+// A picture the page made out of a gallery picture: a change in words with only the changed part pasted in (edit.js), or a new view of
+// a character to train a LoRA on (onepic.js: view, with its own prompt, checkpoint and seed; it stays unsaved, the dataset gets a copy).
+async function edited(req) {
+  const b = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most')), src = entryOf(b.file, b.time);
+  if (!src || src.kind === 'video') throw Object.assign(new Error('not in gallery'), { code: 404 });
+  const image = sheetPng(b.png).toString('base64'), priv = !!incog || b.priv === true || !!src.incog, str = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
+  if (b.view === undefined) return derived(src, { image }, priv, 'edit', { edited: [...(Array.isArray(src.edited) ? src.edited : []), str(b.words, 300)].slice(-20) });
+  return derived({ file: src.file, mode: 'img2img', preset: 'training view', prompt: str(b.prompt, 5000), negative: '', infotext: '', model: str(b.model, 300), seed: Number.isFinite(b.seed) ? b.seed : -1 },
+    { image }, priv, 'view', { view: str(b.view, 80) || 'view' }, false);
 }
 // Tag suggestions: Forge's tag-autocomplete list, read on first use and kept (until Forge's folder changes). Missing: an empty
 // answer, one console line.
@@ -2196,6 +2206,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/rembg' && req.method === 'POST') return send(res, 200, await cutout(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/upscale' && req.method === 'POST') return send(res, 200, await upscale(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/sheet' && req.method === 'POST') return send(res, 200, await sheet(req));
+    if (url.pathname === '/studio/edited' && req.method === 'POST') return send(res, 200, await edited(req));
     if (url.pathname === '/studio/tags' && req.method === 'GET') { // ?q=long_h&limit=12. Queries are never logged or stored.
       const q = tagQuery(url.searchParams.get('q')), limit = Math.min(30, Math.max(1, parseInt(url.searchParams.get('limit'), 10) || 12)), ix = await tags();
       return send(res, 200, !ix ? { items: [], missing: true } : { items: q ? searchTags(ix, q, limit) : [] });

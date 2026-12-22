@@ -1408,7 +1408,7 @@ async function run(job, queued) {
         if (isVid(en) && !stopReq) window.Video.done(en.secs);
       }
       if (fix) break; // job.done stays: this picture is made again once Forge is back
-      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); mlAdd(job, entries); window.Explain?.timed(job, entries); window.Lapse?.done(job, entries); recipeAfter(job, entries); } // stopped or skipped: what Forge sent back is a cut-off picture
+      if (!stopReq) { job.onDone?.(entries, job); window.Sets?.done(job, entries); mlAdd(job, entries); window.Explain?.timed(job, entries); window.Lapse?.done(job, entries); recipeAfter(job, entries); } else job.onCut?.(entries); // stopped or skipped: what Forge sent back is a cut-off picture
     }
     if (fix) { // the job waits at the front; the queue goes on when Forge is back (setForge → pump)
       msg = 'That picture came out broken: restarting Forge and making it again…'; toast(msg);
@@ -2405,7 +2405,7 @@ function drawLb() {
   if (!isVid(h)) stopLbVid();
   img.classList.toggle('cut', !!h.cutout); img.hidden = isVid(h); vid.hidden = !isVid(h); $('#lightbox [data-send="chain"]').hidden = !isVid(h); $('#lightbox [data-send="expand"]').hidden = isVid(h);
   $('#lbTitle').textContent = h.preset || 'custom';
-  $('#lbMeta').textContent = [modeName(h), whoOf(h).map(charName).join(', '), h.draft && 'Draft', h.upscaled && `upscaled ×${h.upscaled.by} with ${h.upscaled.with}`, h.cutout && 'background removed', h.fixed && `${h.fixed} fixed`, new Date(h.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), `seed ${h.seed}`, h.secs && `made in ${dur(h.secs * 1000)}`,
+  $('#lbMeta').textContent = [modeName(h), whoOf(h).map(charName).join(', '), h.draft && 'Draft', h.upscaled && `upscaled ×${h.upscaled.by} with ${h.upscaled.with}`, h.cutout && 'background removed', h.fixed && `${h.fixed} fixed`, h.edited?.length && `changed: ${h.edited.join(', then ')}`.slice(0, 200), new Date(h.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }), `seed ${h.seed}`, h.secs && `made in ${dur(h.secs * 1000)}`,
     isVid(h) ? `${h.w} × ${h.h} · ${h.frames} frames, ${+((h.frames - 1) / h.fps).toFixed(2)} s at ${h.fps} fps`
       : img.complete && img.naturalWidth && `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); // real pixel size, once loaded
   window.Video?.drawExports(h);

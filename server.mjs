@@ -2017,7 +2017,7 @@ const SAMPLE = { date: new Date(), seed: '1', preset: 'p', model: 'm' }; // to c
 // no picture, upscale, merge or rename starts (the graphics card and the base checkpoint are the trainer's).
 const train = trainSetup({ root: ROOT, forgeDir, settings: () => data.settings, keepDir: dir => { keep('trainerDir', dir || undefined); saveData(); },
   models: () => scanModels(path.join(forgeDir(), 'models'), path.join(ROOT, 'model-cache.json'), extraModelDirs()), incognito: () => !!incog,
-  busy: () => !!(making() || renaming || forgePulling || forgeCtl.busy() || civitai.busy()), hold: on => { renaming = on; }, forge, forgeUp, forgeCtl, move, explorer, gpu: gpuCard, ollama });
+  busy: () => !!(making() || renaming || forgePulling || forgeCtl.busy() || civitai.busy()), hold: on => { renaming = on; }, forge, forgeUp, forgeCtl, recycle: toRecycleBin, moved: () => civitai.forget(), explorer, gpu: gpuCard, ollama });
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {

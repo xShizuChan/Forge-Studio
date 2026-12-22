@@ -2203,6 +2203,77 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   console.log('batch 7 ok');
 }
 
+// ---- 22 Dec batch, E: Best LoRA version ----
+{
+  const { versionPlan, versionEpoch, versionClash, versionPrompts, versionCells, epochsText } = await import('./public/train.js'), { trainConfig, whole, setup } = await import('./train.mjs');
+  const at = n => versionPlan(n)?.at;
+  assert.equal(versionPlan(1), null); assert.deepEqual(at(2), [1]); assert.deepEqual(at(3), [1, 2]); assert.deepEqual(at(7), [4, 5, 6]); assert.deepEqual(versionPlan(10), { every: 2, skip: 4, at: [4, 6, 8] });
+  assert.deepEqual(at(20), [5, 10, 15]); assert.deepEqual(at(100), [25, 50, 75]); for (let n = 2; n <= 100; n++) { const l = at(n); assert.ok(l.length >= 1 && l.length <= 3 && l.at(-1) < n, String(n)); }
+  assert.equal(versionEpoch('2026-01-01_00-00-00-save-480-4-0.safetensors'), 4); assert.equal(versionEpoch('mika.safetensors'), null);
+  assert.deepEqual(versionClash('Mika', ['mika-e04.safetensors', 'mika-e04.json', 'mika-e100.pt', 'mika-extra.safetensors', 'mika-e4x.safetensors', 'mika.safetensors', 'mika-e06.json', 'xmika-e04.safetensors']), ['mika-e04', 'mika-e100']);
+  const c0 = { base: 'b', out: 'o', concepts: 'c', work: 'w', epochs: 10, rank: 16, lr: 1 }, c1 = trainConfig({ ...c0, versions: versionPlan(10) });
+  assert.ok(!('save_every' in trainConfig(c0)) && !('save_every' in trainConfig({ ...c0, versions: null }))); assert.deepEqual([c1.save_every, c1.save_every_unit, c1.save_skip_first], [2, 'EPOCH', 4]);
+  assert.equal(epochsText([4, 6, 8]), '4, 6 and 8 epochs'); assert.equal(epochsText([1]), '1 epoch');
+  const cells = versionCells([{ epoch: 4, lora: 'mika-e04' }, { epoch: 10, lora: 'mika' }], versionPrompts('mika', false));
+  assert.deepEqual(cells.map(c => c.seed), [1111, 1111, 2222, 2222, 3333, 3333]); assert.equal(cells[1].prompt, '<lora:mika:1>, mika'); assert.equal(cells[4].prompt, '<lora:mika-e04:1>, mika, red raincoat, city street at night, rain'); assert.equal(cells[0].cap, 'after 4 epochs · trigger word alone');
+  assert.match(versionPrompts('mika', true)[1].text, /^mika sitting and smiling/); assert.equal(versionPrompts('', false)[0].text, '1girl');
+
+  // the files: a stand-in Forge folder and trainings that ended, were cut off, or were left by a Studio that closed
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-e-')), D = path.join(T, 'forge', 'models', 'Lora'), root = path.join(T, 'studio'); fs.mkdirSync(D, { recursive: true });
+  const st = (mark, cut = 0) => { const j = Buffer.from(JSON.stringify({ __metadata__: { mark }, x: { dtype: 'U8', shape: [16], data_offsets: [0, 16] } })), n = Buffer.alloc(8); n.writeBigUInt64LE(BigInt(j.length)); return Buffer.concat([n, j, Buffer.alloc(16 - cut)]); };
+  const markOf = n => { const b = fs.readFileSync(path.join(D, n)); return JSON.parse(b.subarray(8, 8 + Number(b.readBigUInt64LE(0)))).__metadata__.mark; }, inD = () => fs.readdirSync(D).filter(f => f.endsWith('.safetensors')).sort();
+  let bin = [], stuck = false, isBusy = false; const held = [];
+  const tr = setup({ root, forgeDir: () => path.join(T, 'forge'), settings: () => ({}), models: () => ({}), busy: () => isBusy, hold: on => held.push(on), forge: async () => ({}), forgeUp: async () => false, forgeCtl: { managed: () => false },
+    recycle: async l => { if (stuck) return 'in use'; for (const f of l) { bin.push(path.basename(f)); fs.rmSync(f, { force: true }); } return ''; } });
+  const post = b => tr(new URL('http://x/studio/train'), { method: 'POST' }, JSON.stringify(b)), get = () => tr(new URL('http://x/studio/train'), { method: 'GET' }, ''), rec = id => JSON.parse(fs.readFileSync(path.join(root, 'train', id, 'versions.json'), 'utf8'));
+  let nr = 1e12;
+  const made = (name, saves, final) => { const id = String(nr++), home = path.join(root, 'train', id), save = path.join(home, 'workspace', 'save'); fs.mkdirSync(save, { recursive: true }); fs.mkdirSync(path.join(home, 'out')); // as a training leaves it when Studio closes
+    for (const [f, b] of Object.entries(saves)) fs.writeFileSync(path.join(save, `2026-01-01_00-00-0${f}-0.safetensors`), b); if (final) fs.writeFileSync(path.join(home, 'out', name + '.safetensors'), final);
+    fs.writeFileSync(path.join(home, 'versions.json'), JSON.stringify({ id, name, trigger: 'mika', kind: 'xl', base: 'b', epochs: 10, target: path.join(D, name + '.safetensors'), side: { 'activation text': 'mika' }, how: 'rank 16', list: [], closed: false })); return id; };
+  try {
+    fs.writeFileSync(path.join(T, 'a.safetensors'), st('a')); fs.writeFileSync(path.join(T, 'b.safetensors'), st('b', 3)); fs.writeFileSync(path.join(T, 'c.safetensors'), 'x');
+    assert.deepEqual(['a', 'b', 'c', 'none'].map(f => whole(path.join(T, f + '.safetensors'))), [true, false, false, false]);
+    { // whole versions come over with their notes; a cut-off one does not; a file of that name is never replaced: the version is kept elsewhere
+      const id = made('mika', { '0-save-1-4': st('four'), '1-save-2-6': st('six', 5), '2-save-3-8': st('eight') }, st('ten')); fs.writeFileSync(path.join(D, 'mika-e08.safetensors'), 'not ours');
+      tr.tidy(); assert.deepEqual(inD(), ['mika-e04.safetensors', 'mika-e08.safetensors', 'mika.safetensors']); assert.equal(fs.readFileSync(path.join(D, 'mika-e08.safetensors'), 'utf8'), 'not ours');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(D, 'mika-e04.json'))).notes, 'Version after 4 of 10 epochs, rank 16'); assert.ok(!fs.existsSync(path.join(root, 'train', id, 'workspace')));
+      let v = (await get()).versions; assert.equal(v.length, 1); assert.equal(v[0].main, 10); assert.deepEqual(v[0].list.map(x => [x.epoch, x.lora]), [[4, 'mika-e04'], [8, undefined], [10, 'mika']]); assert.ok(fs.existsSync(v[0].list[1].kept)); assert.match(v[0].list[1].why, /another mika-e08/);
+      await assert.rejects(post({ op: 'pick', id, epoch: 8 }), e => e.code === 409 && /kept in/.test(e.message));
+      fs.rmSync(path.join(D, 'mika-e08.safetensors')); tr.tidy(); assert.equal(markOf('mika-e08.safetensors'), 'eight', 'the next start tries again');
+      // pick an earlier one: it gets the name, the rest goes to the Recycle Bin with its notes and preview
+      fs.writeFileSync(path.join(D, 'mika-e08.preview.png'), 'p'); isBusy = true; await assert.rejects(post({ op: 'pick', id, epoch: 4 }), e => e.code === 409); isBusy = false;
+      await assert.rejects(post({ op: 'pick', id, epoch: 5 }), e => e.code === 404); await assert.rejects(post({ op: 'pick', id: '../' + id, epoch: 4 }), e => e.code === 404);
+      stuck = true; let r = await post({ op: 'pick', id, epoch: 8, keep: false }); stuck = false; // the Recycle Bin says no: said, nothing lost, still on offer
+      assert.match(r.warned, /mika-e04, mika-e10 to the Recycle Bin \(in use\)\. They are still/); assert.deepEqual(inD(), ['mika-e04.safetensors', 'mika-e10.safetensors', 'mika.safetensors']); assert.equal(r.versions[0].main, 8); assert.equal(markOf('mika.safetensors'), 'eight'); assert.ok(fs.existsSync(path.join(D, 'mika.preview.png')));
+      r = await post({ op: 'pick', id, epoch: 4, keep: false }); assert.equal(r.warned, ''); assert.deepEqual(inD(), ['mika.safetensors']); assert.equal(markOf('mika.safetensors'), 'four'); assert.deepEqual(r.versions, []);
+      assert.deepEqual(bin.sort(), ['mika-e08.json', 'mika-e08.preview.png', 'mika-e08.safetensors', 'mika-e10.json', 'mika-e10.safetensors']); assert.equal(JSON.parse(fs.readFileSync(path.join(D, 'mika.json'))).notes, 'Version after 4 of 10 epochs, rank 16');
+      assert.deepEqual(held.splice(0), [true, false, true, false]); await assert.rejects(post({ op: 'pick', id, epoch: 4 }), e => e.code === 404);
+    }
+    { // keep every version: names change, nothing goes; the final one; keep them all
+      bin = []; let id = made('kira', { '0-save-1-4': st('four'), '1-save-2-6': st('six') }, st('ten')); tr.tidy();
+      let r = await post({ op: 'pick', id, epoch: 6, keep: true }); assert.deepEqual(['kira', 'kira-e04', 'kira-e10'].map(n => markOf(n + '.safetensors')), ['six', 'four', 'ten']); assert.deepEqual(bin, []); assert.deepEqual(r.versions, []);
+      id = made('rin', { '0-save-1-4': st('four') }, st('ten')); tr.tidy(); await post({ op: 'pick', id, epoch: 10, keep: false }); assert.equal(markOf('rin.safetensors'), 'ten'); assert.deepEqual(bin, ['rin-e04.safetensors', 'rin-e04.json']);
+      id = made('yui', { '0-save-1-4': st('four') }); tr.tidy(); assert.equal((await get()).versions[0].main, 0); r = await post({ op: 'versionsdone', id }); assert.deepEqual(r.versions, []); assert.equal(markOf('yui-e04.safetensors'), 'four');
+    }
+    { // a file the user replaced is not ours any more: never moved, never thrown away. A name taken meanwhile: everything stays
+      bin = []; const id = made('aoi', { '0-save-1-4': st('four'), '1-save-2-6': st('six') }, st('ten')); tr.tidy(); fs.writeFileSync(path.join(D, 'aoi-e04.safetensors'), 'a file of the user’s'); fs.writeFileSync(path.join(D, 'aoi-e10.safetensors'), 'one more');
+      await assert.rejects(post({ op: 'pick', id, epoch: 6, keep: false }), e => e.code === 409 && /already a file called aoi-e10/.test(e.message)); assert.equal(markOf('aoi.safetensors'), 'ten'); assert.equal(markOf('aoi-e06.safetensors'), 'six');
+      const from = path.join(D, 'aoi-e06.json'), to = path.join(D, 'aoi.txt'); fs.rmSync(path.join(D, 'aoi-e10.safetensors')); fs.writeFileSync(path.join(D, 'aoi-e06.txt'), '1'); fs.writeFileSync(to, 'final'); fs.mkdirSync(path.join(D, 'aoi-e10.txt'));
+      await assert.rejects(post({ op: 'pick', id, epoch: 6, keep: false }), e => e.code === 409); assert.equal(markOf('aoi.safetensors'), 'ten', 'a move that fails halfway goes back'); assert.ok(fs.existsSync(from)); fs.rmdirSync(path.join(D, 'aoi-e10.txt'));
+      await post({ op: 'pick', id, epoch: 6, keep: false }); assert.equal(markOf('aoi.safetensors'), 'six'); assert.ok(!bin.includes('aoi-e04.safetensors')); assert.ok(bin.includes('aoi-e10.safetensors')); assert.equal(fs.readFileSync(path.join(D, 'aoi-e04.safetensors'), 'utf8'), 'a file of the user’s');
+    }
+    { // Studio ended between (or in) the two renames of a pick: every file is found again under the name it has
+      const id = made('mio', { '0-save-1-4': st('four') }, st('ten')); tr.tidy(); const save = r => fs.writeFileSync(path.join(root, 'train', id, 'versions.json'), JSON.stringify(r));
+      save({ ...rec(id), moving: { epoch: 10, to: path.join(D, 'mio-e10.safetensors') } }); let v = (await get()).versions[0]; assert.equal(v.main, 10, 'written down, not moved yet'); assert.equal(rec(id).moving, undefined);
+      save({ ...rec(id), moving: { epoch: 10, to: path.join(D, 'mio-e10.safetensors') } }); fs.renameSync(path.join(D, 'mio.safetensors'), path.join(D, 'mio-e10.safetensors')); // moved, its notes not yet
+      v = (await get()).versions[0]; assert.equal(v.main, 0); assert.deepEqual(v.list.map(x => x.lora), ['mio-e04', 'mio-e10']); assert.ok(fs.existsSync(path.join(D, 'mio-e10.json')) && !fs.existsSync(path.join(D, 'mio.json')));
+      await post({ op: 'pick', id, epoch: 10, keep: true }); assert.equal(markOf('mio.safetensors'), 'ten'); assert.equal(markOf('mio-e04.safetensors'), 'four');
+    }
+    assert.deepEqual(fs.readdirSync(D).filter(f => f.endsWith('.part')), []);
+  } finally { fs.rmSync(T, { recursive: true, force: true }); }
+  console.log('batch 14 ok');
+}
+
 // ---- Phase 2 of the 18 Dec batch: Make it…, Everyday ideas, Fix a spot ----
 {
   { // Make it…: two strengths per kind, then nothing more; Zoomed out takes the close-up words out

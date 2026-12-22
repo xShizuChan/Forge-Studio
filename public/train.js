@@ -1,6 +1,6 @@
 // Forge Studio: the Train a LoRA tab (page side). OneTrainer does the work (train.mjs starts it); while it runs the page asks
 // GET /studio/train every second, as the Merge tab does. The new LoRA lands in Forge's Lora folder. A module loaded after app.js;
-// uses its helpers ($, $$, api, toast, fill, lists, loadLists, forgeUp, plural, dlgResult, show).
+// uses its helpers ($, $$, api, toast, fill, lists, loadLists, forgeUp, plural, dlgResult, show), and Sets for the versions' test pictures.
 
 // One tqdm line of OneTrainer's (stderr): "epoch:  30%|███   | 3/10 [..]" → { epoch, epochs }; "step: 45%|…| 45/100 [.., loss=0.123,
 // smooth loss=…]" → { step, steps, loss }; anything else null. epoch counts the epochs done. (train.mjs reads the output with it.)
@@ -45,12 +45,42 @@ export function trainGpuWhy(gb, arch) {
   return gb != null && gb < need ? `Training ${{ xl: 'an SDXL-family', anima: 'an Anima', zit: 'a Z-Image', klein: 'a Flux 2 Klein', krea: 'a Krea 2', flux: 'a Flux 1 Dev' }[arch] || 'an SD 1.5'} LoRA needs a graphics card with ${need} GB or more; yours has ${gb} GB.` : '';
 }
 
+// ---------- earlier versions: which epochs are saved on the way, their files, and the test pictures to choose by ----------
+// { every, skip, at }: OneTrainer saves after each multiple of every from skip on, never after the last epoch (that is the LoRA itself).
+export function versionPlan(epochs) {
+  if (!(epochs >= 2)) return null;
+  const every = Math.max(1, Math.floor(epochs / 4)), skip = Math.max(0, epochs - 3 * every), at = [];
+  for (let e = every; e < epochs; e += every) if (e >= skip) at.push(e);
+  return { every, skip, at };
+}
+// OneTrainer's own file name, <time>-save-<step>-<epochs done>-<step in the epoch>.safetensors → the epochs done, or null
+export const versionEpoch = file => { const m = /-save-\d+-(\d+)-\d+\.safetensors$/i.exec(file); return m ? +m[1] : null; };
+// The LoRA files that are versions of this name (mika-e04, mika-e10; case does not count): their names without the extension.
+export const versionClash = (name, files) => [...new Set(files.filter(f => /\.(safetensors|pt|ckpt)$/i.test(f)).map(f => f.replace(/\.[^.]+$/, '')))]
+  .filter(s => s.toLowerCase().startsWith(name.toLowerCase() + '-e') && /^\d{2,3}$/.test(s.slice(name.length + 2)));
+// Three test prompts: the last one shows a version that trained too long (it draws the training pictures instead). text: sentences, not tags.
+export function versionPrompts(trigger, text) {
+  const t = String(trigger || '').trim(), who = t || (text ? 'A person' : '1girl');
+  return [{ cap: t ? 'trigger word alone' : 'nothing else asked', text: who },
+    { cap: 'new pose', text: text ? `${who} sitting and smiling at the viewer` : `${who}, sitting, smiling, looking at viewer` },
+    { cap: 'other outfit and place', text: text ? `${who} wearing a red raincoat on a city street at night in the rain` : `${who}, red raincoat, city street at night, rain` }];
+}
+// One picture per version and prompt, row by row: a row has one prompt and one seed, a column one version. list: [{ epoch, lora }]
+export const versionCells = (list, prompts) => prompts.flatMap((p, row) => list.map(v =>
+  ({ epoch: v.epoch, lora: v.lora, prompt: `<lora:${v.lora}:1>, ${p.text}`, seed: [1111, 2222, 3333][row], cap: `after ${epochsText([v.epoch])} · ${p.cap}` })));
+// "4, 6 and 8 epochs"
+export const andList = l => l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : String(l[0] ?? '');
+export const epochsText = l => `${andList(l)} epoch${l.length === 1 && l[0] === 1 ? '' : 's'}`;
+
 if (globalThis.document) setup();
 
 function setup() {
   const dir = $('#trDir'), data = $('#trData'), base = $('#trBase'), go = $('#trGo'), stop = $('#trStop');
   let st = {}, timer = null, shownDone = '', looked = null, lookFor = ''; // looked: { images, bare } of the dataset box's folder
   let info = null, infoFor = ''; // what the server says about the chosen checkpoint (op base)
+  let tested = null; // { id, s, made }: the last test pictures, so the dialog can be opened again
+  const keepBox = $('#trKeep'), keeping = () => store.get('trainKeepAll') === '1', keepSet = on => { store.set('trainKeepAll', on ? '1' : '0'); keepBox.checked = on; };
+  keepBox.checked = keeping(); keepBox.onchange = () => keepSet(keepBox.checked);
   let vision = null, capOn = false, capT = 0; // vision: the prompt helper's state for captions
   const num = el => Math.round(+el.value || 0);
   const main = () => /^main:/.test(base.value), gb = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
@@ -64,8 +94,8 @@ function setup() {
     fill(base, [['', l.length ? 'Pick a checkpoint' : 'No checkpoint in Forge’s folder that can be trained on'], ...l]);
   }
   function sum() {
-    const b = st.batch?.[archOf(base.value)] || 0, n = looked?.images;
-    $('#trSum').textContent = n && b ? `${plural(n, 'picture')} × ${num($('#trRep'))} repeats × ${num($('#trEpochs'))} epochs ÷ batch ${b} = ${trainSteps(n, num($('#trRep')), num($('#trEpochs')), b)} steps` : '';
+    const b = st.batch?.[archOf(base.value)] || 0, n = looked?.images, plan = st.versions && versionPlan(num($('#trEpochs')));
+    $('#trSum').textContent = n && b ? `${plural(n, 'picture')} × ${num($('#trRep'))} repeats × ${num($('#trEpochs'))} epochs ÷ batch ${b} = ${trainSteps(n, num($('#trRep')), num($('#trEpochs')), b)} steps${plan ? ` · also saved after ${epochsText(plan.at)}` : ''}` : '';
     const gpuWhy = trainGpuWhy(window.gpuGB?.(), archOf(base.value));
     const f = st.files?.[info?.kind], ready = !f || (info.main ? f.main : f.parts), get = st.get || {};
     $('#trTime').textContent = n >= 5 && b && info && !info.why ? guessText(trainSteps(n, num($('#trRep')), num($('#trEpochs')), b), info.pace, info.card) : '';
@@ -122,16 +152,75 @@ function setup() {
     $('#trDirState').classList.toggle('bad', !s.found);
     $('#trLast').hidden = !s.lastDataset;
     go.disabled = !!s.busy; stop.hidden = !s.busy; $('#trClose').hidden = !s.busy;
-    for (const el of $$('#trForm input, #trForm select')) el.disabled = !!s.busy;
+    for (const el of $$('#trForm input, #trForm select')) if (el !== keepBox) el.disabled = !!s.busy; // Keep every version counts when you pick, so it can change meanwhile
     dir.disabled = $('#trDirGo').disabled = !!s.busy;
     const ended = s.error || s.done;
     $('#trProg').hidden = !s.busy && !ended; $('#trProg').classList.toggle('bad', !!s.error && !s.busy);
     const pct = s.starting ? 0 : s.busy ? 100 * Math.min(.99, s.elapsed / Math.max(1, s.elapsed + s.left)) : s.done ? 100 : 0; // the bar follows the time, so it moves evenly
     $('#trBar').style.width = pct + '%';
-    $('#trText').textContent = s.starting ? 'Getting the checkpoint ready…' : s.busy ? `${aboutTime(s.left).replace(/^a/, 'A').replace(/^l/, 'L')} left · ${trainProgressText(s)}` : s.stopped ? 'Stopped. Nothing was added to Forge.' : s.error ? `Not trained: ${s.error}`
-      : s.done ? `${s.done} is in Forge’s Lora folder.${s.trigger ? ` Its trigger word: ${s.trigger}` : ''}` : '';
+    const early = s.versions?.some(v => v.id === s.run), note = s.note ? ' ' + s.note : ''; // this run's earlier versions wait to be picked
+    $('#trText').textContent = s.starting ? 'Getting the checkpoint ready…' : s.busy ? `${aboutTime(s.left).replace(/^a/, 'A').replace(/^l/, 'L')} left · ${trainProgressText(s)}` : s.stopped ? (early ? 'Stopped. The versions saved before that are kept: see below.' : 'Stopped. Nothing was added to Forge.' + note) : s.error ? `Not trained: ${s.error}${early ? `${/[.!?]$/.test(s.error) ? '' : '.'} The versions saved before that are kept: see below.` : note}`
+      : s.done ? `${s.done} is in Forge’s Lora folder.${early ? ' Earlier versions were saved too: pick the best one below.' : note}${s.trigger ? ` Its trigger word: ${s.trigger}` : ''}` : '';
+    drawVers();
     if (s.log !== undefined) { const l = $('#trLog'), end = l.scrollTop + l.clientHeight >= l.scrollHeight - 4; l.textContent = s.log; if (end) l.scrollTop = l.scrollHeight; }
     sum(); capDraw();
+  }
+  // ---------- versions: pick the best one ----------
+  function drawVers() {
+    const l = st.versions || [], off = st.busy ? ' disabled' : ''; $('#trVers').hidden = !l.length || !!st.starting;
+    const html = l.map(r => {
+      const all = epochsText(r.list.map(v => v.epoch)), one = r.list.length === 1, last = r.list.at(-1).epoch === r.epochs, kept = r.list.filter(v => v.kept), n = r.list.filter(v => v.epoch !== r.main).length;
+      return `<div data-id="${r.id}"><p>${last || r.main ? `<b>${esc(r.name)}</b>: ${plural(r.list.length, 'version')} to choose from (after ${all}), ${gb(r.list.reduce((s, v) => s + v.bytes, 0))} together.`
+        : `<b>${esc(r.name)}</b> ended early; the version${one ? '' : 's'} after ${all} ${one ? 'is' : 'are'} kept.`}</p>`
+        + (kept.length ? `<p class="hint">${kept.map(v => `The version after ${epochsText([v.epoch])} could not go into Forge’s Lora folder${v.why ? ` (${esc(v.why)})` : ''}. It is kept in ${esc(v.kept)}, and Studio tries again when it starts.`).join(' ')}</p>` : '')
+        + `<div class="row"><button class="primary sm" type="button" data-v="pick"${off || (kept.length === r.list.length ? ' disabled' : '')}>Pick the best version…</button>${r.main && n ? `<button class="ghost sm" type="button" data-v="final"${off}>${r.main === r.epochs ? 'Keep only the final one' : 'Keep only the one you picked'}</button>` : ''}<button class="ghost sm" type="button" data-v="all"${off}>${one ? 'Keep it as it is' : 'Keep them all'}</button></div></div>`;
+    }).join('');
+    if (drawVers.was !== html) $('#trVers').innerHTML = drawVers.was = html; // only when it changed: a button being pressed stays
+  }
+  const listed = async () => { lists.cats = await api('/studio/models').catch(() => lists.cats); if (forgeUp) await loadLists(true).catch(() => {}); };
+  async function choose(r, epoch, keep) { // → done?
+    let s; try { s = await api('/studio/train', { method: 'POST', body: { op: 'pick', id: r.id, epoch, keep } }); } catch (e) { toast(e.message, 'bad'); api('/studio/train').then(render, () => {}); return false; }
+    tested = null; render(s); toast(`${r.name} is the version after ${epochsText([epoch])}.`); if (s.warned) toast(s.warned, 'bad');
+    listed(); return true;
+  }
+  $('#trVers').onclick = async e => {
+    const b = e.target.closest('[data-v]'), r = b && st.versions.find(x => x.id === b.closest('[data-id]').dataset.id); if (!r) return;
+    const n = r.list.filter(v => v.epoch !== r.main).length;
+    if (b.dataset.v === 'final') { if (await ask(`${n === 1 ? 'The other version goes' : `The ${n} ${r.main === r.epochs ? 'earlier' : 'other'} versions go`} to the Recycle Bin.`, { title: `Keep only ${r.name}?`, ok: 'Move to the Recycle Bin' })) choose(r, r.main, false); return; }
+    if (b.dataset.v === 'all') return api('/studio/train', { method: 'POST', body: { op: 'versionsdone', id: r.id } }).then(s => { render(s); toast(`Kept. You find ${r.list.length === 1 ? 'it' : 'them'} in Forge’s LoRA list and in Settings, Models.`); }, x => toast(x.message, 'bad'));
+    b.disabled = true; try { await testPictures(r); } catch (x) { toast(x.message, 'bad'); } finally { b.disabled = !!st.busy; }
+  };
+  function openTested(r, s, made) {
+    tested = { id: r.id, s, made };
+    Sets.open(s, made, [`<label class="chk"><input type="checkbox" id="trKeepAll"${keeping() ? ' checked' : ''}> Keep every version</label><span class="hint">Off: the versions you don’t pick go to the Recycle Bin.</span>`]);
+    $('#trKeepAll').onchange = e => keepSet(e.target.checked);
+  }
+  async function testPictures(r) {
+    const can = r.list.filter(v => v.lora);
+    if (tested?.id === r.id && tested.made.every(c => D.history.includes(c.entry)) && can.every(v => tested.made.some(c => c.data.epoch === v.epoch))) return openTested(r, tested.s, tested.made);
+    if (!forgeUp) return toast('Start Forge first: the test pictures are made there', 'bad');
+    if (queue.concat(running || []).some(j => j.versions === r.id)) return toast('Its test pictures are being made already');
+    await loadLists(true); // Forge ignores a LoRA it does not know without a word
+    const gone = can.filter(v => !lists.loras.some(l => l.name === v.lora)).map(v => v.lora);
+    if (gone.length) return toast(`Forge does not list ${andList(gone)} yet. Restart Forge, then try again.`, 'bad');
+    const { shootoutForm } = await import('./sets.js'), { poseForm } = await import('./poses.js');
+    const nameOf = m => m.title.replace(/ \[[0-9a-f]+\]$/, ''), was = readForm().checkpoint, fits = lists.models.filter(m => modelCat(m.filename).arch === r.kind);
+    const m = fits.find(m => modelCat(m.filename).rel === r.base) || fits.find(m => nameOf(m) === was) || fits[0];
+    if (!m) return toast(`No ${KIND_NAMES[r.kind] || r.kind} checkpoint in Forge to make test pictures with. The versions stay in Forge’s Lora folder.`, 'bad');
+    const ckpt = nameOf(m), t = typeDefaults(r.kind), own = netMeta(m.filename).json?.vae_te, memory = D.settings.ckptMemory !== false && D.ckptSettings?.[ckpt] || (({ how, ...s }) => s)(window.CkptMem?.seed(ckpt) || {});
+    const use = shootoutForm({ ...t, arch: r.kind }, ckpt, r.kind, t, memory, Array.isArray(own) ? own.map(fileName) : []);
+    if (!use) return toast(`${m.model_name} needs a text encoder and VAE, and none is set for its model type. Pick them once in Create with that type, or in Browse.`, 'bad');
+    const form = { ...t, ...use, hr: false, ad: false, styles: [], cn: false, fc: false, ld: false, batch: 1, script: '', negative: '', subseed: -1, subseedStrength: 0 }; // nothing else from the form on screen
+    const cells = versionCells(can, versionPrompts(r.trigger, poseForm(r.kind, ckpt) === 'text')).map(({ prompt, seed, cap, ...data }) => ({ over: { ...form, prompt, seed }, cap, data }));
+    Sets.make('versions', `Pick the best version of ${r.name}`, cells, { mode: 'txt2img', cols: can.length, each: j => { j.noRecent = true; j.versions = r.id; },
+      hint: 'Every version made the same three pictures. Look for the one that gets your character or style right. If “other outfit and place” looks like your training pictures again, that version has trained too long.',
+      btns: (c, i) => `<button class="primary sm" data-act="use" data-i="${i}">Use after ${epochsText([c.data.epoch])}</button>`,
+      async act(c) {
+        const e = c.data.epoch, now = st.versions?.find(x => x.id === r.id), n = (now || r).list.length - 1, keep = keeping();
+        if (!await ask(`Use the version after ${e} of ${epochsText([r.epochs])} as ${r.name}?${!n ? '' : keep ? ` The other ${n === 1 ? 'version stays' : 'versions stay'} in Forge’s Lora folder.` : ` The other ${n === 1 ? 'one goes' : `${n} go`} to the Recycle Bin.`}`, { title: 'Use this version?', ok: 'Use it' })) return;
+        if (await choose(r, e, keep)) $('#setDlg').close();
+      },
+      finish: (s, made) => openTested(r, s, made) });
   }
   async function tick() {
     clearTimeout(timer); timer = null;

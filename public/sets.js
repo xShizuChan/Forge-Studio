@@ -83,6 +83,7 @@ function setup() {
       if (!job) return null; // snapshot said why
       if (c.draft) { job.body.draft = draftOf(c.draft); job.form = c.draft; }
       Object.assign(job, { per: 0, set: { id, i }, label: `${job.body.draft ? 'Draft · ' : ''}${title} · ${c.cap}` });
+      opts.each?.(job, c);
       if (!opts.keep) job.body.autoSave = false; // kept unsaved, like a sheet's cells
       set.cells.push({ jobId: job.id, cap: c.cap, data: c.data }); jobs.push(job);
     }

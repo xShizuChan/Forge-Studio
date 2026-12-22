@@ -51,21 +51,47 @@ export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least
   const out = dilate(mask, cols, rows, grow);
   return { cols, rows, mask: out, d, share: out.reduce((t, v) => t + (v ? 1 : 0), 0) / (n || 1), shift: shift.map(v => v * 255) };
 }
-// A see-through picture is changed on a plain gray (a checkpoint knows no see-through), and what the change put beyond its outline is kept:
-// whatever is not that gray. was: the picture, part: the changed part (RGBA pixels, both w × h; part is worked on). Inside the outline
-// nothing is left in it (that part is painted in place). → was anything beyond the outline added?
-export const GROUND = 200;
-export function beyond(was, part, w, h) {
-  const off = i => Math.max(Math.abs(part[i] - GROUND), Math.abs(part[i + 1] - GROUND), Math.abs(part[i + 2] - GROUND)), new_ = i => was[i + 3] === 0 && part[i + 3] > 0 && off(i) > 40; let any = false;
-  const keep = new Uint8Array(w * h);
+// A see-through picture is changed on a plain color (a checkpoint knows no see-through): the one of these that is hardly in the picture
+// itself, so silver hair is not taken for background. px: its RGBA pixels → [r, g, b]
+const GROUNDS = [[200, 200, 200], [165, 205, 165], [165, 190, 225]], farOff = (p, i, g) => Math.max(Math.abs(p[i] - g[0]), Math.abs(p[i + 1] - g[1]), Math.abs(p[i + 2] - g[2]));
+export function groundOf(px) {
+  const n = GROUNDS.map(() => 0); for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) for (const [k, g] of GROUNDS.entries()) if (farOff(px, i, g) < 45) n[k]++;
+  return GROUNDS[n.indexOf(Math.min(...n))];
+}
+// Its outline follows the change. was: the picture, part: the changed part (RGBA pixels, both w × h; part is worked on), ground: that color.
+// Beyond the old outline whatever is not that color stays in part, inside it nothing does (that is painted in place). → { any (something was
+// added there), holes (how much to take out of each pixel, or null): where something was and now, from the outside in, there is only that
+// color: a hat taken off, an arm that moved }
+export function outlineOf(was, part, w, h, ground = GROUNDS[0]) {
+  const off = (p, i) => farOff(p, i, ground), inside = (x, y) => x >= 0 && y >= 0 && x < w && y < h, alpha = (x, y) => inside(x, y) ? was[(y * w + x) * 4 + 3] : 0;
+  const added = (x, y) => { const i = (y * w + x) * 4; return inside(x, y) && !was[i + 3] && part[i + 3] > 0 && off(part, i) > 40; };
+  const plain = n => was[n * 4 + 3] > 0 && part[n * 4 + 3] > 128 && off(part, n * 4) < 13, gone = n => plain(n) && off(was, n * 4) > 30, keep = new Uint8Array(w * h), todo = []; let any = false, holes = null;
+  const around = (n, fn) => { const x = n % w; if (x) fn(n - 1); if (x < w - 1) fn(n + 1); if (n >= w) fn(n - w); if (n + w < w * h) fn(n + w); };
   for (let y = 0, n = 0; y < h; y++) for (let x = 0; x < w; x++, n++) {
-    const i = n * 4, a = was[i + 3]; if (!part[i + 3] || a === 255) continue;
-    if (!a) keep[n] = Math.min(part[i + 3], Math.max(0, off(i) - 12) * 8);
-    else if ([[-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h && new_(i + (dy * w + dx) * 4))) keep[n] = part[i + 3]; // the old soft edge, now in the middle of something: no seam
+    const i = n * 4, a = was[i + 3]; if (!part[i + 3]) continue;
+    if (!a) keep[n] = Math.min(part[i + 3], Math.max(0, off(part, i) - 12) * 8);
+    else if (gone(n)) { let edge = false; around(n, m => { if (!was[m * 4 + 3]) edge = true; }); if (edge) todo.push(n); }
+    if (a && a < 255) { // the old soft edge: when something new comes right after it, going outward, it is in the middle of that now, and must not show as a seam
+      const gx = alpha(x - 2, y) - alpha(x + 2, y), gy = alpha(x, y - 2) - alpha(x, y + 2), g = Math.hypot(gx, gy), at = k => [Math.round(x + gx / g * k), Math.round(y + gy / g * k)];
+      for (let k = 1; g && k < 16; k++) if (!alpha(...at(k))) { if (added(...at(k)) || added(...at(k + 2))) keep[n] = part[i + 3]; break; }
+    }
     if (keep[n]) any = true;
   }
+  if (todo.length) {
+    holes = new Uint8Array(w * h); const specks = [], looked = new Uint8Array(w * h); for (const n of todo) holes[n] = 255;
+    for (let n; (n = todo.pop() ?? specks.pop()) !== undefined;) {
+      if (holes[n] === 255) around(n, m => {
+        if (holes[m] === 255) return; if (gone(m)) { holes[m] = 255; todo.push(m); } else if (plain(m)) specks.push(m);
+        else if (was[m * 4 + 3] && part[m * 4 + 3] > 128) holes[m] = Math.max(0, 255 - (off(part, m * 4) - 12) * 6); // a soft rim
+      });
+      else if (!looked[n]) { // that color before the change too: it goes along when it is only a speck (the rim of a shadow), and stays when it is more (a gray shirt)
+        const got = [n]; looked[n] = 1; for (let q = 0; q < got.length; q++) around(got[q], m => { if (!looked[m] && holes[m] !== 255 && plain(m)) { looked[m] = 1; got.push(m); } });
+        if (got.length < Math.max(64, w * h / 2000)) for (const m of got) { holes[m] = 255; todo.push(m); }
+      }
+    }
+  }
   for (let n = 0; n < keep.length; n++) part[n * 4 + 3] = keep[n];
-  return any;
+  return { any, holes };
 }
 // How much b is still the picture a, whatever its colors: 1 when its lines are in the same places, about 0 for a picture drawn without
 // looking at a (it compares where the brightness steps from one cell to the next). RGBA pixels, both w × h.
@@ -101,7 +127,7 @@ function setup() {
   const load = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('Could not read that picture')); i.src = src; });
   const canvas = (w, h, pic) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; if (pic) x.drawImage(pic, 0, 0, w, h); return c; };
   const pixels = c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-  const flat = c => { const x = c.getContext('2d'); x.globalCompositeOperation = 'destination-over'; x.fillStyle = `rgb(${GROUND},${GROUND},${GROUND})`; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; return c; }; // under a see-through picture
+  const flat = c => { const x = c.getContext('2d'); x.globalCompositeOperation = 'destination-over'; x.fillStyle = `rgb(${groundOf(pixels(c))})`; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; return c; }; // under a see-through picture
 
   // The form for an Anima checkpoint m: its text encoder and VAE are its own (from its card), the ones selected in Create or saved for the
   // type, else the first of each that fits. null: there are none.
@@ -142,9 +168,14 @@ function setup() {
   }
   // pic with the changed part of the answer pasted in, at pic's own size → { c, share, same }
   async function paste(raw, small, pic) {
-    const ans = await load(stillUrl(raw)), m = compare(ans, small), c = canvas(pic.naturalWidth, pic.naturalHeight, pic), was = pixels(c), x = c.getContext('2d'), p = part(ans, m, m.mask, c.width, c.height), px = p.getContext('2d');
+    const ans = await load(stillUrl(raw)), m = compare(ans, small), c = canvas(pic.naturalWidth, pic.naturalHeight, pic), x = c.getContext('2d'), p = part(ans, m, m.mask, c.width, c.height), px = p.getContext('2d');
+    const own = pixels(canvas(small.width, small.height, pic)), clear = own.some((v, i) => i % 4 === 3 && v < 255), was = clear && pixels(c); // read at its full size only if it is needed: a big upscale is 270 MB
     x.globalCompositeOperation = 'source-atop'; x.drawImage(p, 0, 0); x.globalCompositeOperation = 'source-over'; // a see-through picture keeps its outline
-    const f = px.getImageData(0, 0, c.width, c.height); if (beyond(was, f.data, c.width, c.height)) { px.putImageData(f, 0, 0); x.drawImage(p, 0, 0); }
+    if (clear) {
+      const f = px.getImageData(0, 0, c.width, c.height), { any, holes } = outlineOf(was, f.data, c.width, c.height, groundOf(own));
+      if (holes) { const d = x.getImageData(0, 0, c.width, c.height); for (let i = 0; i < holes.length; i++) if (holes[i]) d.data[i * 4 + 3] *= 1 - holes[i] / 255; x.putImageData(d, 0, 0); }
+      if (any) { px.putImageData(f, 0, 0); x.drawImage(p, 0, 0); }
+    }
     return { c, share: m.share, same: m.same };
   }
 

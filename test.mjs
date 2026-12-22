@@ -28,7 +28,7 @@ import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords, firstSettings
 import { notesFrom, creatorOf } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
 import { explainError } from './public/errors.js';
-import { editLoras, editSize, changedCells, likeness, fitParts, editIdeas, editAvoid, whose, beyond } from './public/edit.js';
+import { editLoras, editSize, changedCells, likeness, fitParts, editIdeas, editAvoid, whose, outlineOf, groundOf } from './public/edit.js';
 import { eyesOf, mouthOf, spotMask } from './public/avatar.js';
 import { VIEWS, whoLooks, viewPrompt, lookTags, cropBox, trimEdges, W as VIEW_W, H as VIEW_H } from './public/onepic.js';
 import * as FL from './public/arrange.js';
@@ -2738,11 +2738,18 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   const base = pic(), at = (m, x, y) => m.mask[(y >> 3) * m.cols + (x >> 3)] > 0, patch = pic((x, y) => x >= 96 && x < 160 && y >= 160 && y < 224 ? [250, 20, 40] : null);
   assert.equal(changedCells(base, base, w, h).share, 0, 'the same picture: nothing changed');
   { // a see-through picture: what a change adds beyond its outline stays, the gray it was made on does not
-    const S = 20, see = fn => Uint8ClampedArray.from({ length: S * S * 4 }, (_, i) => fn((i >> 2) % S, Math.floor((i >> 2) / S))[i % 4]), body = (x, y) => x > 4 && x < 15;
-    const was = see((x, y) => [90, 60, 50, !body(x, y) || y < 9 ? 0 : y === 9 ? 128 : 255]), ear = (x, y) => x > 6 && x < 11 && y > 3 && y < 10;
-    const cat = see((x, y) => ear(x, y) ? [30, 30, 40, 255] : [200, 200, 203, 255]), a = (x, y) => cat[(y * S + x) * 4 + 3];
-    assert.equal(beyond(was, cat, S, S), true); assert.equal(a(8, 6), 255, 'the ear'); assert.equal(a(2, 2), 0, 'the gray'); assert.equal(a(8, 12), 0, 'inside: painted in place'); assert.equal(a(8, 9), 255, 'no seam under the ear'); assert.equal(a(13, 9), 0, 'the soft edge elsewhere');
-    assert.equal(beyond(was, see(() => [200, 200, 200, 255]), S, S), false, 'nothing beyond it'); assert.equal(beyond(see(() => [1, 2, 3, 255]), see(() => [9, 9, 9, 255]), S, S), false, 'not see-through');
+    const S = 40, see = fn => Uint8ClampedArray.from({ length: S * S * 4 }, (_, i) => fn((i >> 2) % S, Math.floor((i >> 2) / S))[i % 4]), body = (x, y) => x > 9 && x < 30;
+    const was = see((x, y) => [90, 60, 50, !body(x, y) || y < 14 ? 0 : y < 20 ? (y - 13) * 36 : 255]), ear = (x, y) => x > 13 && x < 20 && y > 4 && y < 21; // its upper edge is soft over 6 pixels
+    const cat = see((x, y) => ear(x, y) ? [30, 30, 40, 255] : body(x, y) && y > 13 ? [90, 60, 50, 255] : [200, 200, 203, 255]), a = (x, y) => cat[(y * S + x) * 4 + 3], r = outlineOf(was, cat, S, S);
+    assert.equal(r.any, true); assert.equal(r.holes, null); assert.equal(a(16, 10), 255, 'the ear'); assert.equal(a(3, 3), 0, 'the gray'); assert.equal(a(16, 25), 0, 'inside: painted in place'); assert.ok([14, 15, 16, 17, 18, 19].every(y => a(16, y) === 255), 'no seam under the ear'); assert.equal(a(25, 16), 0, 'the soft edge elsewhere');
+    // a hat comes off: what was behind it is see-through too. A gray button in the middle, and gray hair that was gray before, stay
+    const S2 = 80, at2 = fn => Uint8ClampedArray.from({ length: S2 * S2 * 4 }, (_, i) => fn((i >> 2) % S2, Math.floor((i >> 2) / S2))[i % 4]), arm = (x, y) => x > 9 && x < 40 && y > 9 && y < 60; // a gray line in what went away goes along
+    const line = outlineOf(at2((x, y) => !arm(x, y) ? [0, 0, 0, 0] : x === 20 && y > 50 ? [200, 198, 202, 255] : [250, 240, 235, 255]), at2(() => [200, 200, 200, 255]), S2, S2); assert.ok(line.holes[55 * S2 + 20] === 255 && line.holes[55 * S2 + 30] === 255);
+    const hat = (x, y) => y > 4 && y < 16 && x > 12 && x < 27, hair = (x, y) => y > 15 && y < 20 && body(x, y), head = see((x, y) => hat(x, y) ? [40, 40, 90, 255] : hair(x, y) ? [204, 202, 206, 255] : body(x, y) && y > 15 ? [90, 60, 50, 255] : [0, 0, 0, 0]);
+    const off = see((x, y) => hair(x, y) ? [204, 202, 206, 255] : body(x, y) && y > 19 ? (x > 16 && x < 21 && y > 26 && y < 31 ? [200, 200, 200, 255] : [90, 60, 50, 255]) : [200, 201, 200, 255]), o = outlineOf(head, off, S, S), hole = (x, y) => o.holes[y * S + x];
+    const one = (...c) => Uint8ClampedArray.from({ length: 400 }, (_, i) => c[i % 4]); assert.deepEqual([one(90, 60, 50, 255), one(205, 200, 210, 255), one(205, 200, 210, 0)].map(groundOf), [[200, 200, 200], [165, 205, 165], [200, 200, 200]], 'silver hair goes on green');
+    assert.equal(o.any, false); assert.ok(hole(20, 5) === 255 && hole(20, 10) === 255 && hole(13, 14) === 255, 'the hat'); assert.equal(hole(18, 28), 0, 'the button'); assert.equal(hole(20, 18), 0, 'gray hair'); assert.equal(hole(3, 3), 0);
+    for (const [p, q, why] of [[was, see((x, y) => body(x, y) && y > 13 ? [92, 60, 50, 255] : [200, 200, 200, 255]), 'nothing beyond it'], [see(() => [1, 2, 3, 255]), see(() => [200, 200, 200, 255]), 'not see-through']]) assert.deepEqual(outlineOf(p, q, S, S), { any: false, holes: null }, why);
   }
   const m = changedCells(base, patch, w, h); assert.ok(at(m, 128, 190) && !at(m, 20, 20) && !at(m, 300, 190), 'only the patch'); assert.ok(m.share > 0.04 && m.share < 0.12, String(m.share));
   const warm = patch.map((v, i) => i % 4 === 0 ? Math.min(255, v + 10) : v), m2 = changedCells(base, warm, w, h);

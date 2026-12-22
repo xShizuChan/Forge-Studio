@@ -64,7 +64,7 @@ function setup() {
     }, bad);
   });
   async function make(a) { // → { eyes, mouth, shut, alpha, note }: an avatar made before stays until all of it is there
-    const who = whose(a.h.prompt), W = a.pic.naturalWidth, H = a.pic.naturalHeight;
+    const who = whose(a.h.prompt), W = a.pic.width, H = a.pic.height;
     const layer = (c, cells) => E().part(c.ans, c, spotMask(cells, c.cols, c.rows), W, H);
     const step = async (n, text, words, find) => { a.step = `${text} (${n} of 2)…`; a.now = ''; const c = await changed(a, words); return c.same && { c, found: find(c) }; };
     let eyes = null; for (let i = 0; i < 2 && !eyes?.found; i++) eyes = await step(1, 'Closing the eyes', `Close ${who} eyes.`, c => eyesOf(c.d, c.cols, c.rows)); // now and then another picture comes back: once more
@@ -77,13 +77,13 @@ function setup() {
   }
   // The picture's outline (the background remover chosen in Studio), without specks: a canvas that is solid where the character is.
   async function outline(pic) {
-    const c = E().canvas(pic.naturalWidth, pic.naturalHeight, pic), { image } = await api('/studio/rembg-any', { method: 'POST', body: { image: c.toDataURL('image/png'), model: cutModel() } });
+    const c = E().canvas(pic.width, pic.height, pic), { image } = await api('/studio/rembg-any', { method: 'POST', body: { image: c.toDataURL('image/png'), model: cutModel() } });
     const o = E().canvas(c.width, c.height, await E().load(image)), x = o.getContext('2d'), d = x.getImageData(0, 0, o.width, o.height), a = new Uint8Array(o.width * o.height);
     for (let i = 0; i < a.length; i++) a[i] = d.data[i * 4 + 3]; tidyAlpha(a, o.width, o.height); for (let i = 0; i < a.length; i++) d.data[i * 4 + 3] = a[i];
     x.putImageData(d, 0, 0); return o;
   }
   function frames(a) { // still, blink, talking, both: all cut to the same box, so they sit exactly on each other
-    const W = a.pic.naturalWidth, H = a.pic.naturalHeight, open = !!a.shut;
+    const W = a.pic.width, H = a.pic.height, open = !!a.shut;
     const all = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([eyes, talks]) => {
       const c = E().canvas(W, H, a.pic), x = c.getContext('2d'); x.globalCompositeOperation = 'source-atop'; // a see-through picture keeps its outline
       if (eyes) x.drawImage(a.eyes, 0, 0); if (!!talks !== open) x.drawImage(a.mouth, 0, 0);
@@ -98,7 +98,7 @@ function setup() {
     const a = av; if (!a) return; const has = !!a.frames;
     $('#avHave').hidden = !has; $('#avMore').hidden = has || ckpt.options.length < 2; $('#avAgain').hidden = !has; $('#avAgain').disabled = a.busy; $('#avCutRow').hidden = !a.alpha;
     go.textContent = has ? 'Download the 4 pictures' : 'Make it talk'; go.disabled = a.busy || !(has || E().ready('av')); $('#avMic').textContent = mic ? 'Stop the microphone' : 'Test with my microphone'; on = -1;
-    if (has) { if (!raf) raf = requestAnimationFrame(loop); } else { cv.width = a.pic.naturalWidth; cv.height = a.pic.naturalHeight; cv.getContext('2d').drawImage(a.pic, 0, 0); }
+    if (has) { if (!raf) raf = requestAnimationFrame(loop); } else { cv.width = a.pic.width; cv.height = a.pic.height; cv.getContext('2d').drawImage(a.pic, 0, 0); }
   }
   async function run() {
     const a = av; if (!a || a.busy) return; a.busy = true; draw();
@@ -112,7 +112,10 @@ function setup() {
     if (mode === 'video') return toast('Leave Video first: the form holds Wan’s settings there', 'bad');
     if (!listed) return toast('Wait until Forge is connected: the model list is not loaded yet');
     if (av?.h.file !== h.file) {
-      let a = made.get(h.file); if (!a) try { a = { h, pic: await E().load(stillUrl(h)) }; } catch (e) { return toast(e.message, 'bad'); }
+      let a = made.get(h.file); if (!a) try {
+        const p = await E().load(stillUrl(h)), k = 2048 / Math.max(p.width, p.height); // bigger than any stream shows it, and an avatar is seven pictures of this size
+        a = { h, pic: k < 1 ? E().canvas(Math.round(p.width * k), Math.round(p.height * k), p) : p };
+      } catch (e) { return toast(e.message, 'bad'); }
       if (dlg.open) return; av = a; say.textContent = a.end || ''; E().fillCkpt(ckpt, $('#avMore'), h);
       made.delete(h.file); made.set(h.file, a); for (const [k, v] of made) if (made.size > 4 && v !== a && !v.busy) made.delete(k);
     }

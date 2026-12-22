@@ -1635,7 +1635,8 @@ async function civitaiModels() {
     return [{ rel: c.rel, file, size: st.size, mtime: st.mtimeMs, side, sha: shas[file.toLowerCase()] }];
   });
 }
-const civitai = civitaiSetup({ forgeDir, forge, getKey: () => incog ? '' : data.settings.civitaiKey || '', // it says who you are: never in incognito listModels: civitaiModels, canAuto: () => !incog && data.settings.civitaiUpdates === true,
+// getKey: a key says who you are, so none goes out in incognito.
+const civitai = civitaiSetup({ forgeDir, forge, getKey: () => incog ? '' : data.settings.civitaiKey || '', listModels: civitaiModels, canAuto: () => !incog && data.settings.civitaiUpdates === true,
   incognito: () => !!incog, cacheFile: path.join(ROOT, 'civitai-cache.json') });
 // The prompt helper (ollama.mjs): Ollama on 127.0.0.1 only; installing it and downloading a model only when the user asks.
 const ollama = ollamaSetup({ settings: () => data.settings });

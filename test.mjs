@@ -2303,6 +2303,19 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
       v = (await get()).versions[0]; assert.equal(v.main, 0); assert.deepEqual(v.list.map(x => x.lora), ['mio-e04', 'mio-e10']); assert.ok(fs.existsSync(path.join(D, 'mio-e10.json')) && !fs.existsSync(path.join(D, 'mio.json')));
       await post({ op: 'pick', id, epoch: 10, keep: true }); assert.equal(markOf('mio.safetensors'), 'ten'); assert.equal(markOf('mio-e04.safetensors'), 'four');
     }
+    { // a training from Start to its end, with a stand-in OneTrainer: the LoRA and its versions list the looks that the dataset notes
+      const O = path.join(T, 'ot'), ds = path.join(T, 'ds'), base = path.join(T, 'base.safetensors'), was = process.env.STUDIO_TRAIN_PY; fs.mkdirSync(ds);
+      for (const n of ['base.safetensors', 'four', 'ten']) fs.writeFileSync(path.join(T, n), st(n));
+      for (const [f, t] of [['venv/Scripts/python.exe', ''], [KINDS.xl.preset, '{}'], ['scripts/train.py', `const fs = require('fs'), c = JSON.parse(fs.readFileSync(process.argv.at(-1), 'utf8')), s = c.workspace_dir + '/save/'; fs.mkdirSync(s, { recursive: true });
+        fs.copyFileSync('../four', s + '2026-01-01_00-00-00-save-1-4-0.safetensors'); fs.copyFileSync('../ten', c.output_model_destination);`]]) { fs.mkdirSync(path.dirname(path.join(O, f)), { recursive: true }); fs.writeFileSync(path.join(O, f), t); }
+      for (let i = 0; i < 5; i++) { fs.writeFileSync(path.join(ds, i + '.png'), 'x'); fs.writeFileSync(path.join(ds, i + '.txt'), 'mika, 1girl, smile'); } fs.writeFileSync(path.join(ds, '.studio-dataset'), 'Made by Studio.\nLooks: blonde hair, green eyes\n');
+      const two = setup({ root, forgeDir: () => path.join(T, 'forge'), settings: () => ({ trainerDir: O }), models: () => ({ b: { kind: 'ckpt', rel: base, arch: 'xl' } }), busy: () => false, incognito: () => false, hold: () => {}, forge: async () => ({}), forgeUp: async () => false, forgeCtl: { managed: () => false } });
+      const ask = b => two(new URL('http://x/studio/train'), { method: b ? 'POST' : 'GET' }, JSON.stringify(b)); process.env.STUDIO_TRAIN_PY = process.execPath;
+      try { await ask({ op: 'start', dataset: ds, base, name: 'emi', trigger: 'mika', epochs: 10, rank: 16, speed: 1, repeats: 1 }); } finally { if (was === undefined) delete process.env.STUDIO_TRAIN_PY; else process.env.STUDIO_TRAIN_PY = was; }
+      let s; for (let i = 0; i < 400; i++) { s = await ask(); if (!s.busy) break; await new Promise(r => setTimeout(r, 25)); }
+      const words = 'mika, blonde hair, green eyes', v = s.versions.find(v => v.name === 'emi'); assert.deepEqual([s.error, s.done, s.trigger], ['', 'emi', words]);
+      assert.deepEqual(['emi', 'emi-e04'].map(n => JSON.parse(fs.readFileSync(path.join(D, n + '.json')))['activation text']), [words, words]); assert.deepEqual([v.trigger, v.looks, v.who], ['mika', 'blonde hair, green eyes', '1girl']);
+    }
     assert.deepEqual(fs.readdirSync(D).filter(f => f.endsWith('.part')), []);
   } finally { fs.rmSync(T, { recursive: true, force: true }); }
   console.log('batch 14 ok');

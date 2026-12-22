@@ -728,12 +728,14 @@ async function sheet(req) {
 // A picture the page made. A change in words, with only the changed part pasted into a gallery picture (edit.js: file, time, words); or a
 // new view of a character to train a LoRA on (onepic.js: view, with its own prompt, checkpoint and seed; file: the gallery picture it was
 // made from, none for one from the PC). A view is never saved by itself: the dataset gets a copy.
+// What a change in words notes on the new picture: all its changes so far, and that it is still see-through (solid: it has a background now).
+export const editNotes = (src, b) => ({ edited: [...(Array.isArray(src.edited) ? src.edited : []), (typeof b.words === 'string' ? b.words : '').trim().slice(0, 300)].slice(-20), ...(src.cutout && b.solid !== true && { cutout: src.cutout }) });
 async function edited(req) {
   const max = 160e6; // a picture upscaled as far as Studio goes (67 megapixels) fits
   const b = JSON.parse(await readCapped(req, max * 1.4, 'The picture is too big: 160 MB at most')), src = b.file && entryOf(b.file, b.time), str = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
   if (b.view === undefined || b.file ? !src || src.kind === 'video' : false) throw Object.assign(new Error('not in gallery'), { code: 404 });
   const image = sheetPng(b.png, max).toString('base64'), priv = !!incog || b.priv === true || !!src?.incog;
-  if (b.view === undefined) return derived(src, { image }, priv, 'edit', { edited: [...(Array.isArray(src.edited) ? src.edited : []), str(b.words, 300)].slice(-20), ...(src.cutout && b.solid !== true && { cutout: src.cutout }) }); // solid: it has a background now
+  if (b.view === undefined) return derived(src, { image }, priv, 'edit', editNotes(src, b));
   return derived({ file: src?.file, mode: 'img2img', preset: 'training view', prompt: str(b.prompt, 5000), negative: '', infotext: '', model: str(b.model, 300), seed: Number.isFinite(b.seed) ? b.seed : -1 },
     { image }, priv, 'view', { view: str(b.view, 80) || 'view' }, false);
 }

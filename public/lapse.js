@@ -62,8 +62,7 @@ function setup() {
       D.history.unshift(en); $('#lightbox').close(); showResult(en);
       if (en.error) toast(en.error, 'bad'); else toast('Time-lapse saved to the gallery'); // made, but not saved where it should be: it is kept as unsaved
     } catch (e) {
-      if (e.status === 404 && !e.body?.error) toast('Restart Studio once to finish this update, then try again (Settings → About)', 'bad'); // an older server has no such route
-      else toast('Time-lapse: ' + e.message, 'bad');
+      toast('Time-lapse: ' + e.message, 'bad');
     } finally { going = false; btn.disabled = false; btn.textContent = 'Save time-lapse'; }
   }
   btn.onclick = () => make(lbItems[lbIndex]);

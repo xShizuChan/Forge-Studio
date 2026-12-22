@@ -55,17 +55,20 @@ export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least
 }
 // A see-through picture is changed on a plain color (a checkpoint knows no see-through): one that is neither in the picture nor in the words,
 // so silver hair, or a dress that turns white, is not taken for background. px: its RGBA pixels → [r, g, b]
-const GROUNDS = [[165, 205, 165], [165, 190, 225], [200, 200, 200]], NAMED = [/green|mint|lime|olive|emerald|jade/i, /blue|azure|sky|aqua|cyan|teal|water|\bic[ey]\b|white|silver|snow/i, /white|gr[ae]y|silver|platinum|pale|light|snow/i]; // shadows on white are bluish
+const GROUNDS = [[165, 205, 165], [165, 190, 225], [200, 200, 200]], NAMED = [/green|mint|lime|olive|emerald|jade|sage|pistachio|pastel/i, /blue|azure|sky|aqua|cyan|teal|water|\bic[ey]\b|white|silver|snow/i, /white|gr[ae]y|silver|platinum|pale|light|snow/i]; // shadows on white are bluish
 const farOff = (p, i, g) => Math.max(Math.abs(p[i] - g[0]), Math.abs(p[i + 1] - g[1]), Math.abs(p[i + 2] - g[2]));
 export function groundOf(px, words = '') {
   const n = NAMED.map(t => t.test(words) ? px.length : 0); for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) for (const [k, g] of GROUNDS.entries()) if (farOff(px, i, g) < 45) n[k]++;
-  return GROUNDS[n.findIndex(v => v < px.length / 4000)] || GROUNDS[n.indexOf(Math.min(...n))]; // the first that a thousandth of the picture at most comes near (green eyes are fine on green), else the best there is
+  return GROUNDS[n.findIndex(v => v < px.length / 400)] || GROUNDS[n.indexOf(Math.min(...n))]; // the first that a hundredth of the picture at most comes near (green eyes are fine on green), else the best there is
 }
-// The plain color as it came back (the model shifts it a little, rarely to another one, but paints it very evenly): the middle one of
-// all that was see-through. was, is: RGBA pixels, ground: groundOf() → [r, g, b] (ground when nothing was fully see-through), or null: there is a background now
+// The plain color as it came back (the model shifts it a little, rarely to another one, but paints it very evenly), looked for where the
+// picture was see-through. was, is: RGBA pixels, ground: groundOf() → [r, g, b], or null: there is a background now. Wings or long hair
+// can cover most of it, so a tenth is enough for a color like ground (a real forest had 2 percent). ground itself: too little was see-through to tell.
 export function plainOf(was, is, ground) {
   const out = []; for (let i = 0; i < was.length; i += 28) if (!was[i + 3]) out.push(i); // every 7th pixel
-  const c = [0, 1, 2].map(k => middle(out.map(i => is[i + k]))); return !out.length ? ground : out.filter(i => farOff(is, i, c) < 13).length > out.length * 0.6 ? c : null;
+  const even = (some, part) => { const c = [0, 1, 2].map(k => middle(some.map(i => is[i + k]))); return some.filter(i => farOff(is, i, c) < 13).length > some.length * part ? c : null; };
+  if (out.length < was.length / 5600) return ground; const like = out.filter(i => farOff(is, i, ground) < 25); // 5600: half a percent of the pixels
+  return like.length > out.length / 10 && even(like, 0.9) || even(out, 0.6);
 }
 // What a change does to a see-through picture, as layers to put on it. was: the picture, part: the changed part of the model's answer (RGBA
 // pixels, both w × h: the model's own size, there an edge is one or two pixels wide whatever the picture's size is), plain: plainOf() it.
@@ -87,7 +90,7 @@ export function layers(was, part, w, h, plain) {
     for (let v = Math.max(0, y - 3); v <= Math.min(h - 1, y + 3); v++) for (let u = Math.max(0, x - 3); u <= Math.min(w - 1, x + 3); u++) {
       const q = v * w + u, g = far(q); if (near[q] === 2 && Math.abs(v - y) < 2 && Math.abs(u - x) < 2) beside = true; if (g > top && P(q) > 128) top = g; if (g < f * 1.05 || g < best || P(q) < 128) continue;
       let dot = 0, len = 0; for (let k = 0; k < 3; k++) { const c = part[q * 4 + k] - plain[k]; dot += (part[i + k] - plain[k]) * c; len += c * c; } dot /= len;
-      if (dot < 1 && [0, 1, 2].every(k => Math.abs(part[i + k] - plain[k] - dot * (part[q * 4 + k] - plain[k])) < 8)) { best = g; t = Math.max(0, dot); }
+      if (g > 40 && dot < 1 && [0, 1, 2].every(k => Math.abs(part[i + k] - plain[k] - dot * (part[q * 4 + k] - plain[k])) < 8)) { best = g; t = Math.max(0, dot); }
     }
     return best ? t : top < 40 ? 0 : beside ? least(n) : 1;
   };
@@ -100,7 +103,7 @@ export function layers(was, part, w, h, plain) {
   spread(some, 2, m => !near[m] && (near[m] = 1));
   some = [];
   for (let n = 0; n < N; n++) {
-    if (!P(n)) continue; const a = A(n); if (near[n] === 2) { T[n] = gone[n] ? 0 : a; continue; }
+    if (!P(n)) continue; const a = A(n); if (near[n] === 2 || a && moved(n) < 20) { T[n] = gone[n] ? 0 : a; continue; } // nothing, or it looks as before (a glow, a soft shadow)
     const fits = least(n) < a + 0.15; // that color can be there with the old transparency
     if (near[n]) { const t = share(n); T[n] = fits ? a + (t - a) * Math.min(1, Math.max(0, (Math.abs(t - a) - 0.3) / 0.3)) : t; seen[n] = Math.min(t, T[n]); } // about as before: as before exactly
     else T[n] = fits ? a : 1;
@@ -198,11 +201,10 @@ function setup() {
     const ans = await load(stillUrl(raw)), m = compare(ans, small), { width: w, height: h, own } = small, c = canvas(pic.naturalWidth, pic.naturalHeight, pic), x = c.getContext('2d'), done = { c, share: m.share, same: m.same, solid: false };
     const put = (k, how) => { x.globalCompositeOperation = how; x.drawImage(k, 0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; };
     const back = own && plainOf(own, pixels(canvas(w, h, ans)), small.ground), other = back && farOff(back, 0, small.ground) > 30;
-    if (other && !/back(ground|drop)/i.test(small.words)) return { ...done, same: false }; // it painted the plain color over, white mostly: a white sleeve and what is around it are the same now
+    if (other && !/back(ground|drop)|\bwall(?!et)|room|\bsky(?![ -]?blue)|studio|scene|in front of|behind/i.test(small.words)) return { ...done, same: false }; // it painted the plain color over, white mostly: a white sleeve and what is around it are the same now
     if (!own) put(part(ans, m, m.mask, c.width, c.height), 'source-over');
-    else if (!back || other) { // it has a background now: also where that looks like the plain color
-      const all = m.mask.slice(); for (let i = 3; i < own.length; i += 4) if (own[i] < 255) { const n = i >> 2, x = Math.floor(n % w / 8), y = Math.floor(n / w / 8); if (x < m.cols && y < m.rows) all[y * m.cols + x] = 255; }
-      put(part(ans, m, all, c.width, c.height), 'source-over');
+    else if (!back || other) { // it has a background now: what changed on top, and the whole answer under what is or was see-through (a cut-out is so by a few percent all over)
+      put(part(ans, m, m.mask, c.width, c.height), 'source-over'); put(part(ans, m, m.mask.map(() => 255), w, h), 'destination-over');
     }
     else {
       const k = part(ans, m, m.mask, w, h), f = k.getContext('2d').getImageData(0, 0, w, h), { colors, cut, add } = layers(own, f.data, w, h, back.map((v, n) => v - m.shift[n]));

@@ -99,7 +99,7 @@ function setup() {
         part.forEach((r, n) => my.answers.set(key(r), out[n]));
       }
     } catch (e) {
-      toast(e.status === 404 && !e.body?.error ? 'Restart Studio once to finish this update, then try again (Settings → About)' : e.message, 'bad'); // an older server has no such route
+      toast(e.message, 'bad');
     } finally { my.busy = false; if (cur === my) render(); }
   }
   $('#piOut').addEventListener('click', e => {

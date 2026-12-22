@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { mayReplace, recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
+import { editNotes, mayReplace, recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES, tidyAlpha } from './public/emote.js';
@@ -2659,6 +2659,10 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   const { scan, usedKeys, seedUse, noteUse } = await import('./models.mjs');
   const { jsonAfter, infoMeta, missingOf } = await import('./public/missing.js');
   const { pickFile, setup } = await import('./civitai.mjs');
+  { // what server.mjs hands over: a note inside that line once cut off all that came after it, and the quiet defaults hid it
+    const src = fs.readFileSync(new URL('./server.mjs', import.meta.url), 'utf8'), at = src.indexOf('= civitaiSetup({'), call = src.slice(at, src.indexOf('});', at)).replace(/\/\/.*$/gm, '');
+    assert.deepEqual(['getKey', 'listModels', 'canAuto', 'incognito', 'cacheFile'].filter(k => !new RegExp(`\\b${k}:`).test(call)), [], 'server.mjs gives civitai.mjs all it needs');
+  }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'b11-'));
   try {
     for (const [rel, n] of [['Stable-diffusion/anima.safetensors', 30], ['Stable-diffusion/sub/illu.safetensors', 40], ['Lora/sub/Mika Test.safetensors', 50], ['VAE/ae.safetensors', 60], ['text_encoder/qwen.safetensors', 70]]) {
@@ -2768,16 +2772,28 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     // its own soft edge goes along, a wide glow does not, and what is left gets a clean edge
     const cap = see((x, y) => y > 25 ? [...skin, 255] : y > 9 ? [40, 40, 90, x > 9 && x < 30 ? 255 : x === 9 || x === 30 ? 120 : x === 8 || x === 31 ? 40 : 0] : none), bald = done(cap, see((x, y) => y > 26 ? [...skin, 255] : y === 26 ? mix(skin, 0.45) : [...G, 255]));
     for (const x of [8, 9, 15, 31]) assert.equal(bald(x, 15)[3], 0, `the edge of the cap at ${x}`); near(bald(15, 26), [...skin, 128], 'the new edge, soft and without the plain color', 14); near(bald(15, 30), [...skin, 255], 'the head');
-    const glow = see((x, y) => [255, 255, 255, Math.max(0, 120 - x * 4)]), ball = done(glow, see((x, y) => x > 12 && x < 24 && y > 12 && y < 24 ? [160, 30, 30, 255] : shown(glow).slice((y * S + x) * 4, (y * S + x) * 4 + 4))); near(ball(18, 18), [160, 30, 30, 255], 'the ball'); for (const x of [10, 25, 28]) near(ball(x, 18), [255, 255, 255, 120 - x * 4], 'the glow beside it');
+    const glow = see((x, y) => [255, 255, 255, Math.max(0, 120 - x * 4)]), lit = shown(glow);
+    for (const [off, rough] of [[0, 0], [-14, 0], [14, 0], [-24, 3]]) { // drawn exactly as it was, a little darker, a little lighter, darker and a bit rough
+      const ball = done(glow, see((x, y) => x > 12 && x < 24 && y > 12 && y < 24 ? [160, 30, 30, 255] : [...lit.slice((y * S + x) * 4, (y * S + x) * 4 + 3)].map(v => v + (x < 30 ? off + (x * 5 + y * 3) % 7 / 3 * rough - rough : 0)).concat(255))); near(ball(18, 18), [160, 30, 30, 255], 'the ball');
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (x < 10 || x > 26 || y < 10 || y > 26) assert.equal(ball(x, y)[3], Math.max(0, 120 - x * 4), `the glow beside it at ${x}, ${y}, ${off} lighter`);
+    }
+    // only where the mask of the change is (the answer's own alpha), and as much as that where it fades out: a bar comes, and one goes
+    const bar = (x, y) => y > 1 && y < 5, red = [160, 30, 30], fade = x => x < 15 ? 255 : x < 18 ? 200 : 0, bare2 = see((x, y) => y > 20 ? [...skin, 255] : none), full = see((x, y) => y > 20 ? [...skin, 255] : bar(x, y) ? [...red, 255] : none), on = see((x, y) => [...(y > 20 ? skin : bar(x, y) ? red : G), fade(x)]), gone = see((x, y) => [...(y > 20 ? skin : G), fade(x)]);
+    assert.deepEqual([5, 16, 25].map(x => done(bare2, on)(x, 3)[3]), [255, 200, 0], 'a bar'); assert.deepEqual([5, 16, 25].map(x => done(full, gone)(x, 3)[3]), [0, 55, 255], 'no bar');
+    { const { colors } = layers(bare2, on, S, S, G); for (const y of [5, 6, 7]) near([...colors.slice((y * S + 5) * 4, (y * S + 5) * 4 + 3)], red, `its color goes on beyond its edge at ${y}: enlarged, that edge mixes with it`, 32); }
     // a white collar with a dark line two pixels in is no mix of the two
     const tie = see((x, y) => x < 10 ? none : x < 20 ? [40, 40, 90, 255] : x < 22 ? [250, 250, 250, 255] : [20, 20, 20, 255]), open = done(tie, see((x, y) => x < 20 ? [...G, 255] : x < 22 ? [250, 250, 250, 255] : [20, 20, 20, 255])); assert.equal(open(15, 20)[3], 0); near(open(20, 20), [250, 250, 250, 255], 'the collar');
     { const r = layers(was, shown(was), S, S, G); assert.deepEqual([r.cut, r.add], [null, null], 'nothing changed'); }
     // the plain color as the model gave it back: a little off; a background is there now; nothing was fully see-through
     const half = see((x, y) => x < 20 ? none : [...skin, 255]), back = fn => plainOf(half, see((x, y) => x < 20 ? fn(x, y) : [...skin, 255]), G);
     assert.deepEqual([back(() => [158, 211, 160, 255]), back((x, y) => [x * 9, y * 6, 99, 255]), plainOf(smoke, shown(smoke), G)], [[158, 211, 160], null, G]);
+    const wings = (x, y) => y < 35 ? [240, 235 - x, 250 - y, 255] : [158, 211, 160, 255], forest = (x, y) => [140 + x * 3, 190 + y, 150 + x, 255], round = see((x, y) => x + y < 2 ? none : [...skin, 255]);
+    assert.deepEqual([back(wings), back(forest), back((x, y) => x < 2 && y < 20 ? [165, 205, 165, 255] : [x * 9, y * 6, 99, 255]), plainOf(round, see(() => [255, 255, 255, 255]), G)], [[158, 211, 160], null, null, G], 'wings over most of it are no background, a forest in that color or with a patch of it is one, and rounded corners say nothing');
+    const eyes = n => Uint8ClampedArray.from({ length: 4000 }, (_, i) => (i < n * 4 ? [170, 200, 160, 255] : [90, 60, 50, 255])[i % 4]); assert.deepEqual([groundOf(eyes(5)), groundOf(eyes(30))], [G, [165, 190, 225]], 'a little of that color in the picture is fine');
     const one = (...c) => Uint8ClampedArray.from({ length: 400 }, (_, i) => c[i % 4]); assert.deepEqual([[one(90, 60, 50, 255)], [one(170, 200, 160, 255)], [one(170, 200, 160, 0)], [one(90, 60, 50, 255), 'Change her dress to mint green'], [one(90, 60, 50, 255), 'a white dress and green eyes'], [one(140, 180, 240, 255), 'a green hat']].map(v => groundOf(...v)),
       [G, [165, 190, 225], G, [165, 190, 225], G, [200, 200, 200]], 'the plain color is neither in the picture nor in the words (shadows on white are bluish, so green is the best for a white dress even with green eyes)');
   }
+  assert.deepEqual([editNotes({ cutout: 'Auto', edited: ['a'] }, { words: ' b ' }), editNotes({ cutout: 'Auto' }, { words: 'x', solid: true }), editNotes({}, {})], [{ edited: ['a', 'b'], cutout: 'Auto' }, { edited: ['x'] }, { edited: [''] }], 'still see-through, or not anymore');
   const m = changedCells(base, patch, w, h); assert.ok(at(m, 128, 190) && !at(m, 20, 20) && !at(m, 300, 190), 'only the patch'); assert.ok(m.share > 0.04 && m.share < 0.12, String(m.share));
   const warm = patch.map((v, i) => i % 4 === 0 ? Math.min(255, v + 10) : v), m2 = changedCells(base, warm, w, h);
   assert.ok(at(m2, 128, 190) && !at(m2, 20, 20) && Math.round(m2.shift[0]) === 10 && Math.round(m2.shift[2]) === 0, 'a checkpoint that draws everything redder: measured, not counted');

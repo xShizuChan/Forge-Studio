@@ -34,10 +34,12 @@ let shown = null, stripItems = [], justSaved = '', pinned = false; // preview: t
 const MODES = { txt2img: 'Text → Image', img2img: 'Image → Image', inpaint: 'Inpaint', video: 'Video' };
 let mode = MODES[store.get('mode')] ? store.get('mode') : 'txt2img';
 
+// What went wrong, as an Error: the server's own words, or that it is older than this page (updated, not restarted yet: it has no such address).
+const apiError = (r, j) => Object.assign(new Error(j.error || j.detail || (r.status === 404 && new URL(r.url).pathname.startsWith('/studio/') ? 'Restart Studio once to finish this update, then try again (Settings → About)' : `${r.status} ${r.statusText}`)), { status: r.status, body: j });
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json' }, body: opts.body && JSON.stringify(opts.body) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || j.detail || `${r.status} ${r.statusText}`), { status: r.status, body: j });
+  if (!r.ok) throw apiError(r, j);
   return j;
 }
 // Save only the collections that changed (settings, presets, prompts, typeExtras, poses), with the revision this tab last saw.

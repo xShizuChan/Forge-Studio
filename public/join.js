@@ -35,7 +35,7 @@ function setup() {
       let id;
       if (tune) { // sent right before the join: Studio keeps only the last few uploads. slice(): no type, the name's ending says what it is
         const r = await fetch(`/studio/comfy/upload?kind=audio&ext=${encodeURIComponent(tune.name.split('.').pop().toLowerCase())}`, { method: 'POST', body: tune.slice() }), j = await r.json().catch(() => ({}));
-        if (!r.ok) throw Object.assign(new Error(j.error || `${r.status} ${r.statusText}`), { status: r.status, body: j });
+        if (!r.ok) throw apiError(r, j);
         id = j.id;
       }
       const en = await api('/studio/join', { method: 'POST', body: { files: hs.map(h => ({ file: h.file, time: h.time })), fade: soft, priv: incog, ...(id && { song: id }) } });
@@ -43,8 +43,7 @@ function setup() {
       if (en.error) toast(en.error, 'bad'); else toast(`Joined ${hs.length} clips into one (${secsOf(en)} s). It is in the gallery.`, 'good');
       return en;
     } catch (e) {
-      if (e.status === 404 && !e.body?.error) toast('Restart Studio once to finish this update, then try again (Settings → About)', 'bad'); // an older server has no such route
-      else toast('Join clips: ' + e.message, 'bad');
+      toast('Join clips: ' + e.message, 'bad');
       return null;
     } finally { going = false; draw(); }
   }

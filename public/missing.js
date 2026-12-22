@@ -1,5 +1,5 @@
 // Forge Studio: Get what's missing (PNG Info). A picture that used a checkpoint, LoRA, VAE or text encoder you don't have lists it,
-// and Find on CivitAI looks each file up by its fingerprint. Only on that click: the look-up sends the fingerprints out.
+// and Find on CivitAI looks each file up by its fingerprint. Only after that click: the look-up sends the fingerprints out.
 // A module loaded after app.js; uses its helpers ($, api, toast…). The helpers at the top touch no DOM (test.mjs).
 import { parseInfo } from './pnginfo.js';
 import { picResources, fixLoraNames } from './civitai.js';

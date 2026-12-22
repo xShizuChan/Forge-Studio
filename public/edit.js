@@ -61,14 +61,16 @@ export function groundOf(px, words = '') {
   const n = NAMED.map(t => t.test(words) ? px.length : 0); for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) for (const [k, g] of GROUNDS.entries()) if (farOff(px, i, g) < 45) n[k]++;
   return GROUNDS[n.findIndex(v => v < px.length / 400)] || GROUNDS[n.indexOf(Math.min(...n))]; // the first that a hundredth of the picture at most comes near (green eyes are fine on green), else the best there is
 }
+// The words ask for another background: a plain color is one too, and so is a wall that looks like the plain color.
+const SCENE = /back(ground|drop)|\bwall(?!et)|\b(bath|bed|class)?room\b|\bsky(?![ -]?blue)|studio|scene|outside|outdoors|in front of (?!(her|him|it|them)\b)/i;
 // The plain color as it came back (the model shifts it a little, rarely to another one, but paints it very evenly), looked for where the
 // picture was see-through. was, is: RGBA pixels, ground: groundOf() → [r, g, b], or null: there is a background now. Wings or long hair
 // can cover most of it, so a tenth is enough for a color like ground (a real forest had 2 percent). ground itself: too little was see-through to tell.
-export function plainOf(was, is, ground) {
+export function plainOf(was, is, ground, words = '') {
   const out = []; for (let i = 0; i < was.length; i += 28) if (!was[i + 3]) out.push(i); // every 7th pixel
   const even = (some, part) => { const c = [0, 1, 2].map(k => middle(some.map(i => is[i + k]))); return some.filter(i => farOff(is, i, c) < 13).length > some.length * part ? c : null; };
   if (out.length < was.length / 5600) return ground; const like = out.filter(i => farOff(is, i, ground) < 25); // 5600: half a percent of the pixels
-  return like.length > out.length / 10 && even(like, 0.9) || even(out, 0.6);
+  return !SCENE.test(words) && like.length > out.length / 10 && even(like, 0.9) || even(out, 0.6);
 }
 // What a change does to a see-through picture, as layers to put on it. was: the picture, part: the changed part of the model's answer (RGBA
 // pixels, both w × h: the model's own size, there an edge is one or two pixels wide whatever the picture's size is), plain: plainOf() it.
@@ -90,7 +92,7 @@ export function layers(was, part, w, h, plain) {
     for (let v = Math.max(0, y - 3); v <= Math.min(h - 1, y + 3); v++) for (let u = Math.max(0, x - 3); u <= Math.min(w - 1, x + 3); u++) {
       const q = v * w + u, g = far(q); if (near[q] === 2 && Math.abs(v - y) < 2 && Math.abs(u - x) < 2) beside = true; if (g > top && P(q) > 128) top = g; if (g < f * 1.05 || g < best || P(q) < 128) continue;
       let dot = 0, len = 0; for (let k = 0; k < 3; k++) { const c = part[q * 4 + k] - plain[k]; dot += (part[i + k] - plain[k]) * c; len += c * c; } dot /= len;
-      if (g > 40 && dot < 1 && [0, 1, 2].every(k => Math.abs(part[i + k] - plain[k] - dot * (part[q * 4 + k] - plain[k])) < 8)) { best = g; t = Math.max(0, dot); }
+      if ((g > 40 || A(n) > 0.9) && dot < 1 && [0, 1, 2].every(k => Math.abs(part[i + k] - plain[k] - dot * (part[q * 4 + k] - plain[k])) < 8)) { best = g; t = Math.max(0, dot); }
     }
     return best ? t : top < 40 ? 0 : beside ? least(n) : 1;
   };
@@ -200,8 +202,8 @@ function setup() {
   async function paste(raw, small, pic) {
     const ans = await load(stillUrl(raw)), m = compare(ans, small), { width: w, height: h, own } = small, c = canvas(pic.naturalWidth, pic.naturalHeight, pic), x = c.getContext('2d'), done = { c, share: m.share, same: m.same, solid: false };
     const put = (k, how) => { x.globalCompositeOperation = how; x.drawImage(k, 0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; };
-    const back = own && plainOf(own, pixels(canvas(w, h, ans)), small.ground), other = back && farOff(back, 0, small.ground) > 30;
-    if (other && !/back(ground|drop)|\bwall(?!et)|room|\bsky(?![ -]?blue)|studio|scene|in front of|behind/i.test(small.words)) return { ...done, same: false }; // it painted the plain color over, white mostly: a white sleeve and what is around it are the same now
+    const back = own && plainOf(own, pixels(canvas(w, h, ans)), small.ground, small.words), other = back && farOff(back, 0, small.ground) > 30;
+    if (other && !SCENE.test(small.words)) return { ...done, same: false }; // it painted the plain color over, white mostly: a white sleeve and what is around it are the same now
     if (!own) put(part(ans, m, m.mask, c.width, c.height), 'source-over');
     else if (!back || other) { // it has a background now: what changed on top, and the whole answer under what is or was see-through (a cut-out is so by a few percent all over)
       put(part(ans, m, m.mask, c.width, c.height), 'source-over'); put(part(ans, m, m.mask.map(() => 255), w, h), 'destination-over');

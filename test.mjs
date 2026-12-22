@@ -2222,7 +2222,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
 
 // ---- 22 Dec batch, E: Best LoRA version ----
 {
-  const { versionPlan, versionEpoch, versionClash, versionPrompts, versionCells, epochsText } = await import('./public/train.js'), { trainConfig, whole, setup } = await import('./train.mjs');
+  const { versionPlan, versionEpoch, versionClash, versionPrompts, versionCells, epochsText } = await import('./public/train.js'), { trainConfig, whole, setup, whoOf } = await import('./train.mjs');
   const at = n => versionPlan(n)?.at;
   assert.equal(versionPlan(1), null); assert.deepEqual(at(2), [1]); assert.deepEqual(at(3), [1, 2]); assert.deepEqual(at(7), [4, 5, 6]); assert.deepEqual(versionPlan(10), { every: 2, skip: 4, at: [4, 6, 8] });
   assert.deepEqual(at(20), [5, 10, 15]); assert.deepEqual(at(100), [25, 50, 75]); for (let n = 2; n <= 100; n++) { const l = at(n); assert.ok(l.length >= 1 && l.length <= 3 && l.at(-1) < n, String(n)); }
@@ -2231,9 +2231,10 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   const c0 = { base: 'b', out: 'o', concepts: 'c', work: 'w', epochs: 10, rank: 16, lr: 1 }, c1 = trainConfig({ ...c0, versions: versionPlan(10) });
   assert.ok(!('save_every' in trainConfig(c0)) && !('save_every' in trainConfig({ ...c0, versions: null }))); assert.deepEqual([c1.save_every, c1.save_every_unit, c1.save_skip_first], [2, 'EPOCH', 4]);
   assert.equal(epochsText([4, 6, 8]), '4, 6 and 8 epochs'); assert.equal(epochsText([1]), '1 epoch');
-  const cells = versionCells([{ epoch: 4, lora: 'mika-e04' }, { epoch: 10, lora: 'mika' }], versionPrompts('mika', false));
-  assert.deepEqual(cells.map(c => c.seed), [1111, 1111, 2222, 2222, 3333, 3333]); assert.equal(cells[1].prompt, '<lora:mika:1>, mika, masterpiece, best quality'); assert.equal(cells[4].prompt, '<lora:mika-e04:1>, mika, red raincoat, city street at night, rain, masterpiece, best quality'); assert.equal(cells[0].cap, 'after 4 epochs · trigger word alone');
-  assert.match(versionPrompts('mika', true)[1].text, /^mika sitting and smiling/); assert.ok(versionPrompts('mika', true).every(p => !/quality/.test(p.text))); assert.equal(versionPrompts('', false)[0].text, '1girl, masterpiece, best quality');
+  const cells = versionCells([{ epoch: 4, lora: 'mika-e04' }, { epoch: 10, lora: 'mika' }], versionPrompts('mika', false, '1girl, solo'));
+  assert.deepEqual(cells.map(c => c.seed), [1111, 1111, 2222, 2222, 3333, 3333]); assert.equal(cells[1].prompt, '<lora:mika:1>, mika, 1girl, solo, looking at viewer, masterpiece, best quality'); assert.equal(cells[4].prompt, '<lora:mika-e04:1>, mika, 1girl, solo, red hoodie, holding umbrella, city street at night, rain, looking at viewer, masterpiece, best quality'); assert.equal(cells[0].cap, 'after 4 epochs · trigger word alone');
+  assert.match(versionPrompts('mika', true, '1girl')[1].text, /^mika sitting on a chair and smiling/); assert.match(versionPrompts('mika', false)[0].text, /^mika, looking/); assert.ok(versionPrompts('mika', true).every(p => !/quality/.test(p.text))); assert.equal(versionPrompts('', false)[0].text, '1girl, looking at viewer, masterpiece, best quality');
+  assert.equal(whoOf(['mika, 1girl, solo, smile', 'mika, 1girl, Solo, hat', 'mika, 2girls, hat']), '1girl, solo'); assert.equal(whoOf(['mika smiles in a garden.']), ''); assert.equal(whoOf([]), '');
 
   // the files: a stand-in Forge folder and trainings that ended, were cut off, or were left by a Studio that closed
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-e-')), D = path.join(T, 'forge', 'models', 'Lora'), root = path.join(T, 'studio'); fs.mkdirSync(D, { recursive: true });

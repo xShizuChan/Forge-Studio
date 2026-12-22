@@ -62,12 +62,13 @@ export const versionEpoch = file => { const m = /-save-\d+-(\d+)-\d+\.safetensor
 export const versionClash = (name, files) => [...new Set(files.filter(f => /\.(safetensors|pt|ckpt)$/i.test(f)).map(f => f.replace(/\.[^.]+$/, '')))]
   .filter(s => s.toLowerCase().startsWith(name.toLowerCase() + '-e') && /^\d{2,3}$/.test(s.slice(name.length + 2)));
 // Three test prompts: the last one shows a version that trained too long (it draws the training pictures instead). text: sentences, not
-// tags; tags get the usual quality words, or a checkpoint that is used to them draws every version badly.
-export function versionPrompts(trigger, text) {
-  const t = String(trigger || '').trim(), who = t || (text ? 'A person' : '1girl'), q = text ? '' : ', masterpiece, best quality';
+// tags; tags get the usual quality words, or a checkpoint that is used to them draws every version badly. of: who the training's captions
+// say is in the pictures ("1girl, solo").
+export function versionPrompts(trigger, text, of = '') {
+  const t = String(trigger || '').trim(), who = text ? t || 'A person' : [t, of || (t ? '' : '1girl')].filter(Boolean).join(', '), q = text ? '' : ', looking at viewer, masterpiece, best quality';
   return [{ cap: t ? 'trigger word alone' : 'nothing else asked', text: who + q },
-    { cap: 'new pose', text: text ? `${who} sitting and smiling at the viewer` : `${who}, sitting, smiling, looking at viewer${q}` },
-    { cap: 'other outfit and place', text: text ? `${who} wearing a red raincoat on a city street at night in the rain` : `${who}, red raincoat, city street at night, rain${q}` }];
+    { cap: 'new pose', text: text ? `${who} sitting on a chair and smiling at the viewer` : `${who}, sitting, chair, smile${q}` },
+    { cap: 'other outfit and place', text: text ? `${who} wearing a red hoodie and holding an umbrella on a city street at night in the rain` : `${who}, red hoodie, holding umbrella, city street at night, rain${q}` }];
 }
 // One picture per version and prompt, row by row: a row has one prompt and one seed, a column one version. list: [{ epoch, lora }]
 export const versionCells = (list, prompts) => prompts.flatMap((p, row) => list.map(v =>
@@ -218,7 +219,7 @@ function setup() {
     if (!use) return toast(`${m.model_name} needs a text encoder and VAE, and none is set for its model type. Pick them once in Create with that type, or in Browse.`, 'bad');
     const form = { ...cleanForm(), ...t, ...use }; // nothing else from the form on screen
     const text = poseForm(r.kind, ckpt) === 'text', negative = text ? '' : 'worst quality, low quality, blurry, nsfw, explicit';
-    const cells = versionCells(can, versionPrompts(r.trigger, text)).map(({ prompt, seed, cap, ...data }) => ({ over: { ...form, prompt, negative, seed }, cap, data }));
+    const cells = versionCells(can, versionPrompts(r.trigger, text, r.who)).map(({ prompt, seed, cap, ...data }) => ({ over: { ...form, prompt, negative, seed }, cap, data }));
     Sets.make('versions', `Pick the best version of ${r.name}`, cells, { mode: 'txt2img', cols: can.length, each: j => { j.noRecent = true; j.versions = r.id; },
       hint: 'Every version made the same three pictures. Look for the one that gets your character or style right. If “other outfit and place” looks like your training pictures again, that version has trained too long.',
       btns: (c, i) => `<button class="primary sm" data-act="use" data-i="${i}">Use after ${epochsText([c.data.epoch])}</button>`,

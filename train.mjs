@@ -40,6 +40,13 @@ export const trainConfig = ({ base, out, concepts, work, epochs, rank, lr, model
   epochs, lora_rank: rank, lora_alpha: rank / 2, learning_rate: lr, tensorboard: false, samples: [],
   ...(versions && { save_every: versions.every, save_every_unit: 'EPOCH', save_skip_first: versions.skip }),
   ...(res && { resolution: String(res) }), ...(model !== undefined && { transformer: { model_name: model } }) });
+// Who is in the pictures, when most captions say so ("1girl, solo"): a version's test pictures ask for that too, or the checkpoint draws
+// somebody else there, or two people.
+const WHO = /^(\d\+?(girl|boy|other)s?|multiple (girls|boys)|solo|male focus|no humans|chibi)$/;
+export function whoOf(captions) {
+  const n = {}; for (const c of captions) for (const t of new Set(c.toLowerCase().split(',').map(x => x.trim()))) if (WHO.test(t)) n[t] = (n[t] || 0) + 1;
+  return Object.keys(n).filter(t => n[t] * 2 > captions.length).join(', ');
+}
 // One concept: the dataset folder, each picture's caption from the .txt beside it (prompt_source "sample"), repeated per epoch.
 // Is a LoRA name taken? Forge lists a LoRA by its file name without the extension, in any of its LoRA folders and their subfolders, so
 // a .pt or .ckpt of that name counts. loras: the full paths of every LoRA file (the model scan); here: the names in the folder the new
@@ -99,6 +106,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     const lower = new Set(names.map(n => n.toLowerCase())), pics = names.filter(n => PICS.test(n));
     return { images: pics.length, bare: pics.filter(n => !lower.has(n.replace(PICS, '.txt').toLowerCase())).length };
   }
+  const captionsIn = dir => fs.readdirSync(dir).filter(n => PICS.test(n)).slice(0, 500).flatMap(n => { try { return [fs.readFileSync(path.join(dir, n.replace(PICS, '.txt')), 'utf8')]; } catch { return []; } });
 
   // ---------- training files (trainfiles.mjs): Studio's train\models\<type>, only what the user asked for ----------
   const getter = makeGetter({ dir: path.join(root, 'train'), again: 'Get training files' }), kindDir = k => path.join(root, 'train', 'models', k);
@@ -274,7 +282,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
   }
   // The runs with versions still to choose from. main: which one has the LoRA's own name now (0: none, as after a stopped training).
   const versions = () => runs().map(readRec).filter(r => r && !r.closed).flatMap(r => { const l = r.list.filter(v => mine(v)).sort((a, b) => a.epoch - b.epoch);
-    return l.some(v => v.epoch < r.epochs) ? [{ id: r.id, name: r.name, trigger: r.trigger, kind: r.kind, base: r.base, epochs: r.epochs, main: l.find(v => v.file === r.target)?.epoch || 0,
+    return l.some(v => v.epoch < r.epochs) ? [{ id: r.id, name: r.name, trigger: r.trigger, who: r.who, kind: r.kind, base: r.base, epochs: r.epochs, main: l.find(v => v.file === r.target)?.epoch || 0,
       list: l.map(v => ({ epoch: v.epoch, bytes: v.bytes, ...(inLora(r, v) ? { lora: stemOf(v.file) } : { kept: v.file, why: v.why || '' }) })) }] : []; });
   function openRec(b) { // the record a page's request names
     if (run?.p || starting) throw no('Wait until the training is done', 409);
@@ -391,7 +399,7 @@ export function setup({ root, forgeDir, settings, keepDir, models, incognito, bu
     if (halt.signal.aborted) throw new Error('stopped');
     fs.writeFileSync(cfg, JSON.stringify(trainConfig({ base: model.base, model: model.model, res: base.res, out, concepts, work: home, epochs, rank, lr, versions }), null, 2));
     saveRec({ id: String(id), name, trigger, kind, base: b.base, epochs, target, side: { description: `Trained with OneTrainer on ${base.name}`, 'sd version': kind, 'activation text': trigger, 'preferred weight': 0, 'negative text': '' },
-      how: `rank ${rank}, learning rate ${lr}, ${repeats} repeats per picture`, list: [], closed: false });
+      how: `rank ${rank}, learning rate ${lr}, ${repeats} repeats per picture`, who: whoOf(captionsIn(dataset)), list: [], closed: false });
     fs.mkdirSync(path.join(root, 'logs'), { recursive: true });
     log = fs.createWriteStream(path.join(root, 'logs', 'train.log'));
     log.on('error', e => console.error('Could not write logs\\train.log:', e.message));

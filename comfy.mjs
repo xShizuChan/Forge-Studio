@@ -483,6 +483,8 @@ export function setup({ root, unsaved, incogDir, forgeDir, getDir, setDir, forge
   return {
     route,
     making: () => job ? 1 : 0, // server.mjs making(): a running job counts like a picture
+    // An uploaded file's path by its id (server.mjs join: the song), or null.
+    upFile(id) { const f = typeof id === 'string' && /^[0-9a-f-]{36}\.\w+$/.test(id) && path.join(UP, id); return f && fs.existsSync(f) ? f : null; },
     busy: () => !!settingUp || getter.state().busy, // a download: Studio waits for it before closing by itself
     // server.mjs's /sdapi/v1/progress, /interrupt and /skip while a job runs
     forgeAnswer(p) { if (p.endsWith('/progress')) return progressOf(job); stopJob(); return {}; },

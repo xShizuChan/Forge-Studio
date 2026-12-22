@@ -2409,6 +2409,49 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   }
   console.log('batch 9 ok');
 }
+// Join clips (public/join.js, server.mjs joinArgs / probeClip): the chain Continue leaves, the filter graph, and real joins when ffmpeg is here
+{
+  const { chainOf, joinOrder, joinSum } = await import('./public/join.js'), { joinArgs, probeClip } = await import('./server.mjs');
+  const v = (time, after, o) => ({ kind: 'video', time, w: 320, h: 240, fps: 16, frames: 33, ...(after && { after }), ...o });
+  const a = v('1'), b = v('2', '1'), c = v('3', '2'), lone = v('4'), gone = v('5', 'deleted'), pic = { time: '6', after: '3' }, H = [pic, gone, lone, c, b, a];
+  for (const h of [a, b, c]) assert.deepEqual(chainOf(H, h), [a, b, c]);
+  assert.deepEqual(chainOf(H, lone), [lone]); assert.deepEqual(chainOf(H, gone), [gone]); // no link; a link to a clip that is gone
+  const b2 = v('7', '1'); assert.deepEqual(chainOf([...H, b2], a), [a]); assert.deepEqual(chainOf([...H, b2], c), [a, b, c]); assert.deepEqual(chainOf([...H, b2], b2), [a, b2]); // two clips go on from the first
+  const l1 = v('8', '9'), l2 = v('9', '8'); assert.equal(chainOf([l1, l2], l1).length, 2); // a loop in a damaged file ends
+  assert.deepEqual(joinOrder([c, pic, a, b]), [a, b, c]);
+  const near = (x, y, d = 1e-6) => assert.ok(Math.abs(x - y) < d, `${x} is not ${y}`);
+  near(joinSum([a, b, c], false).secs, (33 + 32 + 32) / 16); near(joinSum([a, lone], true).secs, 66 / 16 - 0.3);
+  { const s = joinSum([a, b], false); assert.deepEqual([s.linked, s.mixed, s.rates, s.short, s.fps], [true, false, false, false, 16]); }
+  { const s = joinSum([b, a, v('8', '', { w: 100, fps: 90 }), v('9', '', { frames: 5 })], true); assert.deepEqual([s.linked, s.mixed, s.rates, s.short, s.fps], [false, true, true, true, 60]); }
+  const cl = (secs, audio = false, cut = 0) => ({ file: 'c.mp4', secs, audio, cut }), at = o => { const x = joinArgs({ w: 320, h: 240, fps: 16, out: 'o.mp4', ...o }); return [x[x.indexOf('-filter_complex') + 1], x]; };
+  { const [g, x] = at({ clips: [cl(2), cl(1, true)] }); assert.match(g, /anullsrc=r=48000:cl=stereo,atrim=duration=2\[a0\]/); assert.match(g, /\[1:a\]aresample/); assert.match(g, /\[v0\]\[a0\]\[v1\]\[a1\]concat=n=2:v=1:a=1\[v\]\[a\]/); assert.ok(x.includes('aac') && !x.includes('-an')); assert.equal(x.at(-1), 'o.mp4'); }
+  { const [g, x] = at({ clips: [cl(2), cl(1, false, 1 / 16)] }); assert.ok(x.includes('-an') && !x.includes('[a]')); assert.match(g, /concat=n=2:v=1:a=0\[v\]$/); assert.ok(!g.includes('[0:v]trim') && g.includes('[1:v]trim=start_frame=1,setpts=PTS-STARTPTS,')); }
+  { const [g] = at({ clips: [cl(2, true), cl(3), cl(1)], fade: true }), d = 5 / 16; // 0.3 s in whole frames
+    assert.deepEqual([...g.matchAll(/xfade=transition=fade:duration=([\d.]+):offset=([\d.]+)/g)].map(m => [+m[1], +m[2]]), [[d, 2 - d], [d, 5 - 2 * d]]); assert.equal(g.match(/acrossfade=d=0\.3125/g).length, 2); assert.ok(!g.includes('concat')); }
+  { const [g, x] = at({ clips: [cl(2, true), cl(1)], song: 's.mp3' }); assert.match(g, /\[2:a\]aresample.*apad,atrim=duration=3,afade=t=out:st=2:d=1\[a\]$/); assert.ok(!g.includes('[0:a]')); assert.equal(x.filter(y => y === '-i').length, 3); }
+  const { spawnSync } = await import('node:child_process'), FF = process.env.FFMPEG || 'ffmpeg', run = args => spawnSync(FF, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { windowsHide: true, maxBuffer: 2 ** 28 });
+  if (run(['-version']).error) console.log('(no ffmpeg here: the join check was skipped)');
+  else { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-join-')), f = n => path.join(dir, n); try {
+    const mk = (...args) => { const r = run(args); assert.equal(r.status, 0, String(r.stderr)); };
+    mk('-f', 'lavfi', '-i', 'testsrc=s=320x240:r=16', '-frames:v', '17', '-pix_fmt', 'yuv420p', f('1.mp4'));
+    mk('-f', 'lavfi', '-i', 'testsrc=s=480x480:r=30', '-f', 'lavfi', '-i', 'sine=f=440:d=2', '-frames:v', '45', '-pix_fmt', 'yuv420p', '-c:a', 'aac', f('2.mp4'));
+    mk('-f', 'lavfi', '-i', 'testsrc=s=320x240:r=16', '-frames:v', '16', '-pix_fmt', 'yuv420p', f('3.mp4'));
+    const join = async (names, o, cut = []) => { const ps = await Promise.all(names.map(n => probeClip(f(n)))), fps = Math.max(...ps.map(p => p.fps));
+      mk(...joinArgs({ clips: ps.map((p, i) => ({ file: f(names[i]), secs: p.frames / p.fps - (cut[i] ? 1 / p.fps : 0), audio: p.audio, cut: cut[i] ? 1 / p.fps : 0 })), w: ps[0].w, h: ps[0].h, fps, ...o, out: f('o.mp4') }).slice(4)); return probeClip(f('o.mp4')); }; // slice: joinArgs' own HEAD
+    { const p = await join(['1.mp4', '2.mp4', '3.mp4'], {}); assert.deepEqual([p.w, p.h, p.fps, p.audio, p.frames], [320, 240, 30, true, 32 + 45 + 30]); near(p.secs, 17 / 16 + 1.5 + 1, 0.2); }
+    { const p = await join(['1.mp4', '2.mp4', '3.mp4'], { fade: true }); assert.deepEqual([p.audio, p.frames], [true, 32 + 45 + 30 - 18]); }
+    { const p = await join(['1.mp4', '3.mp4'], { song: f('2.mp4') }, [0, 1]); assert.deepEqual([p.fps, p.audio, p.frames], [16, true, 17 + 15]); near(p.secs, 2, 0.2); }
+    { const p = await join(['1.mp4', '3.mp4'], {}, [0, 1]); assert.deepEqual([p.audio, p.frames], [false, 32]); }
+    // three parts of one moving picture, each starting on the frame the part before ends on: joined, every frame is the next one, none twice, none lost
+    const src = `color=white:s=160x32:r=16[w];color=black:s=8x32:r=16[k];[w][k]overlay=x='4*n':y=0:eval=frame`, px = file => { const r = run(['-i', file, '-f', 'rawvideo', '-pix_fmt', 'gray', '-']).stdout, n = 160 * 32; return Array.from({ length: r.length / n }, (_, i) => { const row = r.subarray(i * n + 160 * 16, i * n + 160 * 17); let s = 0, k = 0; row.forEach((y, x) => { if (y < 128) { s += x; k++; } }); return Math.round((s / k - 3.5) / 4); }); };
+    [[0, 13], [12, 25], [24, 37], [0, 37]].forEach(([s, e], i) => mk('-f', 'lavfi', '-i', `${src},trim=start_frame=${s}:end_frame=${e},setpts=PTS-STARTPTS`, '-pix_fmt', 'yuv420p', f(`p${i}.mp4`)));
+    await join(['p0.mp4', 'p1.mp4', 'p2.mp4'], {}, [0, 1, 1]);
+    const all = px(f('p3.mp4')); assert.ok(all.length === 37 && all.every((x, i) => !i || x === all[i - 1] + 1)); assert.deepEqual(px(f('o.mp4')), all);
+    await join(['p0.mp4', 'p1.mp4', 'p2.mp4'], {}); assert.equal(px(f('o.mp4')).length, 39); // without the skip the two frames are there twice
+    assert.equal((await probeClip(f('none.mp4'))).frames, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); } }
+  console.log('batch 12 ok');
+}
 // Story mode (public/story.js, ollama.mjs task 'story'): scenes by sentences or from the helper, the page template, the name
 {
   const { splitStory, parseScenes, storyTpl, storyName, parseCast, castIn } = await import('./public/story.js');

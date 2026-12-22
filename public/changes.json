@@ -1,5 +1,10 @@
 [
  {
+  "v": "2.2.2",
+  "date": "2026-12-22",
+  "body": "Clearer lesson videos.\n\n- [fixed] Seven Learn lessons (LoRAs and characters, Finding things, Models and ideas, Train and merge, Find and share, Model types, Presets and backups) were recorded again: the model lists and folders on screen now match what the narration describes."
+ },
+ {
   "v": "2.2.1",
   "date": "2026-12-21",
   "body": "Fixes for character cards, clearer errors, and a few small things.\n\n- [fixed] A character whose **Looks and trigger words** hold looks (like a card made with From presets) no longer adds those looks a second time when you insert it into a prompt that already has them. The gallery's character filter finds those pictures again.\n- [better] **From presets** keeps hair ribbons, hair ornaments, closed eyes and the like in the outfit instead of the looks.\n- [better] When a model is missing its text encoder or VAE (Forge says \"You do not have … state dict!\"), the error now says so in plain words and where to select it.\n- [fixed] The corner viewer no longer slides off the top of the screen when it grows after you dragged it up there.\n- [fixed] The first-start welcome guide's line under the buttons reads as one sentence again."

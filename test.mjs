@@ -1740,7 +1740,7 @@ assert.equal(KINDS.xl.preset, 'training_presets/SDXL/#sdxl 1.0 LoRA.json');
   assert.equal(cfg.workspace_dir, path.join('C:\\S\\train\\mika', 'workspace')); assert.equal(cfg.cache_dir, path.join('C:\\S\\train\\mika', 'cache'));
   assert.deepEqual(Object.keys(cfg).sort(), ['base_model_name', 'cache_dir', 'concept_file_name', 'epochs', 'learning_rate', 'lora_alpha', 'lora_rank', 'output_model_destination', 'samples', 'tensorboard', 'workspace_dir']);
   assert.deepEqual(trainConcepts({ name: 'mika', path: 'D:\\ds', repeats: 4 }), [{ name: 'mika', path: 'D:\\ds', enabled: true, include_subdirectories: false, balancing: 4, balancing_strategy: 'REPEATS', text: { prompt_source: 'sample' } }]);
-  assert.deepEqual([5, 16, 45, 75, 200, 0].map(n => repeatsFor(n)), [20, 19, 7, 4, 4, 20]); assert.deepEqual([repeatsFor(16, 2), repeatsFor(45, 2)], [10, 4]); assert.equal(trainSteps(24, 4, 10, 2), 480); assert.equal(trainSteps(5, 1, 1, 4), 2); assert.equal(trainSteps(10, 1, 3, 0), 30);
+  assert.deepEqual([5, 16, 45, 75, 200, 0].map(n => repeatsFor(n)), [30, 25, 9, 6, 4, 30]); assert.deepEqual([repeatsFor(16, 2), repeatsFor(45, 2)], [13, 5]); assert.equal(trainSteps(24, 4, 10, 2), 480); assert.equal(trainSteps(5, 1, 1, 4), 2); assert.equal(trainSteps(10, 1, 3, 0), 30);
   assert.equal(trainProgressText({ epoch: 2, epochs: 10, step: 45, steps: 100, loss: 0.1234 }), 'Epoch 3 of 10 · step 45 of 100 · loss 0.12');
   assert.equal(trainProgressText({ epoch: 10, epochs: 10 }), 'Epoch 10 of 10'); assert.match(trainProgressText({}), /^Starting OneTrainer/);
   const has = set => f => set.has(f.toLowerCase());
@@ -2789,9 +2789,15 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   const cols = 100, rows = 120, moved = (...boxes) => { const d = new Float32Array(cols * rows).fill(0.03); for (const [x0, y0, x1, y1, v] of [[0, 100, 99, 119, 0.28], ...boxes]) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) d[y * cols + x] = v; return d; };
   const eyes = eyesOf(moved([30, 40, 36, 44, 0.9], [54, 38, 60, 42, 0.8], [70, 10, 71, 11, 0.6]), cols, rows);
   assert.deepEqual([eyes.x, eyes.y, eyes.dx, eyes.dy, eyes.cells.length], [45, 41, 24, -2, 70], 'the two sharpest spots, at about the same height');
-  assert.equal(eyesOf(moved([30, 40, 36, 44, 0.9]), cols, rows).dx, 14, 'one eye'); assert.equal(eyesOf(moved(), cols, rows), null, 'no strong change: no eyes');
+  const oneEye = eyesOf(moved([30, 40, 36, 44, 0.9]), cols, rows); assert.ok(oneEye.dx === 14 && oneEye.one, 'one eye'); assert.equal(eyesOf(moved(), cols, rows), null, 'no strong change: no eyes');
+  const night = eyesOf(moved([5, 50, 24, 63, 0.65], [44, 23, 50, 25, 0.4], [58, 23, 64, 25, 0.4], [70, 40, 73, 44, 0.6]), cols, rows); assert.deepEqual([night.x, night.y, night.dx], [54, 24, 14], 'the two that are alike, not the neon signs that changed more');
+  assert.equal(eyesOf(moved([20, 40, 35, 48, 0.36], [97, 60, 99, 65, 0.66], [80, 45, 81, 48, 0.55]), cols, rows), null, 'closed already: spots that are no pair, one at the very edge');
   const mouth = mouthOf(moved([44, 55, 48, 57, 0.4], [80, 60, 90, 70, 0.9], [45, 41, 46, 41, 0.9]), cols, rows, eyes);
   assert.ok(mouth && mouth.x === 46 && mouth.y === 56 && mouth.cells.length === 15, 'under the eyes, not the stronger spot beside the face'); assert.equal(mouthOf(moved([80, 60, 90, 70, 0.9]), cols, rows, eyes), null, 'open already: nothing changes there');
+  const dim = mouthOf(moved([30, 45, 60, 75, 0.09], [44, 55, 46, 56, 0.2]), cols, rows, eyes); assert.equal(dim.cells.length, 6, 'the skin around it came back lighter: only the mouth counts');
+  const collar = mouthOf(moved([44, 55, 46, 56, 0.3], [47, 63, 50, 66, 0.65]), cols, rows, eyes); assert.deepEqual([collar.x, collar.y], [45, 55.5], 'the mouth, not the button on the collar that changed more');
+  const smile = mouthOf(moved([42, 54, 48, 58, 0.5], [39, 53, 41, 53, 0.06], [38, 52, 38, 52, 0.2]), cols, rows, eyes); assert.equal(smile.cells.length, 39, 'the thin ends of the old smile too');
+  const half = mouthOf(moved([41, 57, 45, 59, 0.4]), cols, rows, { ...oneEye, x: 53, y: 42 }); assert.ok(half && half.x === 43, 'one eye: the mouth is beside it too');
   const k = spotMask(mouth.cells, cols, rows); assert.ok(k[56 * cols + 46] === 255 && k[56 * cols + 42] === 255 && k[56 * cols + 41] === 0, 'two cells bigger');
   console.log('batch 15 ok');
 }

@@ -2,7 +2,7 @@
 // of each only that spot goes into the picture, so nothing else moves between the frames. With the background cut out that makes the four
 // pictures an avatar app needs (still, blink, talking, talking and blinking). A module loaded after app.js and edit.js (uses $, api, toast,
 // start, queue, running, shown, lbItems, lbIndex, stillUrl, fileName, canRedo, listed, mode, cutModel); the helpers at the top touch no DOM (test.mjs).
-import { whose } from './edit.js';
+import { middle, whose } from './edit.js';
 import { dilate } from './inpaint.js';
 import { alphaBox, tidyAlpha } from './emote.js';
 
@@ -16,26 +16,35 @@ function groups(d, cols, rows, hi, lo, inside = () => true) {
       const x = cells[q] % cols, y = (cells[q] - x) / cols; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); sum += d[cells[q]];
       for (let v = Math.max(0, y - 1); v <= Math.min(rows - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(cols - 1, x + 1); u++) { const i = v * cols + u; if (!seen[i] && d[i] >= lo && inside(u, v)) { seen[i] = 1; cells.push(i); } }
     }
-    out.push({ cells, x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0 + 1, sum });
+    out.push({ cells, x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0 + 1, sum, v: cells.map(i => d[i]).sort((a, b) => b - a)[cells.length >> 2] }); // v: how much its stronger part changed
   }
   return out.sort((p, q) => q.sum - p.sum);
 }
 const most = v => v.reduce((t, x) => Math.max(t, x), 0);
-// Where the eyes are, from how much each cell changed when they closed (changedCells' d): nothing in the picture changes as strongly.
-// → { cells, x, y (the middle between them), dx, dy (from the left eye to the right one) }, or null.
+// Where the eyes are, from how much each cell changed when they closed (changedCells' d): the two spots that are most alike and side by side.
+// A ribbon, an earring or a neon sign can change more than they do; eyes that were closed already leave no such pair.
+// → { cells, x, y (the middle between them), dx, dy (from the left eye to the right one), one (only one was found) }, or null.
 export function eyesOf(d, cols, rows) {
-  const top = most(d); if (top < 0.3) return null;
-  const [a, ...rest] = groups(d, cols, rows, top * 0.55, top * 0.22), b = rest.find(g => { const x = Math.abs(g.x - a.x), y = Math.abs(g.y - a.y); return g.sum > a.sum * 0.2 && y < x * 0.65 && x > a.w * 0.8 && x < a.w * 6; });
-  if (!b) return { cells: a.cells, x: a.x, y: a.y, dx: a.w * 2, dy: 0 }; // one eye: winking, or half the face is hidden
-  const [l, r] = a.x < b.x ? [a, b] : [b, a]; return { cells: [...a.cells, ...b.cells], x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, dx: r.x - l.x, dy: r.y - l.y };
+  const top = most(d), all = groups(d, cols, rows, Math.min(0.45, top * 0.55), top * 0.22, (x, y) => x && y && x < cols - 1 && y < rows - 1), like = (p, q) => Math.min(p, q) / Math.max(p, q); let best = null, score = 0;
+  all.forEach((a, i) => { for (const b of all.slice(i + 1)) {
+    const x = Math.abs(b.x - a.x), y = Math.abs(b.y - a.y), far = Math.hypot(x, y), w = Math.max(a.w, b.w), s = like(a.sum, b.sum) * like(a.w, b.w) * Math.min(a.v, b.v) * x / far, big = s * Math.sqrt(a.sum + b.sum);
+    if (s > 0.2 && y < x * 0.7 && far > w * 0.8 && far < w * 6 && far < cols * 0.7 && big > score) { score = big; best = a.x < b.x ? [a, b] : [b, a]; }
+  } });
+  if (!best) { const a = all.find(g => g.v > 0.45 && g.sum > 13); return a ? { cells: a.cells, x: a.x, y: a.y, dx: a.w * 2, dy: 0, one: true } : null; } // winking, or half the face is hidden
+  const [l, r] = best; return { cells: [...l.cells, ...r.cells], x: (l.x + r.x) / 2, y: (l.y + r.y) / 2, dx: r.x - l.x, dy: r.y - l.y };
 }
 // The mouth, from how much each cell changed when it opened: the strongest spot below the middle of the eyes, in the head's own direction
 // (a third to a bit over one eye distance down, under half to each side). → { cells }, or null: it did not change (it is open already).
 export function mouthOf(d, cols, rows, eyes) {
   const far = Math.hypot(eyes.dx, eyes.dy), ux = eyes.dx / far, uy = eyes.dy / far;
-  const inside = (x, y) => { const px = x - eyes.x, py = y - eyes.y, down = (py * ux - px * uy) / far, side = (px * ux + py * uy) / far; return down > 0.32 && down < 1.2 && Math.abs(side) < 0.45; };
-  const top = most(d.map((v, i) => inside(i % cols, Math.floor(i / cols)) ? v : 0)); if (top < 0.12) return null;
-  return groups(d, cols, rows, top * 0.55, top * 0.25, inside)[0] || null;
+  const place = i => { // how likely a mouth is there, 0 to 1: with two eyes it is about two thirds of their distance below them (a button on a collar is not)
+    const px = i % cols - eyes.x, py = Math.floor(i / cols) - eyes.y, down = (py * ux - px * uy) / far, side = (px * ux + py * uy) / far;
+    return eyes.one ? +(down > 0.32 && down < 1.3 && Math.abs(side) < 0.9) : down > 0.32 && down < 1.2 && Math.abs(side) < 0.45 ? Math.exp(-((down - 0.66) ** 2 + side ** 2) / 0.05) : 0;
+  };
+  const here = d.filter((_, i) => place(i)), skin = middle(here), over = d.map((v, i) => place(i) ? v - skin : 0); // the skin around it can come back lighter or darker as a whole
+  const at = over.map((v, i) => v * place(i)), top = most(at); if (top < 0.07) return null;
+  const [from] = groups(at, cols, rows, top * 0.55, top * 0.25)[0].cells, lo = Math.max(0.025, 3 * middle(here.map(v => Math.abs(v - skin)))); // all of the old mouth has to go, the thin ends of a smile too
+  return groups(over, cols, rows, over[from], lo).find(g => g.cells.includes(from));
 }
 // A spot's cells as a mask (0 / 255), a little bigger than the spot.
 export function spotMask(cells, cols, rows, grow = 2) { const m = new Uint8Array(cols * rows); for (const i of cells) m[i] = 255; return dilate(m, cols, rows, grow); }
@@ -65,7 +74,10 @@ function setup() {
   });
   async function make(a) { // → { eyes, mouth, shut, alpha, note }: an avatar made before stays until all of it is there
     const who = whose(a.h.prompt), W = a.pic.width, H = a.pic.height;
-    const layer = (c, cells) => E().part(c.ans, c, spotMask(cells, c.cols, c.rows), W, H);
+    const layer = (c, cells) => { // in the tone right around the spot: a patch of skin that is only a little lighter would flicker
+      const mask = spotMask(cells, c.cols, c.rows), rim = spotMask(cells, c.cols, c.rows, 4).map((v, i) => v && !mask[i]);
+      return E().part(c.ans, { ...c, shift: c.ch.map(v => middle(v.filter((_, i) => rim[i])) * 255) }, mask, W, H);
+    };
     const step = async (n, text, words, find) => { a.step = `${text} (${n} of 2)…`; a.now = ''; const c = await changed(a, words); return c.same && { c, found: find(c) }; };
     let eyes = null; for (let i = 0; i < 2 && !eyes?.found; i++) eyes = await step(1, 'Closing the eyes', `Close ${who} eyes.`, c => eyesOf(c.d, c.cols, c.rows)); // now and then another picture comes back: once more
     if (!eyes?.found) throw new Error('Could not find the eyes. It works best when the face is large and seen from the front, with open eyes.');

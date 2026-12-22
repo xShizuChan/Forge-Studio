@@ -15,9 +15,10 @@ export function trainProgress(line) {
 }
 // The sum line: every picture repeats times per epoch, batch pictures per step.
 export const trainSteps = (images, repeats, epochs, batch) => Math.ceil(images * repeats / Math.max(1, batch)) * epochs;
-// Repeats per picture for a folder of n pictures: about 75 steps an epoch, 750 with the usual ten, so a small set repeats more often. (An
-// SDXL character from 16 pictures: not there after 170 steps, half there after 400.)
-export const repeatsFor = (n, batch = 4) => Math.min(20, Math.max(4, Math.ceil(75 * batch / Math.max(1, n))));
+// Repeats per picture for a folder of n pictures: about 100 steps an epoch, 1,000 with the usual ten, so a small set repeats more often. (An
+// SDXL character from 16 pictures: not there after 170 steps, half there after 400, still loses its hair color at night after 760. Too many
+// is no harm: earlier versions are kept to pick from.)
+export const repeatsFor = (n, batch = 4) => Math.min(30, Math.max(4, Math.ceil(100 * batch / Math.max(1, n))));
 // "Epoch 3 of 10 · step 45 of 100 · loss 0.12" (the epoch being trained: one more than the ones done)
 export const trainProgressText = s => !s.epochs ? 'Starting OneTrainer… (loading the checkpoint and caching the pictures takes a few minutes)'
   : [`Epoch ${Math.min((s.epoch || 0) + 1, s.epochs)} of ${s.epochs}`, s.steps && `step ${s.step || 0} of ${s.steps}`, s.loss != null && `loss ${(+s.loss).toFixed(2)}`].filter(Boolean).join(' · ');

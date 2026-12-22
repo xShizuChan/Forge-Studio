@@ -25,8 +25,8 @@ export function fitParts(modules, fits) {
 // Which part of a picture changed: a and b are RGBA pixels, both w × h. In cells of 8 px: the cell's mean color moved clearly (over hi)
 // or it joins such a cell and moved a little (over lo); groups under `least` cells are noise. The mask is grown by `grow` cells.
 // Some checkpoints also draw everything a little darker or warmer: that shift is measured (the middle one of all cells) and does not count.
-// → { cols, rows, mask (0 / 255 per cell), d (how much each cell moved, 0 to 1), share (0 to 1), shift: [r, g, b] (how b's colors moved as a whole, 0 to 255) }
-const middle = v => Float32Array.from(v).sort()[v.length >> 1] || 0;
+// → { cols, rows, mask (0 / 255 per cell), d (how much each cell moved, 0 to 1), ch (the same per color, with its sign), share (0 to 1), shift: [r, g, b] (how b's colors moved as a whole, 0 to 255) }
+export const middle = v => Float32Array.from(v).sort()[v.length >> 1] || 0;
 export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least = 4, grow = 2 } = {}) {
   const cols = Math.floor(w / cell), rows = Math.floor(h / cell), n = cols * rows, ch = [0, 1, 2].map(() => new Float32Array(n)), mask = new Uint8Array(n), seen = new Uint8Array(n);
   for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) for (let c = 0; c < 3; c++) {
@@ -49,7 +49,7 @@ export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least
     if (got.length >= least) for (const i of got) mask[i] = 255;
   }
   const out = dilate(mask, cols, rows, grow);
-  return { cols, rows, mask: out, d, share: out.reduce((t, v) => t + (v ? 1 : 0), 0) / (n || 1), shift: shift.map(v => v * 255) };
+  return { cols, rows, mask: out, d, ch, share: out.reduce((t, v) => t + (v ? 1 : 0), 0) / (n || 1), shift: shift.map(v => v * 255) };
 }
 // A see-through picture is changed on a plain color (a checkpoint knows no see-through): the one of these that is hardly in the picture
 // itself, so silver hair is not taken for background. px: its RGBA pixels → [r, g, b]

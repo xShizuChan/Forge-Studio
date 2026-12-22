@@ -185,6 +185,6 @@ document.addEventListener('paste', e => {
 // From a gallery picture's Remove background ▾ menu
 $('#cutHand').onclick = () => {
   const h = $('#cutMenu').pic; $('#cutMenu').hidePopover(); if ($('#lightbox').open) $('#lightbox').close();
-  show('cutout'); load(stillUrl(h), fileName(h.file), h.cutout && h.source ? imgUrl(h.source) : null); // a cutout: its source picture, for Restore
+  show('cutout'); load(stillUrl(h), fileName(h.file), h.cutout && h.source && !h.edited ? imgUrl(h.source) : null); // a cutout: its source picture, for Restore
 };
 window.Cutout = { load };

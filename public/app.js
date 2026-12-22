@@ -1421,7 +1421,7 @@ async function run(job, queued) {
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
       const entries = await api(job.url, { method: 'POST', body: job.body }); qWaitTold = false;
       for (const en of entries) {
-        en.secs = Math.round((Date.now() - tImg) / 100) / 10; D.history.unshift(en); lastSeed = en.seed; made++; showResult(en);
+        en.secs = Math.round((Date.now() - tImg) / 100) / 10; D.history.unshift(en); job.onEntry?.(en); lastSeed = en.seed; made++; showResult(en);
         if (!isVid(en) && !up && !stopReq && await checkBroken(en, job)) fix = true; // a stopped picture is half-made noise on purpose
         if (en.error) toast(en.error, 'bad'); // made, but not saved where it should be: it is kept as unsaved
         if (isVid(en) && !stopReq) window.Video.done(en.secs);
@@ -1436,7 +1436,7 @@ async function run(job, queued) {
     } else if (gone) msg = 'That job runs in another Studio tab now';
     else {
       msg = `${stopReq ? 'Stopped' : 'Done'} · ${plural(made, curWhat.toLowerCase())} in ${dur(Date.now() - t0)}`;
-      toast(msg);
+      if (!job.hush) toast(msg); // xray.js: its open dialog counts the drafts itself
     }
   } catch (e) {
     // a job from the queue (a start time, say) or Generate forever while a LoRA trains: the queue waits (the job at the front) and

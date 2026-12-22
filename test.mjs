@@ -2324,6 +2324,57 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   }
   console.log('batch 8 ok');
 }
+// Prompt X-ray (public/xray.js): the pieces of a prompt, the prompt without some of them, the drafts' size, how much a picture changed
+{
+  const { pieces, groupPieces, without, holds, trimmed, draftPlan, estimate, picDiff, levelOf, moved, changeText, TUNE } = await import('./public/xray.js');
+  const texts = (p, s) => pieces(p, s).map(x => x.text), cut = (p, ...i) => without(p, i.map(k => pieces(p)[k]));
+  { // pieces
+    const p = '1girl, (red hair, smile:1.2), <lora:Mika:0.8> mika\nBREAK night sky, {a|b, c}, \\(x, y\\)';
+    assert.deepEqual(texts(p), ['1girl', '(red hair, smile:1.2)', '<lora:Mika:0.8>', 'mika', 'night sky', '{a|b, c}', '\\(x', 'y\\)']);
+    assert.deepEqual(pieces(p).map(x => x.kind).filter(k => k === 'lora').length, 1); for (const x of pieces(p)) assert.equal(p.slice(x.start, x.end), x.text);
+    assert.deepEqual(texts('>:(, 1girl, smile'), ['>:(', '1girl', 'smile'], 'a face is not a bracket');
+    assert.deepEqual(texts('([)], b'), ['([)]', 'b']); assert.deepEqual(texts('BREAKFAST, a BREAK, b'), ['BREAKFAST', 'a', 'b']);
+    assert.deepEqual(pieces('(<lora:A:1>, cat), dog').map(x => x.kind), ['lora', 'text']);
+    assert.deepEqual(texts('A girl, in the rain. She smiles at 2.5 m; the sky is red.\nNight', 'sentences'), ['A girl, in the rain.', 'She smiles at 2.5 m;', 'the sky is red.', 'Night']);
+    assert.deepEqual(texts(''), []); assert.deepEqual(texts(' , ,\n'), []); assert.equal(pieces('a cat').length, 1);
+  }
+  { // groups: each alone when they fit; LoRAs alone; nothing lost, order kept
+    const tags = n => Array.from({ length: n }, (_, i) => 'tag' + i), long = pieces([...tags(20), '<lora:A:1>', '<lora:B:1>', ...tags(18)].join(', '));
+    assert.equal(long.length, 40); assert.equal(groupPieces(pieces('a, b, c')).length, 3);
+    const g = groupPieces(long); assert.ok(g.length <= 16); assert.deepEqual(g.flat(), long); assert.equal(g.filter(x => x.length === 1 && x[0].kind === 'lora').length, 2); assert.ok(g.every(x => x.length === 1 || x.every(p => p.kind === 'text')));
+    const many = pieces(tags(20).map((t, i) => `<lora:L${i}:1> ${t}`).join(', ')), m = groupPieces(many); assert.ok(m.length <= 16); assert.deepEqual(m.flat(), many);
+    assert.equal(groupPieces(pieces(tags(17).join(', '))).length, 9);
+  }
+  { // without: no doubled commas, no empty lines or BREAKs left behind, the rest untouched
+    const p = '1girl, smile, (red hair:1.2), night';
+    assert.equal(cut(p), p); assert.equal(cut(p, 0), 'smile, (red hair:1.2), night'); assert.equal(cut(p, 1, 2), '1girl, night'); assert.equal(cut(p, 0, 1, 2), 'night'); assert.equal(cut(p, 3), '1girl, smile, (red hair:1.2)'); assert.equal(cut(p, 0, 1, 2, 3), '');
+    assert.equal(cut('<lora:Mika:1> 1girl <lora:B:1>, smile', 0), '1girl <lora:B:1>, smile'); assert.equal(cut('a, b\nc,\n\nd', 2), 'a, b\n\nd', 'your own empty line stays');
+    assert.equal(cut('a BREAK b BREAK c', 1), 'a BREAK c'); assert.equal(cut('a BREAK b', 1), 'a'); assert.equal(cut('a BREAK b', 0), 'b');
+    const s = 'A girl in the rain. She smiles. Night sky.', q = pieces(s, 'sentences'); assert.equal(without(s, [q[1]]), 'A girl in the rain. Night sky.'); assert.equal(without(s, []), s);
+  }
+  { // the draft's size and steps, and the time
+    const a = draftPlan('xl', 1024, 1536, 28); assert.ok(a.width * a.height <= 6e5 && a.width * a.height > 5.5e5); assert.ok(a.width % 16 === 0 && a.height % 16 === 0); assert.ok(Math.abs(a.width / a.height - 2 / 3) < .02); assert.equal(a.steps, 17);
+    assert.deepEqual(draftPlan('sd', 512, 768, 20), { width: 512, height: 768, steps: 12 }); assert.equal(draftPlan('flux', 1024, 1024, 8).steps, 8); assert.equal(draftPlan('', 320, 320, 14).width, 320);
+    const s = (secs, o) => ({ secs, w: 1000, h: 1000, steps: 20, batch: 1, ...o }), plan = { width: 500, height: 1000, steps: 10 };
+    assert.equal(estimate([s(20), s(40, { batch: 2 }), s(20), s(500, { hr: true })], plan, 4), 20); assert.equal(estimate(undefined, plan, 4), 0); assert.equal(estimate([s(9, { ad: true })], plan, 4), 0);
+  }
+  { // how much changed: nothing, one quarter, everything, and detail that evens out
+    const N = 32, pic = f => { const d = new Uint8ClampedArray(N * N * 4); for (let i = 0; i < N * N; i++) d.set([...f(i % N, Math.floor(i / N)), 255], i * 4); return d; }, gray = pic(() => [90, 90, 90]);
+    assert.deepEqual(picDiff(gray, gray), { share: 0, coarse: 0, peak: 0, mean: 0 }); assert.equal(changeText(picDiff(gray, gray)), 'No visible change');
+    const q = picDiff(gray, pic((x, y) => x < 16 && y < 16 ? [220, 30, 90] : [90, 90, 90])); assert.equal(q.share, .25); assert.equal(q.coarse, .25); assert.equal(levelOf(q), 'mid'); assert.equal(moved(q), false); assert.equal(changeText(q), 'Changed 25% of the picture');
+    const all = picDiff(gray, pic(() => [220, 220, 220])); assert.equal(all.share, 1); assert.equal(levelOf(all), 'high'); assert.equal(moved(all), true); assert.equal(changeText(all), 'Changed the whole composition');
+    const fine = picDiff(gray, pic((x, y) => (x + y) % 2 ? [130, 130, 130] : [50, 50, 50])); assert.equal(fine.share, 1); assert.equal(fine.coarse, 0); assert.equal(moved(fine), false, 'texture is not composition');
+    const night = pic(() => [22, 24, 80]), hat = picDiff(night, pic((x, y) => y < 4 ? [49, 22, 77] : [22, 24, 80])); assert.equal(levelOf(hat), 'low', 'another hue in the dark counts');
+    const smile = picDiff(gray, pic((x, y) => x === 16 && y === 13 ? [200, 40, 60] : [90, 90, 90])); assert.equal(levelOf(smile), 'low'); assert.equal(changeText(smile), 'Changed a small spot');
+    assert.deepEqual([0, TUNE.low, TUNE.mid, TUNE.high].map(share => levelOf({ share, peak: 0 })), ['none', 'low', 'mid', 'high']);
+  }
+  { // taking out what does nothing: never a locked piece
+    const p = '<lora:Mika:1>, mika, smile, night', g = groupPieces(pieces(p)); assert.equal(holds('(mika smiling:1.2)', ['Mika']), true); assert.equal(holds('mikado', ['mika']), false); assert.equal(holds('red_hair, x', ['red hair']), true); assert.equal(holds('a', ['']), false);
+    assert.deepEqual(trimmed(p, g, ['none', 'none', 'none', 'high'], [true, true, false, false]), { prompt: '<lora:Mika:1>, mika, night', removed: 1 });
+    assert.deepEqual(trimmed(p, g, ['low', '', 'high', 'high']), { prompt: p, removed: 0 });
+  }
+  console.log('batch 13 ok');
+}
 // Free layout (public/arrange.js): the pure functions of the Arrange editor
 {
   const { keyOf, kindOf, follow, template, sane, settle, land, move, nudge, resize, snapTo, guide, closed, colTemplate, fits, migrate } = FL;

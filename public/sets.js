@@ -73,7 +73,8 @@ function setup() {
   // ---------- the helper ----------
   // cells: [{ over, cap, data, draft? }]. over: form fields for that picture; draft: the whole form of a draft (Finish makes it in full).
   // opts: { mode, shot (the Draft switch counts), keep (pictures are saved, not left unsaved), quiet (finish even with a dialog open),
-  //   hint, cols (grid columns on a wide window), foot ({ name: fn(set, madeCells) } for data-foot buttons), cell(cell, set), finish(set, madeCells) }. → the set, or null (a toast says why).
+  //   hint, cols (grid columns on a wide window), foot ({ name: fn(set, madeCells) } for data-foot buttons), cell(cell, set), finish(set, madeCells),
+  //   none(set) (over without a picture), each(job, cell) (a last word on every job) }. → the set, or null (a toast says why).
   function make(kind, title, cells, opts = {}) {
     if (!cells.length) return null;
     if (queue.length + cells.length > Q_MAX) { toast(`The queue holds ${Q_MAX} waiting jobs at most: ${title} needs ${plural(cells.length, 'place')}`, 'bad'); return null; }
@@ -85,6 +86,7 @@ function setup() {
       Object.assign(job, { per: 0, set: { id, i }, label: `${job.body.draft ? 'Draft · ' : ''}${title} · ${c.cap}` });
       opts.each?.(job, c);
       if (!opts.keep) job.body.autoSave = false; // kept unsaved, like a sheet's cells
+      opts.each?.(job, c);
       set.cells.push({ jobId: job.id, cap: c.cap, data: c.data }); jobs.push(job);
     }
     sets.set(id, set); queue.push(...jobs); pump();
@@ -110,7 +112,7 @@ function setup() {
       if (!setOver(s.cells, running?.id, queue.map(j => j.id)) || (!s.quiet && $('dialog[open]'))) continue;
       sets.delete(s.id);
       const made = s.cells.filter(c => c.entry);
-      if (!made.length) { toast(`${s.title} stopped: no picture was made`, 'bad'); continue; }
+      if (!made.length) { toast(`${s.title} stopped: no picture was made`, 'bad'); s.none?.(s); continue; }
       const bad = e => toast(`${s.title}: ${e.message || e}`, 'bad');
       try { Promise.resolve(s.finish(s, made)).catch(bad); } catch (e) { bad(e); } // at once: the next set sees this one's dialog open
     }

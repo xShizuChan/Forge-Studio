@@ -1800,6 +1800,27 @@ input.dsmax { width: 90px; flex: none; }
     max-height: calc(var(--fh) * var(--fl-row) - 16px); overflow: auto; scrollbar-width: thin; }
 }
 
+/* Prompt X-ray (xray.js): the pieces of a prompt, colored by how much each one changes the picture (--lv) */
+#xrayDlg { height: fit-content; max-height: 92vh; --gray: color-mix(in oklab, var(--text) 14%, var(--card)); }
+:is(#pvMoreRow, #lbMoreRow) [data-xray] { grid-column: 1 / -1; }
+#xrayDlg [data-lv="low"] { --lv: oklch(.84 .16 95); } #xrayDlg [data-lv="mid"] { --lv: oklch(.72 .18 55); } #xrayDlg [data-lv="high"] { --lv: oklch(.55 .21 25); }
+.xrpieces { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.xrp { gap: 8px; padding: 5px 10px; text-align: left; white-space: normal; overflow-wrap: anywhere;
+  color: #1d1300; background: var(--lv); border-color: var(--lv); }
+.xrp:hover { background: var(--lv); border-color: var(--text); }
+.xrp[data-lv="high"] { color: #fff; }
+.xrp[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--text); }
+.xrp b { font-size: 12px; }
+.xrp b:empty { display: none; }
+.xrp:is([data-lv="none"], [data-lv="wait"], [data-lv="lost"]) { color: var(--text); background: var(--gray); border-color: var(--line-2); }
+.xrp:is([data-lv="wait"], [data-lv="lost"]) { color: var(--muted); background: none; border-style: dashed; }
+.xrkey { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 0; font-size: 13px; }
+.xrkey span::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; border-radius: 4px; background: var(--lv, var(--gray)); border: 1px solid var(--lv, var(--line-2)); }
+#xrayDlg :is(.setpic img, .xrnone) { height: min(42vh, 460px); }
+@media (max-width: 640px) { #xrayDlg :is(.setpic img, .xrnone) { height: 28vh; } }
+#xrayDlg figcaption { align-items: baseline; } #xrayDlg figcaption :is(b, span:not(:empty)) { color: var(--text); font-size: 14px; }
+.xrnone { display: grid; place-items: center; padding: 12px; text-align: center; border: 1px dashed var(--line-2); border-radius: 12px; }
+
 /* The mini viewer (app.js miniLive): pictures being made, in a corner of every page but Create */
 .minilive { position: fixed; right: 16px; bottom: 16px; z-index: 40; width: 220px; padding: 10px; display: grid; gap: 8px;
   background: var(--card); border: 1px solid var(--line-2); border-radius: 16px; box-shadow: var(--pop); }

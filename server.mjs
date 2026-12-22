@@ -733,7 +733,7 @@ async function edited(req) {
   const b = JSON.parse(await readCapped(req, max * 1.4, 'The picture is too big: 160 MB at most')), src = b.file && entryOf(b.file, b.time), str = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
   if (b.view === undefined || b.file ? !src || src.kind === 'video' : false) throw Object.assign(new Error('not in gallery'), { code: 404 });
   const image = sheetPng(b.png, max).toString('base64'), priv = !!incog || b.priv === true || !!src?.incog;
-  if (b.view === undefined) return derived(src, { image }, priv, 'edit', { edited: [...(Array.isArray(src.edited) ? src.edited : []), str(b.words, 300)].slice(-20), ...(src.cutout && { cutout: src.cutout }) }); // still see-through
+  if (b.view === undefined) return derived(src, { image }, priv, 'edit', { edited: [...(Array.isArray(src.edited) ? src.edited : []), str(b.words, 300)].slice(-20), ...(src.cutout && b.solid !== true && { cutout: src.cutout }) }); // solid: it has a background now
   return derived({ file: src?.file, mode: 'img2img', preset: 'training view', prompt: str(b.prompt, 5000), negative: '', infotext: '', model: str(b.model, 300), seed: Number.isFinite(b.seed) ? b.seed : -1 },
     { image }, priv, 'view', { view: str(b.view, 80) || 'view' }, false);
 }

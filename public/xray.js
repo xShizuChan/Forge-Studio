@@ -162,6 +162,7 @@ function setup() {
     const all = tested(x) === x.parts.length, g = gray(x);
     if (all && !x.stopped && !x.both && g.length > 1 && trimOf(x)) return together(x);
     if (x.both?.diff) x.sel = x.both; // the two pictures to decide by
+    else if (all && g.length === 1 && trimOf(x)) x.sel = g[0]; // the same: “Remove the gray piece” is offered now
     else if (!x.sel && tested(x)) x.sel = [...x.parts].filter(p => p.diff).sort((a, b) => b.diff.share - a.diff.share)[0]; // the biggest change, to start with
     draw();
   }

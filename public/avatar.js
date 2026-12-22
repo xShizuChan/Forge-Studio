@@ -27,7 +27,7 @@ const most = v => v.reduce((t, x) => Math.max(t, x), 0);
 export function eyesOf(d, cols, rows) {
   const top = most(d), all = groups(d, cols, rows, Math.min(0.45, top * 0.55), top * 0.22, (x, y) => x && y && x < cols - 1 && y < rows - 1), like = (p, q) => Math.min(p, q) / Math.max(p, q); let best = null, score = 0;
   all.forEach((a, i) => { for (const b of all.slice(i + 1)) {
-    const x = Math.abs(b.x - a.x), y = Math.abs(b.y - a.y), far = Math.hypot(x, y), w = Math.max(a.w, b.w), s = like(a.sum, b.sum) * like(a.w, b.w) * Math.min(a.v, b.v) * x / far, big = s * Math.sqrt(a.sum + b.sum);
+    const x = Math.abs(b.x - a.x), y = Math.abs(b.y - a.y), far = Math.hypot(x, y), w = Math.max(a.w, b.w), s = like(a.sum, b.sum) * like(a.w + 1, b.w + 1) * Math.min(a.v, b.v) * x / far, big = s * (a.sum + b.sum);
     if (s > 0.2 && y < x * 0.7 && far > w * 0.8 && far < w * 6 && far < cols * 0.7 && big > score) { score = big; best = a.x < b.x ? [a, b] : [b, a]; }
   } });
   if (!best) { const a = all.find(g => g.v > 0.45 && g.sum > 13); return a ? { cells: a.cells, x: a.x, y: a.y, dx: a.w * 2, dy: 0, one: true } : null; } // winking, or half the face is hidden
@@ -35,16 +35,16 @@ export function eyesOf(d, cols, rows) {
 }
 // The mouth, from how much each cell changed when it opened: the strongest spot below the middle of the eyes, in the head's own direction
 // (a third to a bit over one eye distance down, under half to each side). → { cells }, or null: it did not change (it is open already).
-export function mouthOf(d, cols, rows, eyes) {
+export function mouthOf(d, cols, rows, eyes, dark = d) {
   const far = Math.hypot(eyes.dx, eyes.dy), ux = eyes.dx / far, uy = eyes.dy / far;
   const place = i => { // how likely a mouth is there, 0 to 1: with two eyes it is about two thirds of their distance below them (a button on a collar is not)
     const px = i % cols - eyes.x, py = Math.floor(i / cols) - eyes.y, down = (py * ux - px * uy) / far, side = (px * ux + py * uy) / far;
     return eyes.one ? +(down > 0.32 && down < 1.3 && Math.abs(side) < 0.9) : down > 0.32 && down < 1.2 && Math.abs(side) < 0.45 ? Math.exp(-((down - 0.66) ** 2 + side ** 2) / 0.05) : 0;
   };
   const here = d.filter((_, i) => place(i)), skin = middle(here), over = d.map((v, i) => place(i) ? v - skin : 0); // the skin around it can come back lighter or darker as a whole
-  const at = over.map((v, i) => v * place(i)), top = most(at); if (top < 0.07) return null;
+  const base = middle(dark.filter((_, i) => place(i))), at = dark.map((v, i) => Math.max(0, v - base) * place(i)), top = most(at); if (top < 0.1) return null;
   const [from] = groups(at, cols, rows, top * 0.55, top * 0.25)[0].cells, lo = Math.max(0.025, 3 * middle(here.map(v => Math.abs(v - skin)))); // all of the old mouth has to go, the thin ends of a smile too
-  return groups(over, cols, rows, over[from], lo).find(g => g.cells.includes(from));
+  const g = groups(over, cols, rows, Math.min(over[from], lo * 2), lo).find(g => g.cells.includes(from)); return g?.cells.length > 2 ? g : null; // one cell: an open mouth that opened a little more
 }
 // A spot's cells as a mask (0 / 255), a little bigger than the spot.
 export function spotMask(cells, cols, rows, grow = 2) { const m = new Uint8Array(cols * rows); for (const i of cells) m[i] = 255; return dilate(m, cols, rows, grow); }
@@ -78,14 +78,18 @@ function setup() {
       const mask = spotMask(cells, c.cols, c.rows), rim = spotMask(cells, c.cols, c.rows, 4).map((v, i) => v && !mask[i]);
       return E().part(c.ans, { ...c, shift: c.ch.map(v => middle(v.filter((_, i) => rim[i])) * 255) }, mask, W, H);
     };
-    const step = async (n, text, words, find) => { a.step = `${text} (${n} of 2)…`; a.now = ''; const c = await changed(a, words); return c.same && { c, found: find(c) }; };
-    let eyes = null; for (let i = 0; i < 2 && !eyes?.found; i++) eyes = await step(1, 'Closing the eyes', `Close ${who} eyes.`, c => eyesOf(c.d, c.cols, c.rows)); // now and then another picture comes back: once more
-    if (!eyes?.found) throw new Error('Could not find the eyes. It works best when the face is large and seen from the front, with open eyes.');
-    const find = c => mouthOf(c.d, c.cols, c.rows, eyes.found); let mouth = await step(2, 'Opening the mouth', `Open ${who} mouth.`, find), shut = false, note = '', alpha = null;
-    if (!mouth?.found) { mouth = await step(2, 'Closing the mouth', `Close ${who} mouth.`, find); shut = true; } // no change: it is open in the picture already
-    if (!mouth?.found) throw new Error('Could not find the mouth. It works best when the face is large and seen from the front.');
-    a.step = 'Cutting out the background…'; a.now = ''; if (!a.h.cutout) alpha = await outline(a.pic).catch(e => { note = /no background remover/i.test(e.message) ? 'The background stays: this Forge has no background remover. The Cutout tab can install it.' : 'The background stays: ' + e.message; return null; });
-    return { eyes: layer(eyes.c, eyes.found.cells), mouth: layer(mouth.c, mouth.found.cells), shut, alpha, note };
+    // One change at a time until one of them shows: the model does not always do it, and now and then another picture comes back
+    const step = async (n, tries, find) => { for (const [text, words, by] of tries) {
+      a.step = `${text} (${n} of 2)…`; a.now = ''; const c = await changed(a, words), found = c.same && find(c, by); if (found) return { c, found, by };
+    } };
+    const doze = ['Closing the eyes', `Close ${who} eyes, sleeping.`]; // without "sleeping" a small face did it in 3 of 6 tries, with it in 6 of 6
+    const eyes = await step(1, [doze, doze, doze], c => eyesOf(c.d, c.cols, c.rows));
+    if (!eyes) throw new Error('Could not find the eyes. It works best when the face is large and seen from the front, with open eyes.');
+    const opens = ['Opening the mouth', `Open ${who} mouth.`, -0.5], closes = ['Closing the mouth', `Close ${who} mouth.`, 0.5]; // no change when it opens: it is open in the picture already
+    const mouth = await step(2, [opens, closes, opens, closes], (c, by) => mouthOf(c.d, c.cols, c.rows, eyes.found, c.ch[1].map((v, i) => (v + c.ch[2][i]) * by))); // an open mouth is darker or redder than skin
+    if (!mouth) throw new Error('Could not find the mouth. It works best when the face is large and seen from the front.');
+    let note = '', alpha = null; a.step = 'Cutting out the background…'; a.now = ''; if (!a.h.cutout) alpha = await outline(a.pic).catch(e => { note = /no background remover/i.test(e.message) ? 'The background stays: this Forge has no background remover. The Cutout tab can install it.' : 'The background stays: ' + e.message; return null; });
+    return { eyes: layer(eyes.c, eyes.found.cells), mouth: layer(mouth.c, mouth.found.cells), shut: mouth.by > 0, alpha, note };
   }
   // The picture's outline (the background remover chosen in Studio), without specks: a canvas that is solid where the character is.
   async function outline(pic) {

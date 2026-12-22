@@ -51,65 +51,72 @@ export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least
   const out = dilate(mask, cols, rows, grow);
   return { cols, rows, mask: out, d, ch, share: out.reduce((t, v) => t + (v ? 1 : 0), 0) / (n || 1), shift: shift.map(v => v * 255) };
 }
-// A see-through picture is changed on a plain color (a checkpoint knows no see-through): the one of these that is hardly in the picture
-// itself, so silver hair is not taken for background. px: its RGBA pixels → [r, g, b]
-const GROUNDS = [[200, 200, 200], [165, 205, 165], [165, 190, 225]], farOff = (p, i, g) => Math.max(Math.abs(p[i] - g[0]), Math.abs(p[i + 1] - g[1]), Math.abs(p[i + 2] - g[2]));
-export function groundOf(px) {
-  const n = GROUNDS.map(() => 0); for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) for (const [k, g] of GROUNDS.entries()) if (farOff(px, i, g) < 45) n[k]++;
+// A see-through picture is changed on a plain color (a checkpoint knows no see-through): one that is neither in the picture nor in the words,
+// so silver hair, or a dress that turns white, is not taken for background. px: its RGBA pixels → [r, g, b]
+const GROUNDS = [[165, 205, 165], [165, 190, 225], [200, 200, 200]], NAMED = [/green|mint|lime|olive|emerald|jade/i, /blue|azure|sky|aqua|cyan|teal|water|\bic[ey]\b/i, /white|gr[ae]y|silver|platinum|pale|light|snow/i];
+const farOff = (p, i, g) => Math.max(Math.abs(p[i] - g[0]), Math.abs(p[i + 1] - g[1]), Math.abs(p[i + 2] - g[2]));
+export function groundOf(px, words = '') {
+  const n = NAMED.map(t => t.test(words) ? px.length : 0); for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) for (const [k, g] of GROUNDS.entries()) if (farOff(px, i, g) < 45) n[k]++;
   return GROUNDS[n.indexOf(Math.min(...n))];
 }
-// Its half see-through spots (soft edges, glass, smoke) come back mixed with that color: take it out of the changed part again.
-export function unmix(was, part, ground) {
-  for (let i = 0; i < was.length; i += 4) {
-    const a = was[i + 3] / 255; if (!a || a === 1) continue;
-    for (let k = i; k < i + 3; k++) part[k] = a < .2 ? was[k] : (part[k] - ground[k - i] * (1 - a)) / a; // nearly nothing there: its own color, not a guess
-  }
-}
-// Its outline follows the change. was: the picture, part: the changed part (RGBA pixels, both w × h; part is worked on), ground: that color.
-// Beyond the old outline whatever is not that color stays in part, inside it nothing does (that is painted in place). → { any (something was
-// added there), holes (how much to take out of each pixel, or null): where something was and now, from the outside in, there is only that
-// color: a hat taken off, an arm that moved }
-export function outlineOf(was, part, w, h, ground = GROUNDS[0]) {
-  const off = (p, i) => farOff(p, i, ground), inside = (x, y) => x >= 0 && y >= 0 && x < w && y < h, alpha = (x, y) => inside(x, y) ? was[(y * w + x) * 4 + 3] : 0;
-  const added = (x, y) => { const i = (y * w + x) * 4; return inside(x, y) && !was[i + 3] && part[i + 3] > 0 && off(part, i) > 40; };
-  const plain = n => was[n * 4 + 3] > 0 && part[n * 4 + 3] > 128 && off(part, n * 4) < 13, gone = n => plain(n) && off(was, n * 4) > 30, keep = new Uint8Array(w * h), todo = []; let any = false, holes = null;
-  const around = (n, fn) => { const x = n % w; if (x) fn(n - 1); if (x < w - 1) fn(n + 1); if (n >= w) fn(n - w); if (n + w < w * h) fn(n + w); };
-  const soft = [], edge = (x, y, n) => { // a pixel of something new next to nothing: its neighbor further in says what color it has, and how much of that is here
-    const o = off(part, n * 4); let best = o, from = n, bare = false;
-    for (let v = Math.max(0, y - 2); v <= Math.min(h - 1, y + 2); v++) for (let u = Math.max(0, x - 2); u <= Math.min(w - 1, x + 2); u++) {
-      const q = v * w + u, f = part[q * 4 + 3] > 64 ? off(part, q * 4) : 0; if (f > best) { best = f; from = q; } if (f < 13 && !was[q * 4 + 3]) bare = true;
-    }
-    if (bare && best < 40) keep[n] = 0; else if (bare && from !== n) soft.push([n, from, o / best]); // under 40: only the plain color, a little uneven
+// What a change does to a see-through picture, as layers to put on it. was: the picture, part: the changed part of the model's answer (RGBA
+// pixels, both w × h: the model's own size, there an edge is one or two pixels wide whatever the picture's size is), ground: the color it was
+// made on. → { colors: part without that color, to paint inside the old outline; cut: how much of each pixel goes, where from the outside in
+// there is only that color now (a hat taken off, an arm that moved); add: how much of colors to put on top: what stands beyond the old outline
+// or in front of glass and smoke }. cut and add: 0 to 255 per pixel, null when there is nothing.
+export function layers(was, part, w, h, ground = GROUNDS[0]) {
+  const N = w * h, colors = part.slice(), add = new Uint8Array(N), cut = new Uint8Array(N), todo = [], specks = [], mixed = [], to = new Int32Array(N).fill(-1), share = new Float32Array(N);
+  const A = n => was[n * 4 + 3], P = n => part[n * 4 + 3], off = (p, n) => farOff(p, n * 4, ground), far = n => P(n) > 64 ? off(part, n) : 0;
+  const around = (n, fn) => { const x = n % w; if (x) fn(n - 1); if (x < w - 1) fn(n + 1); if (n >= w) fn(n - w); if (n + w < N) fn(n + w); };
+  const take = (n, from, p = part) => { for (let k = 0; k < 3; k++) colors[n * 4 + k] = p[from * 4 + k]; };
+  // A pixel beside nothing is partly that plain color: its neighbor further in says what color it really has, and how much of it is here.
+  // → [that neighbor, 0 to 1] ([n, 1]: it is what it is, [n, 0]: only the plain color, a little uneven), or null: not beside nothing
+  const edge = (n, nothing) => {
+    const x = n % w, y = (n - x) / w; let best = far(n), from = n, beside = false, t = 0, len = 0;
+    for (let v = Math.max(0, y - 2); v <= Math.min(h - 1, y + 2); v++) for (let u = Math.max(0, x - 2); u <= Math.min(w - 1, x + 2); u++) { const q = v * w + u, f = far(q); if (f > best) { best = f; from = q; } if (!beside && nothing(q)) beside = true; }
+    if (!beside) return null; if (best < 40) return [n, 0]; if (from === n) return [n, 1];
+    for (let k = 0; k < 3; k++) { const c = part[from * 4 + k] - ground[k]; t += (part[n * 4 + k] - ground[k]) * c; len += c * c; } t = Math.min(1, Math.max(0, t / len));
+    for (let k = 0; k < 3; k++) if (Math.abs(part[n * 4 + k] - ground[k] - t * (part[from * 4 + k] - ground[k])) > 30) return [n, 1]; // no mix of the two: a white collar beside a dark line
+    return [from, t];
   };
-  const other = i => { const a = was[i + 3] / 255; return [0, 1, 2].some(k => Math.abs(part[i + k] - was[i + k] * a - ground[k] * (1 - a)) > 40); }; // not what was there
-  for (let y = 0, n = 0; y < h; y++) for (let x = 0; x < w; x++, n++) {
-    const i = n * 4, a = was[i + 3]; if (!part[i + 3]) continue;
-    if (!a) { keep[n] = Math.min(part[i + 3], Math.max(0, off(part, i) - 12) * 8); if (keep[n]) edge(x, y, n); }
-    else if (gone(n)) { let rim = false; around(n, m => { if (!was[m * 4 + 3]) rim = true; }); if (rim) todo.push(n); }
-    if (a && a < 255 && off(part, i) > 40 && other(i)) keep[n] = part[i + 3]; // something new stands in front of glass, smoke or a soft edge
-    else if (a && a < 255) { // the old soft edge: when something new comes right after it, going outward, it is in the middle of that now, and must not show as a seam
-      const gx = alpha(x - 2, y) - alpha(x + 2, y), gy = alpha(x, y - 2) - alpha(x, y + 2), g = Math.hypot(gx, gy), at = k => [Math.round(x + gx / g * k), Math.round(y + gy / g * k)];
-      for (let k = 1; g && k < 16; k++) if (!alpha(...at(k))) { if (added(...at(k)) || added(...at(k + 2))) keep[n] = part[i + 3]; break; }
-    }
-    if (keep[n]) any = true;
+  const mixes = (n, e) => { if (e && e[0] !== n) { to[n] = e[0]; share[n] = e[1]; mixed.push(n); } };
+  const clean = fn => { // that neighbor can be a mix itself: on to the first one that is not
+    for (const n of mixed) { let r = n, t = 1; while (to[r] >= 0) { t *= share[r]; r = to[r]; } take(n, r, colors); fn(n, t); }
+    for (const n of mixed) to[n] = -1; mixed.length = 0;
+  };
+  const empty = n => A(n) < 64 && far(n) < 13, plain = n => A(n) > 0 && P(n) > 128 && off(part, n) < 13, gone = n => plain(n) && off(was, n) * A(n) / 255 > 30; // gone: the model was shown something there
+  const alpha = (x, y) => x >= 0 && y >= 0 && x < w && y < h ? A(y * w + x) : 0, added = (x, y) => x >= 0 && y >= 0 && x < w && y < h && !A(y * w + x) && P(y * w + x) > 0 && off(part, y * w + x) > 40;
+  const seam = n => { // the old soft edge, and something new comes right after it, going outward: it is in the middle of that now
+    const x = n % w, y = (n - x) / w, gx = alpha(x - 2, y) - alpha(x + 2, y), gy = alpha(x, y - 2) - alpha(x, y + 2), g = Math.hypot(gx, gy), at = k => [Math.round(x + gx / g * k), Math.round(y + gy / g * k)];
+    for (let k = 1; g && k < 16; k++) if (!alpha(...at(k))) return added(...at(k)) || added(...at(k + 2)); return false;
+  };
+  for (let n = 0; n < N; n++) {
+    if (!P(n)) continue; const a = A(n) / 255, i = n * 4;
+    if (gone(n)) around(n, m => { if (!A(m) && !cut[n]) { cut[n] = 255; todo.push(n); } });
+    if (!a && !(add[n] = Math.min(P(n), Math.max(0, off(part, n) - 12) * 8))) continue;
+    const e = edge(n, empty);
+    if (!a && e && !e[1]) add[n] = 0; if (!a || a === 1) { mixes(n, e); continue; }
+    if (seam(n)) { add[n] = P(n); continue; }
+    let moved = 0, fits = true; for (let k = 0; k < 3; k++) { const g = ground[k] * (1 - a), v = part[i + k]; moved = Math.max(moved, Math.abs(v - g - was[i + k] * a)); if (v < g - 25 || v > g + 255 * a + 25) fits = false; } // fits: some color, as see-through as before, looks like that
+    if (moved < 12) take(n, n, was); // nothing happened here
+    else if (e?.[1] && e[0] !== n) mixes(n, e);
+    else if (!e && !fits && off(part, n) > 40) add[n] = P(n); // something new stands in front of glass or smoke
+    else if (a < 0.2) take(n, n, was); else for (let k = 0; k < 3; k++) colors[i + k] = (part[i + k] - ground[k] * (1 - a)) / a;
   }
-  if (todo.length) {
-    holes = new Uint8Array(w * h); const specks = [], looked = new Uint8Array(w * h); for (const n of todo) holes[n] = 255;
-    for (let n; (n = todo.pop() ?? specks.pop()) !== undefined;) {
-      if (holes[n] === 255) around(n, m => {
-        if (holes[m] === 255) return; if (gone(m)) { holes[m] = 255; todo.push(m); } else if (plain(m)) specks.push(m);
-        else if (was[m * 4 + 3] && part[m * 4 + 3] > 128) holes[m] = Math.max(0, 255 - (off(part, m * 4) - 12) * 6); // a soft rim
-      });
-      else if (!looked[n]) { // that color before the change too: it goes along when it is only a speck (the rim of a shadow), and stays when it is more (a gray shirt)
-        const got = [n]; looked[n] = 1; for (let q = 0; q < got.length; q++) around(got[q], m => { if (!looked[m] && holes[m] !== 255 && plain(m)) { looked[m] = 1; got.push(m); } });
-        if (got.length < Math.max(64, w * h / 2000)) for (const m of got) { holes[m] = 255; todo.push(m); }
-      }
+  clean((n, t) => { const a = A(n) / 255; if (!a) add[n] = Math.min(add[n], 255 * t); else if (a < 1 && t > a + 0.35) add[n] = Math.min(P(n), 255 * t); }); // the outline moved a little outward there
+  const holes = todo.length > 0;
+  for (let n; (n = todo.pop() ?? specks.pop()) !== undefined;) {
+    if (cut[n] === 255) around(n, m => { if (cut[m] === 255) return; if (gone(m)) { cut[m] = 255; todo.push(m); } else if (plain(m)) specks.push(m); });
+    else if (cut[n] !== 1) { // that color before the change too. A speck (a gray line) or a thin rim (a soft edge) goes along; more than that stays: a gray shirt, a glow
+      const got = [n]; let touch = 0; cut[n] = 1; for (let q = 0; q < got.length; q++) { let t = false; around(got[q], m => { if (cut[m] === 255) t = true; else if (!cut[m] && plain(m)) { cut[m] = 1; got.push(m); } }); if (t) touch++; } // 1: looked at
+      if (got.length < Math.max(64, N / 2000, touch * 5)) for (const m of got) { cut[m] = 255; todo.push(m); }
     }
   }
-  for (const [n, from, t] of soft) keep[n] = Math.min(keep[n], 255 * t);
-  const colors = soft.map(([, from]) => part.slice(from * 4, from * 4 + 3)); soft.forEach(([n], k) => part.set(colors[k], n * 4));
-  for (let n = 0; n < keep.length; n++) part[n * 4 + 3] = keep[n];
-  return { any, holes };
+  if (holes) { for (let n = 0; n < N; n++) if (cut[n] < 255) { cut[n] = 0; if (A(n) && P(n) > 128) mixes(n, edge(n, q => cut[q] === 255)); } clean((n, t) => { cut[n] = 255 * (1 - t); }); } // what is left gets a soft edge
+  // The outline's colors go on a little beyond it: enlarged, a pixel mixes with its neighbors.
+  let rim = []; for (let n = 0; n < N; n++) if (A(n) && P(n)) around(n, m => { if (!A(m)) rim.push(n); });
+  for (let k = 0, seen = new Uint8Array(N); k < 3; k++) { const next = []; for (const n of rim) around(n, m => { if (!A(m) && !add[m] && !seen[m]) { seen[m] = 1; take(m, n, colors); next.push(m); } }); rim = next; }
+  return { colors, cut: holes ? cut : null, add: add.some(Boolean) ? add : null };
 }
 // How much b is still the picture a, whatever its colors: 1 when its lines are in the same places, about 0 for a picture drawn without
 // looking at a (it compares where the brightness steps from one cell to the next). RGBA pixels, both w × h.
@@ -145,7 +152,7 @@ function setup() {
   const load = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('Could not read that picture')); i.src = src; });
   const canvas = (w, h, pic) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; if (pic) x.drawImage(pic, 0, 0, w, h); return c; };
   const pixels = c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-  const flat = c => { const x = c.getContext('2d'); x.globalCompositeOperation = 'destination-over'; x.fillStyle = `rgb(${groundOf(pixels(c))})`; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; return c; }; // under a see-through picture
+  const flat = (c, words) => { const x = c.getContext('2d'); c.ground = groundOf(pixels(c), words); x.globalCompositeOperation = 'destination-over'; x.fillStyle = `rgb(${c.ground})`; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; return c; }; // under a see-through picture
 
   // The form for an Anima checkpoint m: its text encoder and VAE are its own (from its card), the ones selected in Create or saved for the
   // type, else the first of each that fits. null: there are none.
@@ -157,7 +164,7 @@ function setup() {
   // One change as a queue job. h: a gallery picture; which: the checkpoint → the job (the model's own picture comes to done(entry, small, pic)), or null (a toast says why).
   async function change(h, words, done, which = ckpt.value) {
     const m = ckpts().find(x => bare(x) === which) || ckpts()[0], add = addon(); if (!m || !add) return null;
-    const pic = await load(stillUrl(h)), [width, height] = editSize(pic.naturalWidth, pic.naturalHeight), small = flat(canvas(width, height, pic)), use = formFor(m);
+    const pic = await load(stillUrl(h)), [width, height] = editSize(pic.naturalWidth, pic.naturalHeight), small = flat(canvas(width, height, pic), words), use = formFor(m);
     if (!use) { toast('Anima needs a text encoder and a VAE, and Studio found none. Pick them once in Create with the type Anima.', 'bad'); return null; }
     const fast = recommendFor('anima', use.checkpoint).cfg <= 2; // a turbo checkpoint draws in few steps without CFG
     const over = { ...cleanForm(), ...use, prompt: `<lora:${add.name}:1> ${words}`, negative: editAvoid(words), sampler: 'Euler', scheduler: 'Simple', steps: fast ? 10 : 18, cfg: fast ? 1 : 6, shift: 6, i2iSizeMode: 'size', width, height, i2iResize: '0', i2iDenoise: 1 };
@@ -184,19 +191,16 @@ function setup() {
     const was = pixels(small), is = pixels(canvas(small.width, small.height, ans));
     return { ...changedCells(was, is, small.width, small.height), same: likeness(was, is, small.width, small.height) > 0.35 };
   }
-  // pic with the changed part of the answer pasted in, at pic's own size → { c, share, same }
+  // pic with the changed part of the answer pasted in, at pic's own size → { c, share, same, solid (it was see-through and is not anymore) }
   async function paste(raw, small, pic) {
-    const ans = await load(stillUrl(raw)), m = compare(ans, small), c = canvas(pic.naturalWidth, pic.naturalHeight, pic), x = c.getContext('2d'), p = part(ans, m, m.mask, c.width, c.height), px = p.getContext('2d');
-    const own = pixels(canvas(small.width, small.height, pic)), clear = own.some((v, i) => i % 4 === 3 && v < 255), was = clear && pixels(c); // read at its full size only if it is needed: a big upscale is 270 MB
-    const f = clear && px.getImageData(0, 0, c.width, c.height), got = f && f.data.slice(), ground = f && groundOf(own);
-    if (f) { unmix(was, f.data, ground); px.putImageData(f, 0, 0); }
-    x.globalCompositeOperation = 'source-atop'; x.drawImage(p, 0, 0); x.globalCompositeOperation = 'source-over'; // a see-through picture keeps its outline
-    if (f) {
-      const { any, holes } = outlineOf(was, got, c.width, c.height, ground);
-      if (holes) { const d = x.getImageData(0, 0, c.width, c.height); for (let i = 0; i < holes.length; i++) if (holes[i]) d.data[i * 4 + 3] *= 1 - holes[i] / 255; x.putImageData(d, 0, 0); }
-      if (any) { f.data.set(got); px.putImageData(f, 0, 0); x.drawImage(p, 0, 0); }
+    const ans = await load(stillUrl(raw)), m = compare(ans, small), { width: w, height: h } = small, c = canvas(pic.naturalWidth, pic.naturalHeight, pic), x = c.getContext('2d'), own = pixels(canvas(w, h, pic));
+    const put = (k, how) => { x.globalCompositeOperation = how; x.drawImage(k, 0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; };
+    if (!own.some((v, i) => i % 4 === 3 && v < 255)) { put(part(ans, m, m.mask, c.width, c.height), 'source-over'); return { c, share: m.share, same: m.same, solid: false }; }
+    const k = part(ans, m, m.mask, w, h), f = k.getContext('2d').getImageData(0, 0, w, h), { colors, cut, add } = layers(own, f.data, w, h, small.ground);
+    for (const [see, how] of [[null, 'source-atop'], [cut, 'destination-out'], [add, 'source-over']]) if (see || how === 'source-atop') {
+      f.data.set(colors); if (see) for (let n = 0; n < see.length; n++) f.data[n * 4 + 3] = see[n]; k.getContext('2d').putImageData(f, 0, 0); put(k, how);
     }
-    return { c, share: m.share, same: m.same };
+    return { c, share: m.share, same: m.same, solid: pixels(canvas(w, h, c)).filter((v, i) => i % 4 === 3 && v < 128).length < w * h / 100 };
   }
 
   // ---------- the window ----------
@@ -241,10 +245,10 @@ function setup() {
         j.came = true; if (mine === opened) say.textContent = 'Putting it into the picture…';
         let msg = '', en = null;
         try {
-          const { c, share, same } = await paste(raw, small, pic);
+          const { c, share, same, solid } = await paste(raw, small, pic);
           if (!same) msg = 'The checkpoint drew a whole new picture instead of changing this one, so it was thrown away. Try again, or say it another way.';
           else if (!share) msg = 'Nothing changed. Say it another way, shorter and one thing at a time.';
-          else [en] = await api('/studio/edited', { method: 'POST', body: { file: from.file, time: from.time, words, png: c.toDataURL('image/png'), priv: !!raw.incog } });
+          else [en] = await api('/studio/edited', { method: 'POST', body: { file: from.file, time: from.time, words, png: c.toDataURL('image/png'), solid, priv: !!raw.incog } });
         } catch (e) { msg = 'Could not finish the change: ' + e.message; }
         await forget(raw);
         if (en) { D.history.unshift(en); showResult(en); if (en.error) toast(en.error, 'bad'); }

@@ -25,15 +25,17 @@ export function fitParts(modules, fits) {
 // Which part of a picture changed: a and b are RGBA pixels, both w × h. In cells of 8 px: the cell's mean color moved clearly (over hi)
 // or it joins such a cell and moved a little (over lo); groups under `least` cells are noise. The mask is grown by `grow` cells.
 // Some checkpoints also draw everything a little darker or warmer: that shift is measured (the middle one of all cells) and does not count.
+// own: the RGBA pixels of a see-through picture (a is that on a plain color): only what is there counts for the shift.
 // → { cols, rows, mask (0 / 255 per cell), d (how much each cell moved, 0 to 1), ch (the same per color, with its sign), share (0 to 1), shift: [r, g, b] (how b's colors moved as a whole, 0 to 255) }
 export const middle = v => Float32Array.from(v).sort()[v.length >> 1] || 0;
-export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least = 4, grow = 2 } = {}) {
+export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least = 4, grow = 2, own } = {}) {
   const cols = Math.floor(w / cell), rows = Math.floor(h / cell), n = cols * rows, ch = [0, 1, 2].map(() => new Float32Array(n)), mask = new Uint8Array(n), seen = new Uint8Array(n);
   for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) for (let c = 0; c < 3; c++) {
     let t = 0; for (let y = cy * cell; y < (cy + 1) * cell; y++) for (let x = 0, i = (y * w + cx * cell) * 4 + c; x < cell; x++, i += 4) t += b[i] - a[i];
     ch[c][cy * cols + cx] = t / (cell * cell * 255);
   }
-  const shift = ch.map(middle).map(v => Math.abs(v) > 0.1 ? 0 : v), d = ch[0].map((_, i) => Math.max(...shift.map((s, c) => Math.abs(ch[c][i] - s)))), noise = middle(d); // over a tenth: most of the picture really changed
+  const there = v => own ? v.filter((_, i) => own[((Math.floor(i / cols) + 0.5) * cell * w + (i % cols + 0.5) * cell) * 4 + 3] > 128) : v;
+  const shift = ch.map(v => middle(there(v))).map(v => Math.abs(v) > 0.1 ? 0 : v), d = ch[0].map((_, i) => Math.max(...shift.map((s, c) => Math.abs(ch[c][i] - s)))), noise = middle(there(d)); // over a tenth: most of the picture really changed
   if (noise < 0.08) { lo = Math.max(lo, noise * 1.6); hi = Math.max(hi, noise * 3); }
   hi = Math.max(hi, 0.4 * (Float32Array.from(d).sort()[Math.floor(n * 0.995)] || 0)); // next to closed eyes, a fold drawn a little differently is nothing
   if (d.filter(v => v > 0.25).length < 6 && d.filter(v => v > 0.15).length < 40) hi = Infinity; // no spot changed strongly: the model only drew the same picture again
@@ -53,70 +55,67 @@ export function changedCells(a, b, w, h, { cell = 8, lo = 0.05, hi = 0.12, least
 }
 // A see-through picture is changed on a plain color (a checkpoint knows no see-through): one that is neither in the picture nor in the words,
 // so silver hair, or a dress that turns white, is not taken for background. px: its RGBA pixels → [r, g, b]
-const GROUNDS = [[165, 205, 165], [165, 190, 225], [200, 200, 200]], NAMED = [/green|mint|lime|olive|emerald|jade/i, /blue|azure|sky|aqua|cyan|teal|water|\bic[ey]\b/i, /white|gr[ae]y|silver|platinum|pale|light|snow/i];
+const GROUNDS = [[165, 205, 165], [165, 190, 225], [200, 200, 200]], NAMED = [/green|mint|lime|olive|emerald|jade/i, /blue|azure|sky|aqua|cyan|teal|water|\bic[ey]\b|white|silver|snow/i, /white|gr[ae]y|silver|platinum|pale|light|snow/i]; // shadows on white are bluish
 const farOff = (p, i, g) => Math.max(Math.abs(p[i] - g[0]), Math.abs(p[i + 1] - g[1]), Math.abs(p[i + 2] - g[2]));
 export function groundOf(px, words = '') {
   const n = NAMED.map(t => t.test(words) ? px.length : 0); for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) for (const [k, g] of GROUNDS.entries()) if (farOff(px, i, g) < 45) n[k]++;
-  return GROUNDS[n.indexOf(Math.min(...n))];
+  return GROUNDS[n.findIndex(v => v < px.length / 4000)] || GROUNDS[n.indexOf(Math.min(...n))]; // the first that a thousandth of the picture at most comes near (green eyes are fine on green), else the best there is
+}
+// The plain color as it came back (the model shifts it a little, rarely to another one, but paints it very evenly): the middle one of
+// all that was see-through. was, is: RGBA pixels, ground: groundOf() → [r, g, b] (ground when nothing was fully see-through), or null: there is a background now
+export function plainOf(was, is, ground) {
+  const out = []; for (let i = 0; i < was.length; i += 28) if (!was[i + 3]) out.push(i); // every 7th pixel
+  const c = [0, 1, 2].map(k => middle(out.map(i => is[i + k]))); return !out.length ? ground : out.filter(i => farOff(is, i, c) < 13).length > out.length * 0.6 ? c : null;
 }
 // What a change does to a see-through picture, as layers to put on it. was: the picture, part: the changed part of the model's answer (RGBA
-// pixels, both w × h: the model's own size, there an edge is one or two pixels wide whatever the picture's size is), ground: the color it was
-// made on. → { colors: part without that color, to paint inside the old outline; cut: how much of each pixel goes, where from the outside in
-// there is only that color now (a hat taken off, an arm that moved); add: how much of colors to put on top: what stands beyond the old outline
-// or in front of glass and smoke }. cut and add: 0 to 255 per pixel, null when there is nothing.
-export function layers(was, part, w, h, ground = GROUNDS[0]) {
-  const N = w * h, colors = part.slice(), add = new Uint8Array(N), cut = new Uint8Array(N), todo = [], specks = [], mixed = [], to = new Int32Array(N).fill(-1), share = new Float32Array(N);
-  const A = n => was[n * 4 + 3], P = n => part[n * 4 + 3], off = (p, n) => farOff(p, n * 4, ground), far = n => P(n) > 64 ? off(part, n) : 0;
+// pixels, both w × h: the model's own size, there an edge is one or two pixels wide whatever the picture's size is), plain: plainOf() it.
+// → { colors: part without that color, to paint inside the old outline; cut: how much of each pixel goes (a hat taken off, an arm that
+// moved); add: how much of colors to put on top (what stands beyond the old outline, or in front of glass and smoke) }. cut and add: 0 to 255
+// per pixel, null when there is nothing. Measured on real answers: an outline that did not move keeps its own transparency and loses
+// the plain color exactly; only a new edge is judged by its colors, to about a tenth.
+export function layers(was, part, w, h, plain) {
+  const N = w * h, colors = part.slice(), add = new Uint8Array(N), cut = new Uint8Array(N), T = new Float32Array(N), seen = new Float32Array(N), gone = new Uint8Array(N), near = new Uint8Array(N), outer = new Uint8Array(N);
+  const A = n => Math.fround(was[n * 4 + 3] / 255), P = n => part[n * 4 + 3], far = n => farOff(part, n * 4, plain), flat = n => P(n) > 128 && far(n) < (!A(n) ? 24 : !outer[n] ? 20 : A(n) > 0.9 ? 8 : 12); // the model paints a gap between strands of hair less evenly than the big plain area; at the outline a wide limit would eat into it
   const around = (n, fn) => { const x = n % w; if (x) fn(n - 1); if (x < w - 1) fn(n + 1); if (n >= w) fn(n - w); if (n + w < N) fn(n + w); };
-  const take = (n, from, p = part) => { for (let k = 0; k < 3; k++) colors[n * 4 + k] = p[from * 4 + k]; };
-  // A pixel beside nothing is partly that plain color: its neighbor further in says what color it really has, and how much of it is here.
-  // → [that neighbor, 0 to 1] ([n, 1]: it is what it is, [n, 0]: only the plain color, a little uneven), or null: not beside nothing
-  const edge = (n, nothing) => {
-    const x = n % w, y = (n - x) / w; let best = far(n), from = n, beside = false, t = 0, len = 0;
-    for (let v = Math.max(0, y - 2); v <= Math.min(h - 1, y + 2); v++) for (let u = Math.max(0, x - 2); u <= Math.min(w - 1, x + 2); u++) { const q = v * w + u, f = far(q); if (f > best) { best = f; from = q; } if (!beside && nothing(q)) beside = true; }
-    if (!beside) return null; if (best < 40) return [n, 0]; if (from === n) return [n, 1];
-    for (let k = 0; k < 3; k++) { const c = part[from * 4 + k] - ground[k]; t += (part[n * 4 + k] - ground[k]) * c; len += c * c; } t = Math.min(1, Math.max(0, t / len));
-    for (let k = 0; k < 3; k++) if (Math.abs(part[n * 4 + k] - ground[k] - t * (part[from * 4 + k] - ground[k])) > 30) return [n, 1]; // no mix of the two: a white collar beside a dark line
-    return [from, t];
-  };
-  const mixes = (n, e) => { if (e && e[0] !== n) { to[n] = e[0]; share[n] = e[1]; mixed.push(n); } };
-  const clean = fn => { // that neighbor can be a mix itself: on to the first one that is not
-    for (const n of mixed) { let r = n, t = 1; while (to[r] >= 0) { t *= share[r]; r = to[r]; } take(n, r, colors); fn(n, t); }
-    for (const n of mixed) to[n] = -1; mixed.length = 0;
-  };
-  const empty = n => A(n) < 64 && far(n) < 13, plain = n => A(n) > 0 && P(n) > 128 && off(part, n) < 13, gone = n => plain(n) && off(was, n) * A(n) / 255 > 30; // gone: the model was shown something there
-  const alpha = (x, y) => x >= 0 && y >= 0 && x < w && y < h ? A(y * w + x) : 0, added = (x, y) => x >= 0 && y >= 0 && x < w && y < h && !A(y * w + x) && P(y * w + x) > 0 && off(part, y * w + x) > 40;
-  const seam = n => { // the old soft edge, and something new comes right after it, going outward: it is in the middle of that now
-    const x = n % w, y = (n - x) / w, gx = alpha(x - 2, y) - alpha(x + 2, y), gy = alpha(x, y - 2) - alpha(x, y + 2), g = Math.hypot(gx, gy), at = k => [Math.round(x + gx / g * k), Math.round(y + gy / g * k)];
-    for (let k = 1; g && k < 16; k++) if (!alpha(...at(k))) return added(...at(k)) || added(...at(k + 2)); return false;
-  };
-  for (let n = 0; n < N; n++) {
-    if (!P(n)) continue; const a = A(n) / 255, i = n * 4;
-    if (gone(n)) around(n, m => { if (!A(m) && !cut[n]) { cut[n] = 255; todo.push(n); } });
-    if (!a && !(add[n] = Math.min(P(n), Math.max(0, off(part, n) - 12) * 8))) continue;
-    const e = edge(n, empty);
-    if (!a && e && !e[1]) add[n] = 0; if (!a || a === 1) { mixes(n, e); continue; }
-    if (seam(n)) { add[n] = P(n); continue; }
-    let moved = 0, fits = true; for (let k = 0; k < 3; k++) { const g = ground[k] * (1 - a), v = part[i + k]; moved = Math.max(moved, Math.abs(v - g - was[i + k] * a)); if (v < g - 25 || v > g + 255 * a + 25) fits = false; } // fits: some color, as see-through as before, looks like that
-    if (moved < 12) take(n, n, was); // nothing happened here
-    else if (e?.[1] && e[0] !== n) mixes(n, e);
-    else if (!e && !fits && off(part, n) > 40) add[n] = P(n); // something new stands in front of glass or smoke
-    else if (a < 0.2) take(n, n, was); else for (let k = 0; k < 3; k++) colors[i + k] = (part[i + k] - ground[k] * (1 - a)) / a;
-  }
-  clean((n, t) => { const a = A(n) / 255; if (!a) add[n] = Math.min(add[n], 255 * t); else if (a < 1 && t > a + 0.35) add[n] = Math.min(P(n), 255 * t); }); // the outline moved a little outward there
-  const holes = todo.length > 0;
-  for (let n; (n = todo.pop() ?? specks.pop()) !== undefined;) {
-    if (cut[n] === 255) around(n, m => { if (cut[m] === 255) return; if (gone(m)) { cut[m] = 255; todo.push(m); } else if (plain(m)) specks.push(m); });
-    else if (cut[n] !== 1) { // that color before the change too. A speck (a gray line) or a thin rim (a soft edge) goes along; more than that stays: a gray shirt, a glow
-      const got = [n]; let touch = 0; cut[n] = 1; for (let q = 0; q < got.length; q++) { let t = false; around(got[q], m => { if (cut[m] === 255) t = true; else if (!cut[m] && plain(m)) { cut[m] = 1; got.push(m); } }); if (t) touch++; } // 1: looked at
-      if (got.length < Math.max(64, N / 2000, touch * 5)) for (const m of got) { cut[m] = 255; todo.push(m); }
+  const spread = (from, steps, fn) => { for (let k = 0; k < steps; k++) { const next = []; for (const n of from) around(n, m => { if (fn(m, n)) next.push(m); }); from = next; } };
+  const moved = n => { const i = n * 4, a = A(n); let t = 0; for (let k = 0; k < 3; k++) t = Math.max(t, Math.abs(part[i + k] - plain[k] * (1 - a) - was[i + k] * a)); return t; }; // how different it looks now
+  const least = n => { let t = 0; for (let k = 0; k < 3; k++) { const d = part[n * 4 + k] - plain[k]; t = Math.max(t, d > 0 ? d / (255 - plain[k]) : -d / plain[k]); } return t; }; // at least this much must be there for that color
+  // A pixel beside nothing: a mix of the plain color and of one a little further in? Then how much of it is there. No such color: the least that must be
+  // there; and nothing when there is no clear color around at all (the plain color, a little uneven).
+  const share = n => {
+    const x = n % w, y = (n - x) / w, i = n * 4, f = far(n); let best = 0, t = 0, top = f, beside = false;
+    for (let v = Math.max(0, y - 3); v <= Math.min(h - 1, y + 3); v++) for (let u = Math.max(0, x - 3); u <= Math.min(w - 1, x + 3); u++) {
+      const q = v * w + u, g = far(q); if (near[q] === 2 && Math.abs(v - y) < 2 && Math.abs(u - x) < 2) beside = true; if (g > top && P(q) > 128) top = g; if (g < f * 1.05 || g < best || P(q) < 128) continue;
+      let dot = 0, len = 0; for (let k = 0; k < 3; k++) { const c = part[q * 4 + k] - plain[k]; dot += (part[i + k] - plain[k]) * c; len += c * c; } dot /= len;
+      if (dot < 1 && [0, 1, 2].every(k => Math.abs(part[i + k] - plain[k] - dot * (part[q * 4 + k] - plain[k])) < 8)) { best = g; t = Math.max(0, dot); }
     }
+    return best ? t : top < 40 ? 0 : beside ? least(n) : 1;
+  };
+  // Gone: the plain color, where the model was shown something else. A soft rim or a thin line in that color goes along, 3 pixels at most (a wide glow stays).
+  let some = []; for (let n = 0; n < N; n++) if (A(n) < 0.25) { outer[n] = 1; some.push(n); } // 1: within 2 pixels of what was see-through before
+  spread(some, 2, m => !outer[m] && (outer[m] = 1));
+  some = []; for (let n = 0; n < N; n++) if (A(n) && flat(n) && moved(n) > 30) { gone[n] = 1; some.push(n); }
+  spread(some, 3, m => !gone[m] && A(m) && flat(m) && (gone[m] = 1));
+  some = []; for (let n = 0; n < N; n++) if (P(n) > 128 ? gone[n] || A(n) < 0.25 && flat(n) : !A(n)) { near[n] = 2; some.push(n); } // 2: nothing is there, 1: within 2 pixels of that
+  spread(some, 2, m => !near[m] && (near[m] = 1));
+  some = [];
+  for (let n = 0; n < N; n++) {
+    if (!P(n)) continue; const a = A(n); if (near[n] === 2) { T[n] = gone[n] ? 0 : a; continue; }
+    const fits = least(n) < a + 0.15; // that color can be there with the old transparency
+    if (near[n]) { const t = share(n); T[n] = fits ? a + (t - a) * Math.min(1, Math.max(0, (Math.abs(t - a) - 0.3) / 0.3)) : t; seen[n] = Math.min(t, T[n]); } // about as before: as before exactly
+    else T[n] = fits ? a : 1;
+    if (!a && T[n] > 0.5) some.push(n);
   }
-  if (holes) { for (let n = 0; n < N; n++) if (cut[n] < 255) { cut[n] = 0; if (A(n) && P(n) > 128) mixes(n, edge(n, q => cut[q] === 255)); } clean((n, t) => { cut[n] = 255 * (1 - t); }); } // what is left gets a soft edge
-  // The outline's colors go on a little beyond it: enlarged, a pixel mixes with its neighbors.
-  let rim = []; for (let n = 0; n < N; n++) if (A(n) && P(n)) around(n, m => { if (!A(m)) rim.push(n); });
-  for (let k = 0, seen = new Uint8Array(N); k < 3; k++) { const next = []; for (const n of rim) around(n, m => { if (!A(m) && !add[m] && !seen[m]) { seen[m] = 1; take(m, n, colors); next.push(m); } }); rim = next; }
-  return { colors, cut: holes ? cut : null, add: add.some(Boolean) ? add : null };
+  spread(some, 16, (m, n) => P(m) && !near[m] && outer[m] < 2 && A(m) > A(n) && moved(m) > 10 && (outer[m] = 2) && (T[m] = 1)); // the old soft edge, where something new goes on right after it: in the middle of that now
+  let rim = [];
+  for (let n = 0; n < N; n++) {
+    if (!P(n)) continue; const i = n * 4, a = A(n), t = T[n], c = seen[n] || t, s = t === a ? Math.min(1, Math.max(0, (moved(n) - 8) / 16)) : 1; // what looks the same keeps its color
+    if (t || a) for (let k = 0; k < 3; k++) colors[i + k] = was[i + k] * (1 - s) + s * Math.min(255, Math.max(0, (part[i + k] - plain[k] * (1 - c)) / Math.max(c, 0.2)));
+    if (t < a) cut[n] = P(n) * (1 - t / a); else if (t > a) add[n] = P(n) * (t - a) / (1 - a);
+    if (t || a) around(n, m => { if (!A(m) && !T[m]) rim.push(n); });
+  }
+  spread(rim, 3, (m, n) => { if (A(m) || T[m] || seen[m]) return false; seen[m] = 1; for (let k = 0; k < 3; k++) colors[m * 4 + k] = colors[n * 4 + k]; return true; }); // enlarged, a pixel mixes with its neighbors: the colors go on a little beyond the outline
+  return { colors, cut: cut.some(Boolean) ? cut : null, add: add.some(Boolean) ? add : null };
 }
 // How much b is still the picture a, whatever its colors: 1 when its lines are in the same places, about 0 for a picture drawn without
 // looking at a (it compares where the brightness steps from one cell to the next). RGBA pixels, both w × h.
@@ -152,7 +151,10 @@ function setup() {
   const load = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('Could not read that picture')); i.src = src; });
   const canvas = (w, h, pic) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; if (pic) x.drawImage(pic, 0, 0, w, h); return c; };
   const pixels = c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-  const flat = (c, words) => { const x = c.getContext('2d'); c.ground = groundOf(pixels(c), words); x.globalCompositeOperation = 'destination-over'; x.fillStyle = `rgb(${c.ground})`; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; return c; }; // under a see-through picture
+  const flat = (c, words) => { // a see-through picture on a plain color; c.own: its pixels before, c.words: what is asked
+    const x = c.getContext('2d'), own = pixels(c); if (!own.some((v, i) => i % 4 === 3 && v < 255)) return c;
+    Object.assign(c, { own, words, ground: groundOf(own, words) }); x.globalCompositeOperation = 'destination-over'; x.fillStyle = `rgb(${c.ground})`; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; return c;
+  };
 
   // The form for an Anima checkpoint m: its text encoder and VAE are its own (from its card), the ones selected in Create or saved for the
   // type, else the first of each that fits. null: there are none.
@@ -189,18 +191,26 @@ function setup() {
   // What the model's answer changed: changedCells, and same (is it still that picture?).
   function compare(ans, small) {
     const was = pixels(small), is = pixels(canvas(small.width, small.height, ans));
-    return { ...changedCells(was, is, small.width, small.height), same: likeness(was, is, small.width, small.height) > 0.35 };
+    return { ...changedCells(was, is, small.width, small.height, { own: small.own }), same: likeness(was, is, small.width, small.height) > 0.35 };
   }
   // pic with the changed part of the answer pasted in, at pic's own size → { c, share, same, solid (it was see-through and is not anymore) }
   async function paste(raw, small, pic) {
-    const ans = await load(stillUrl(raw)), m = compare(ans, small), { width: w, height: h } = small, c = canvas(pic.naturalWidth, pic.naturalHeight, pic), x = c.getContext('2d'), own = pixels(canvas(w, h, pic));
+    const ans = await load(stillUrl(raw)), m = compare(ans, small), { width: w, height: h, own } = small, c = canvas(pic.naturalWidth, pic.naturalHeight, pic), x = c.getContext('2d'), done = { c, share: m.share, same: m.same, solid: false };
     const put = (k, how) => { x.globalCompositeOperation = how; x.drawImage(k, 0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; };
-    if (!own.some((v, i) => i % 4 === 3 && v < 255)) { put(part(ans, m, m.mask, c.width, c.height), 'source-over'); return { c, share: m.share, same: m.same, solid: false }; }
-    const k = part(ans, m, m.mask, w, h), f = k.getContext('2d').getImageData(0, 0, w, h), { colors, cut, add } = layers(own, f.data, w, h, small.ground);
-    for (const [see, how] of [[null, 'source-atop'], [cut, 'destination-out'], [add, 'source-over']]) if (see || how === 'source-atop') {
-      f.data.set(colors); if (see) for (let n = 0; n < see.length; n++) f.data[n * 4 + 3] = see[n]; k.getContext('2d').putImageData(f, 0, 0); put(k, how);
+    const back = own && plainOf(own, pixels(canvas(w, h, ans)), small.ground), other = back && farOff(back, 0, small.ground) > 30;
+    if (other && !/back(ground|drop)/i.test(small.words)) return { ...done, same: false }; // it painted the plain color over, white mostly: a white sleeve and what is around it are the same now
+    if (!own) put(part(ans, m, m.mask, c.width, c.height), 'source-over');
+    else if (!back || other) { // it has a background now: also where that looks like the plain color
+      const all = m.mask.slice(); for (let i = 3; i < own.length; i += 4) if (own[i] < 255) { const n = i >> 2, x = Math.floor(n % w / 8), y = Math.floor(n / w / 8); if (x < m.cols && y < m.rows) all[y * m.cols + x] = 255; }
+      put(part(ans, m, all, c.width, c.height), 'source-over');
     }
-    return { c, share: m.share, same: m.same, solid: pixels(canvas(w, h, c)).filter((v, i) => i % 4 === 3 && v < 128).length < w * h / 100 };
+    else {
+      const k = part(ans, m, m.mask, w, h), f = k.getContext('2d').getImageData(0, 0, w, h), { colors, cut, add } = layers(own, f.data, w, h, back.map((v, n) => v - m.shift[n]));
+      for (const [see, how] of [[null, 'source-atop'], [cut, 'destination-out'], [add, 'source-over']]) if (see || how === 'source-atop') {
+        f.data.set(colors); if (see) for (let n = 0; n < see.length; n++) f.data[n * 4 + 3] = see[n]; k.getContext('2d').putImageData(f, 0, 0); put(k, how);
+      }
+    }
+    return { ...done, solid: !!own && pixels(canvas(w, h, c)).filter((v, i) => i % 4 === 3 && v < 128).length < w * h / 100 };
   }
 
   // ---------- the window ----------

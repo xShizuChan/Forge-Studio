@@ -28,7 +28,7 @@ import { splitSampler, applyPatch, CKPT_KEYS, ckptPick, ckptWords, firstSettings
 import { notesFrom, creatorOf } from './civitai.mjs';
 import { parseLesson, rich } from './public/learn.js';
 import { explainError } from './public/errors.js';
-import { editLoras, editSize, changedCells, likeness, fitParts, editIdeas, editAvoid, whose, layers, groundOf } from './public/edit.js';
+import { editLoras, editSize, changedCells, likeness, fitParts, editIdeas, editAvoid, whose, layers, plainOf, groundOf } from './public/edit.js';
 import { eyesOf, mouthOf, spotMask } from './public/avatar.js';
 import { VIEWS, whoLooks, viewPrompt, lookTags, cropBox, trimEdges, W as VIEW_W, H as VIEW_H } from './public/onepic.js';
 import * as FL from './public/arrange.js';
@@ -2750,6 +2750,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     const cat = done(was, see((x, y) => ear(x, y) ? [...fur, 255] : x === 20 && y > 4 && y < 13 ? mix(fur, 0.5) : x === 3 && y === 6 ? [187, 205, 165, 255] : body(x, y) ? shown(was).slice((y * S + x) * 4, (y * S + x) * 4 + 4) : [165, 205, 168, 255]));
     near(cat(20, 10), [...fur, 128], 'the soft edge of the ear: its color, half see-through'); near(cat(16, 10), [...fur, 255], 'the ear'); for (const [x, y] of [[3, 6], [3, 3]]) assert.equal(cat(x, y)[3], 0, 'the plain color, also where it is uneven');
     for (let y = 14; y < 20; y++) near(cat(16, y), [...fur, 255], 'no seam under the ear'); near(cat(25, 16), [...skin, 108], 'the soft edge elsewhere'); near(cat(16, 25), [...skin, 255], 'the rest');
+    { const like = done(was, see((x, y) => ear(x, y) ? [...skin, 255] : shown(was).slice((y * S + x) * 4, (y * S + x) * 4 + 4))); for (let y = 14; y < 20; y++) near(like(16, y), [...skin, 255], 'nor under one in the color that was there', 12); }
     // glass and smoke: something in front hides it, the rest stays as see-through as it was
     const smoke = see(() => [120, 120, 120, 100]), front = done(smoke, see((x, y) => x > 10 && x < 30 && y > 10 && y < 30 ? [...fur, 255] : shown(smoke).slice(0, 4))); near(front(20, 20), [...fur, 255], 'in front of smoke'); near(front(5, 5), [120, 120, 120, 100], 'the smoke');
     const lens = see(() => [200, 200, 210, 128]); near(done(lens, see(() => mix([200, 30, 30], 0.5)))(9, 9), [200, 30, 30, 128], 'a lens turned red');
@@ -2759,24 +2760,28 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     for (const g of [G, [165, 190, 225], [200, 200, 200]]) for (const [a, b] of [[[230, 200, 150], [25, 25, 30]], [[25, 25, 30], [180, 30, 40]], [[204, 202, 206], [60, 90, 200]]]) {
       const hair = done(edge(a), shown(edge(b), S, g), S, g); for (let x = 19; x < 27; x++) near(eye(hair(x, 20)), eye([...b, soft[Math.max(0, x - 20)]]), `hair ${a} → ${b} on ${g} at ${x}`, 13);
     }
-    // a hat comes off: what was behind it is see-through too. A button in that color and hair that was like it before stay
-    const like = [168, 204, 170, 255], hat = (x, y) => y > 4 && y < 16 && x > 12 && x < 27, hair = (x, y) => y > 15 && y < 20 && body(x, y), head = see((x, y) => hat(x, y) ? [40, 40, 90, 255] : hair(x, y) ? like : body(x, y) && y > 15 ? [...skin, 255] : none);
-    const off = done(head, see((x, y) => hair(x, y) ? like : body(x, y) && y > 19 ? (x > 16 && x < 21 && y > 26 && y < 31 ? [...G, 255] : [...skin, 255]) : [165, 206, 165, 255]));
-    for (const [x, y] of [[20, 5], [20, 10], [13, 14], [3, 3]]) assert.equal(off(x, y)[3], 0, `the hat at ${x}, ${y}`); assert.equal(off(18, 28)[3], 255, 'the button'); assert.equal(off(20, 17)[3], 255, 'the hair');
+    // a hat comes off: what was behind it is see-through too, and so is a gap further in that shows the plain color. A button in a color like it stays, and so does a patch that was in that color before
+    const like = [168, 204, 170, 255], hat = (x, y) => y > 4 && y < 16 && x > 12 && x < 27, patch = (x, y) => y > 33 && y < 38 && x > 12 && x < 20, head = see((x, y) => hat(x, y) ? [40, 40, 90, 255] : patch(x, y) ? like : body(x, y) && y > 15 ? [...skin, 255] : none);
+    const off = done(head, see((x, y) => patch(x, y) ? like : body(x, y) && y > 15 ? (y > 26 && y < 32 && x > 12 && x < 17 ? [173, 213, 171, 255] : y > 26 && y < 32 && x > 20 && x < 26 ? [190, 212, 185, 255] : [...skin, 255]) : [165, 206, 165, 255]));
+    for (const [x, y] of [[20, 5], [20, 10], [13, 14], [3, 3]]) assert.equal(off(x, y)[3], 0, `the hat at ${x}, ${y}`); assert.equal(off(14, 29)[3], 0, 'the gap'); assert.equal(off(23, 29)[3], 255, 'the button'); assert.equal(off(16, 36)[3], 255, 'the patch'); near(off(20, 18), [...skin, 255], 'the head');
     const S2 = 80, arm = (x, y) => x > 9 && x < 40 && y > 9 && y < 60, bare = done(see((x, y) => !arm(x, y) ? none : x === 20 && y > 50 ? [165, 203, 167, 255] : [250, 240, 235, 255], S2), see(() => [...G, 255], S2), S2); assert.ok(bare(20, 55)[3] === 0 && bare(30, 55)[3] === 0, 'a line in that color goes along with the arm');
     // its own soft edge goes along, a wide glow does not, and what is left gets a clean edge
     const cap = see((x, y) => y > 25 ? [...skin, 255] : y > 9 ? [40, 40, 90, x > 9 && x < 30 ? 255 : x === 9 || x === 30 ? 120 : x === 8 || x === 31 ? 40 : 0] : none), bald = done(cap, see((x, y) => y > 26 ? [...skin, 255] : y === 26 ? mix(skin, 0.45) : [...G, 255]));
-    for (const x of [8, 9, 15, 31]) assert.equal(bald(x, 15)[3], 0, `the edge of the cap at ${x}`); near(bald(15, 26), [...skin, 115], 'the new edge', 8); near(bald(15, 30), [...skin, 255], 'the head');
+    for (const x of [8, 9, 15, 31]) assert.equal(bald(x, 15)[3], 0, `the edge of the cap at ${x}`); near(bald(15, 26), [...skin, 128], 'the new edge, soft and without the plain color', 14); near(bald(15, 30), [...skin, 255], 'the head');
     const glow = see((x, y) => [255, 255, 255, Math.max(0, 120 - x * 4)]), ball = done(glow, see((x, y) => x > 12 && x < 24 && y > 12 && y < 24 ? [160, 30, 30, 255] : shown(glow).slice((y * S + x) * 4, (y * S + x) * 4 + 4))); near(ball(18, 18), [160, 30, 30, 255], 'the ball'); for (const x of [10, 25, 28]) near(ball(x, 18), [255, 255, 255, 120 - x * 4], 'the glow beside it');
     // a white collar with a dark line two pixels in is no mix of the two
     const tie = see((x, y) => x < 10 ? none : x < 20 ? [40, 40, 90, 255] : x < 22 ? [250, 250, 250, 255] : [20, 20, 20, 255]), open = done(tie, see((x, y) => x < 20 ? [...G, 255] : x < 22 ? [250, 250, 250, 255] : [20, 20, 20, 255])); assert.equal(open(15, 20)[3], 0); near(open(20, 20), [250, 250, 250, 255], 'the collar');
-    for (const [p, q, why] of [[was, shown(was), 'nothing changed'], [see(() => [1, 2, 3, 255]), see(() => [...G, 255]), 'not see-through']]) { const r = layers(p, q, S, S, G); assert.deepEqual([r.cut, r.add], [null, null], why); }
+    { const r = layers(was, shown(was), S, S, G); assert.deepEqual([r.cut, r.add], [null, null], 'nothing changed'); }
+    // the plain color as the model gave it back: a little off; a background is there now; nothing was fully see-through
+    const half = see((x, y) => x < 20 ? none : [...skin, 255]), back = fn => plainOf(half, see((x, y) => x < 20 ? fn(x, y) : [...skin, 255]), G);
+    assert.deepEqual([back(() => [158, 211, 160, 255]), back((x, y) => [x * 9, y * 6, 99, 255]), plainOf(smoke, shown(smoke), G)], [[158, 211, 160], null, G]);
     const one = (...c) => Uint8ClampedArray.from({ length: 400 }, (_, i) => c[i % 4]); assert.deepEqual([[one(90, 60, 50, 255)], [one(170, 200, 160, 255)], [one(170, 200, 160, 0)], [one(90, 60, 50, 255), 'Change her dress to mint green'], [one(90, 60, 50, 255), 'a white dress and green eyes'], [one(140, 180, 240, 255), 'a green hat']].map(v => groundOf(...v)),
-      [G, [165, 190, 225], G, [165, 190, 225], [165, 190, 225], [200, 200, 200]], 'the plain color is neither in the picture nor in the words');
+      [G, [165, 190, 225], G, [165, 190, 225], G, [200, 200, 200]], 'the plain color is neither in the picture nor in the words (shadows on white are bluish, so green is the best for a white dress even with green eyes)');
   }
   const m = changedCells(base, patch, w, h); assert.ok(at(m, 128, 190) && !at(m, 20, 20) && !at(m, 300, 190), 'only the patch'); assert.ok(m.share > 0.04 && m.share < 0.12, String(m.share));
   const warm = patch.map((v, i) => i % 4 === 0 ? Math.min(255, v + 10) : v), m2 = changedCells(base, warm, w, h);
   assert.ok(at(m2, 128, 190) && !at(m2, 20, 20) && Math.round(m2.shift[0]) === 10 && Math.round(m2.shift[2]) === 0, 'a checkpoint that draws everything redder: measured, not counted');
+  { const own = base.map((v, i) => i % 4 === 3 ? (i >> 2) % w < 100 ? 255 : 0 : v), r = changedCells(base, base.map((v, i) => i % 4 || (i >> 2) % w < 100 ? v : v - 12), w, h, { own }); assert.deepEqual([Math.round(r.shift[0]), r.share], [0, 0], 'only the plain color came back darker: that is not the picture’s own tone'); }
   assert.equal(changedCells(base, base.map((v, i) => i % 4 === 3 ? v : Math.min(255, v + (i % 7) * 3)), w, h).share, 0, 'drawn a little differently everywhere: nothing changed');
   assert.ok(likeness(base, base, w, h) > 0.99 && likeness(base, warm, w, h) > 0.6, 'still the same picture'); let r = 7; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647, blob = Array.from({ length: 400 }, () => rnd() * 255);
   assert.ok(likeness(base, pic((x, y) => Array(3).fill(blob[Math.floor((y + 5) / 23) * 20 + Math.floor((x + 9) / 27)])), w, h) < 0.35, 'another picture');

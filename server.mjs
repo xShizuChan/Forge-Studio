@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { pipeline } from 'node:stream';
+import { pipeline, PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { setup as civitaiSetup } from './civitai.mjs';
 import { setup as picsSetup, DATASET_MARK } from './picindex.mjs';
@@ -316,14 +316,18 @@ async function cutout({ file, time, model, priv: asked }) {
 // The Cutout tab: any picture (a data URL from the page), its background removed; nothing is kept (the page saves its edit through sheet()).
 async function cutoutAny(req) {
   const { image, model } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most'));
-  const b64 = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(typeof image === 'string' ? image : '')?.[2];
-  if (!b64) throw Object.assign(new Error('That is not a PNG, JPEG or WebP picture'), { code: 400 });
   if (!REMBG_MODELS.includes(model)) throw Object.assign(new Error('Pick a background remover model first'), { code: 400 });
   upscaling++;
-  let res; try { fs.writeFileSync(CUT_PIC, Buffer.from(b64, 'base64')); res = await rembg(CUT_PIC, model, ''); } finally { upscaling--; rm(CUT_PIC); }
-  return { image: 'data:image/png;base64,' + res.image };
+  try { return { image: 'data:image/png;base64,' + (await withPic(image, f => rembg(f, model, ''))).image }; } finally { upscaling--; }
 }
-const CUT_PIC = path.join(os.tmpdir(), 'forge-studio-cut.png');
+// A picture from the page (a data URL) as a file for the helper: each in a folder of its own, so two at once never get mixed up, and gone right
+// after. It may be an incognito one, so it goes where the wipes find it.
+async function withPic(image, use) {
+  const b64 = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(typeof image === 'string' ? image : '')?.[2];
+  if (!b64) throw Object.assign(new Error('That is not a PNG, JPEG or WebP picture'), { code: 400 });
+  const dir = tmpFor({ incog: true }), file = path.join(dir, 'pic.png');
+  try { fs.writeFileSync(file, Buffer.from(b64, 'base64')); return await use(file); } finally { rmTree(dir); }
+}
 async function rembg(file, model, where) {
   try { return await smart.ask({ op: 'remove', path: file, model }); }
   catch (e) { throw /ModuleNotFoundError|No module named/.test(e.message) ? Object.assign(new Error(`This Forge has no background remover: install the Rembg extension${where}`), { code: 424 }) : e; }
@@ -334,16 +338,11 @@ function forgePy() {
   return { py: forgePython(u, dir, process.env).py, cwd: dir };
 }
 // Smart select (Background remover tab): { image: data URL } once per picture, then { x, y } per click → { mask: base64 PNG }.
-// The picture goes to a file in the temp folder for the helper; nothing else is kept.
-const smart = makeSmart(path.join(ROOT, 'tools', 'smartselect.py'), forgePy), SMART_PIC = path.join(os.tmpdir(), 'forge-studio-smart.png');
+// Nothing is kept on disk.
+const smart = makeSmart(path.join(ROOT, 'tools', 'smartselect.py'), forgePy);
 async function smartSelect(req) {
   const { image, x, y } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most'));
-  if (image !== undefined) {
-    const b64 = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(typeof image === 'string' ? image : '')?.[2];
-    if (!b64) throw Object.assign(new Error('That is not a PNG, JPEG or WebP picture'), { code: 400 });
-    fs.writeFileSync(SMART_PIC, Buffer.from(b64, 'base64'));
-    return smart.ask({ op: 'image', path: SMART_PIC });
-  }
+  if (image !== undefined) return withPic(image, f => smart.ask({ op: 'image', path: f }));
   if (![x, y].every(Number.isFinite)) throw Object.assign(new Error('Click on the picture'), { code: 400 });
   return smart.ask({ op: 'point', x, y });
 }
@@ -356,7 +355,7 @@ function move(from, to, overwrite) {
 const posterOf = f => f.replace(/\.mp4$/i, '.poster.png'); // a video's first frame, next to it (gallery thumbnail, "Use in")
 // A copy made from another gallery entry (fixed, upscaled, cut out, changed, joined clips) has its source's seed and date, so the name
 // rules give both the same name: Override never lets one of the two replace the other, whichever is saved first.
-const isCopy = e => !!(e.fixed || e.upscaled || e.cutout || e.edited || e.view || e.vmode === 'join');
+const isCopy = e => !!(e.fixed || e.upscaled || e.cutout || e.edited || e.view || ['join', 'living', 'manga'].includes(e.vmode));
 export const mayReplace = (entry, to, history) => !isCopy(entry) && !history.some(h => h !== entry && isCopy(h) && h.file.toLowerCase() === to.toLowerCase());
 function saveEntry(entry) {
   const was = path.parse(entry.file).name, ext = path.extname(entry.file); let over = data.settings.replaceAction === 'Override';
@@ -489,6 +488,13 @@ export function joinArgs({ clips, w, h, fps, fade, song, out, info = '' }) {
   return [...HEAD, ...[...clips.map(c => c.file), ...(song ? [song] : [])].flatMap(f => ['-i', f]), '-filter_complex', g.join(';'), '-map', '[v]', ...(own || song ? ['-map', '[a]', '-c:a', 'aac', '-b:a', '192k'] : ['-an']),
     '-c:v', 'libx264', '-crf', '16', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-map_metadata', '-1', ...(info ? ['-metadata', `description=${info.slice(0, 4000)}`] : []), out];
 }
+// A clip the page draws itself: its JPEG frames piped in as they come, with the page's own sound under it. The browser's JPEGs are BT.601,
+// video players expect BT.709: without the conversion the colors shift a little.
+export function filmArgs({ fps, song, out }) {
+  return [...HEAD, '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', ...(song ? ['-i', song] : []), '-map', '0:v', ...(song ? ['-map', '1:a', '-c:a', 'aac', '-b:a', '192k'] : ['-an']),
+    '-vf', 'scale=out_color_matrix=bt709:out_range=tv', '-c:v', 'libx264', '-crf', '17', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
+    '-movflags', '+faststart', '-map_metadata', '-1', out];
+}
 // What a clip (or a song) is: probeParse's { w, h, fps, secs, audio } plus frames, its pictures counted (one line per picture on stdout, nothing is
 // decoded). A clip's length is frames / fps: the file's own length can be its sound's.
 export const probeClip = f => new Promise(ok => execFile(FFMPEG, ['-hide_banner', '-nostdin', '-i', f, '-map', '0:v:0?', '-c', 'copy', '-f', 'framecrc', '-'], { windowsHide: true, timeout: 60e3, maxBuffer: 2 ** 26 },
@@ -496,17 +502,19 @@ export const probeClip = f => new Promise(ok => execFile(FFMPEG, ['-hide_banner'
 let hasFfmpeg;
 const ffmpegOk = () => hasFfmpeg ??= !spawnSync(FFMPEG, ['-version'], { windowsHide: true }).error;
 const NO_FFMPEG = 'ffmpeg was not found. Install it and make sure "ffmpeg" works in a new terminal, then restart Studio.';
-// Runs ffmpeg (an args array, never a shell). frames: Buffers written to its stdin, with backpressure.
-function ffmpeg(args, frames) {
+const ffRuns = new Set(); // what runs now: closing Studio ends it first, else its files are locked and the incognito ones could not be deleted
+const endFf = () => { for (const p of ffRuns) p.kill(); return ffRuns.size; };
+// Runs ffmpeg (an args array, never a shell). frames: Buffers (a list, or a stream of them) written to its stdin, with backpressure; signal: ends it.
+function ffmpeg(args, frames, signal) {
   return new Promise((ok, bad) => {
-    const p = spawn(FFMPEG, args, { stdio: [frames ? 'pipe' : 'ignore', 'ignore', 'pipe'], windowsHide: true });
-    let err = '';
+    const p = spawn(FFMPEG, args, { stdio: [frames ? 'pipe' : 'ignore', 'ignore', 'pipe'], windowsHide: true, signal });
+    let err = ''; ffRuns.add(p); p.on('close', () => ffRuns.delete(p));
     p.stderr.on('data', d => { err = (err + d).slice(-2000); });
-    p.on('error', e => bad(new Error(e.code === 'ENOENT' ? NO_FFMPEG : e.message)));
-    p.on('close', code => code === 0 ? ok() : bad(new Error(`ffmpeg failed (${code}): ${err.trim().split('\n').pop()}`)));
+    p.on('error', e => e.name === 'AbortError' || bad(new Error(e.code === 'ENOENT' ? NO_FFMPEG : e.message))); // ended by signal: 'close' tells when it is really gone and its file free
+    p.on('close', code => code === 0 ? ok() : bad(new Error(/No space left on device/.test(err) ? 'Your disk is full. Free some space, then try again.' : `ffmpeg failed (${code}): ${err.trim().split('\n').pop()}`)));
     if (frames) {
       p.stdin.on('error', () => {}); // ffmpeg quit early: its own error comes through 'close'
-      (async () => { for (const f of frames) if (!p.stdin.write(f)) await once(p.stdin, 'drain'); p.stdin.end(); })().catch(() => {});
+      (async () => { for await (const f of frames) if (!p.stdin.write(f)) await once(p.stdin, 'drain'); p.stdin.end(); })().catch(() => {});
     }
   });
 }
@@ -582,7 +590,7 @@ function noteModelUse(payload) {
 const afterOk = (t, priv) => typeof t === 'string' && data.history.some(h => h.time === t && h.kind === 'video' && (!h.incog || priv)) ? t : undefined;
 let generating = 0; // Studio jobs running: Forge's settings are not saved meanwhile (they hold the override above)
 let upscaling = 0; // upscales running (no override): with generating, what Stop / Restart / Quit and "Studio was closed" wait for
-const making = () => generating + upscaling + joining + comfy.making(); // joining clips and a video engine job count too
+const making = () => generating + upscaling + joining + !!film + comfy.making(); // joining clips, a clip the page draws and a video engine job count too
 // from: { file, time, what } for Fix face / hands (the page's ADetailer with "Skip img2img" on a gallery picture): a picture that comes
 // back unchanged (nothing found) is dropped, and a new one keeps the source's settings text, prompt and seed (Forge's would say Steps 1).
 // after: the time of the clip this one continues (the page's Continue), for Join clips. A normal clip never remembers an incognito one.
@@ -882,6 +890,56 @@ async function join(req) {
     return addClip({ file, frames: o.frames, fps, date, vmode: 'join', preset: first.preset, seed: first.seed, model: first.model, prompt: first.prompt, negative: first.negative,
       infotext: first.infotext, w, h, priv, autoSave, parts: src.length, ...(o.audio && { sound: true }) });
   } finally { joining = false; if (tmp) rmTree(tmp); }
+}
+
+// A clip the page draws itself (public/film.js: living pictures, manga to video). start { id (the page's), vmode, w, h, fps, file and time (its picture)
+// or title, poster, priv }; sound?id= takes its WAV, frames?id= JPEGs, one right after the other, any number per request; end?id= → the gallery entry;
+// stop?id=. One at a time, in a tmp- folder until it is finished. Its page gone (60 s without a request) or Studio quitting ends it.
+const FILMS = ['living', 'manga'];
+let film = null; // { id, ac, pipe, over: ffmpeg's run (from the first frames on), dir, out, song, b, src, priv, autoSave, seen, timer }
+function filmOf(id) {
+  if (!film || film.id !== id) throw Object.assign(new Error('This clip was stopped. Start it again.'), { code: 409 });
+  clearTimeout(film.timer); film.timer = setTimeout(stopFilm, 60e3, id); film.seen = Date.now(); return film;
+}
+async function stopFilm(id) {
+  const f = film; if (!f || f.id !== id) return {};
+  film = null; clearTimeout(f.timer); f.ac.abort(); await f.over?.catch(() => {}); rmTree(f.dir); return {};
+}
+async function filmRoute(what, req, id) {
+  const no = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
+  if (what === 'start') {
+    const b = JSON.parse(await readCapped(req, 1e5, 'That is too much at once')), side = v => Number.isInteger(v) && v >= 64 && v <= 4096 && v % 2 === 0;
+    if (!FILMS.includes(b.vmode) || !side(b.w) || !side(b.h) || !FPS.includes(b.fps) && b.fps !== 30 || !/^[0-9a-f-]{36}$/.test(b.id)) no('bad clip settings');
+    const src = b.file ? entryOf(b.file, b.time) : null;
+    if (b.file && !src) no('not in gallery', 404);
+    if (!ffmpegOk()) no(NO_FFMPEG, 501);
+    if (film && Date.now() - film.seen > 10e3) await stopFilm(film.id); // its page is gone
+    if (film) no('Studio is already making a clip. Try again when it is finished.', 409);
+    const priv = !!incog || b.priv === true || !!src?.incog, dir = tmpFor({ incog: priv });
+    film = { id: b.id, ac: new AbortController(), pipe: new PassThrough(), dir, out: path.join(dir, 'film.mp4'), b, src, priv, autoSave: !priv && (incog?.settings || data.settings).autoSave !== false };
+    film.pipe.on('error', () => {}); filmOf(b.id); return {};
+  }
+  if (what === 'stop') return stopFilm(id);
+  if (what === 'sound') { const buf = await readCapped(req, 2e8, 'That is too much at once'), f = filmOf(id); fs.writeFileSync(f.song = path.join(f.dir, 'sound.wav'), buf); return {}; }
+  if (what === 'frames') {
+    const buf = await readCapped(req, 1e8, 'That is too much at once'), f = filmOf(id);
+    if (buf.length < 4 || buf.readUInt16BE(0) !== 0xFFD8 || buf.readUInt16BE(buf.length - 2) !== 0xFFD9) no('Those are not JPEG pictures');
+    if (!f.over) { f.over = ffmpeg(filmArgs({ fps: f.b.fps, song: f.song, out: f.out }), f.pipe, f.ac.signal); f.over.catch(() => {}); } // it ends early: the next request tells
+    if (f.pipe.destroyed || !f.pipe.write(buf) && !await Promise.race([once(f.pipe, 'drain'), f.over]).catch(() => 0)) { filmOf(id); await f.over; no('The clip broke off: try again', 500); } // stopped, or ffmpeg ended early and says why
+    return {};
+  }
+  if (what !== 'end') no('not found', 404);
+  const f = filmOf(id), { b, src, priv } = f; clearTimeout(f.timer); f.seen = Infinity; // finishing a long one takes a while: it is not abandoned
+  try {
+    f.pipe.end(); await f.over;
+    const o = await probeClip(f.out); if (!o.frames) no('The clip came out empty: try again', 500);
+    const dir = priv ? INCOG : UNSAVED, date = new Date(), file = path.join(dir, `${date.getTime()}-${b.vmode}.mp4`), at = Math.min(Math.max(0, +b.poster || 0), Math.max(0, (o.frames - 2) / b.fps));
+    await ffmpeg([...HEAD, '-ss', String(at), '-i', f.out, '-frames:v', '1', path.join(f.dir, 'p.png')]);
+    fs.renameSync(path.join(f.dir, 'p.png'), posterOf(file));
+    try { fs.renameSync(f.out, file); } catch (e) { rm(posterOf(file)); throw e; }
+    return addClip({ file, frames: o.frames, fps: b.fps, date, vmode: b.vmode, preset: src ? src.preset : b.vmode, seed: src ? src.seed : -1, model: src?.model || '', prompt: src ? src.prompt : typeof b.title === 'string' ? b.title.slice(0, 500) : '',
+      negative: src?.negative || '', infotext: src?.infotext || '', w: b.w, h: b.h, priv, autoSave: f.autoSave, ...(o.audio && { sound: true }) });
+  } finally { await stopFilm(id); }
 }
 
 // ---------- the user's own watermark (public/mark.js): on copies only (Export…, clip exports, Post to Discord), never on saved originals ----------
@@ -2067,6 +2125,8 @@ async function quit(why, code = 0) {
   console.log(`Studio is closing: ${why}`);
   try { if (forgeCtl.managed()) await forgeCtl.stop(); } catch (e) { console.error('Could not stop Forge:', e.message); }
   try { await comfy.stop(); } catch (e) { console.error('Could not stop the video engine:', e.message); }
+  if (film) await stopFilm(film.id);
+  endFf(); for (let i = 0; ffRuns.size && i < 40; i++) await new Promise(ok => setTimeout(ok, 50));
   wipeIncog(); pics.flush(); // the last tags of picture search
   if (code === 75 && BG) { server.close(); startBackground({ STUDIO_RESTARTED: '1' }); process.exit(0); } // no .bat to start it again: a new background copy
   process.exit(code);
@@ -2315,6 +2375,7 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/studio/timelapse' && req.method === 'POST') return send(res, 200, await timelapse(req));
     if (url.pathname === '/studio/join' && req.method === 'POST') return send(res, 200, await join(req));
+    if (url.pathname.startsWith('/studio/film/') && req.method === 'POST') return send(res, 200, await filmRoute(url.pathname.slice(13), req, url.searchParams.get('id')));
     if (url.pathname === '/studio/export' && req.method === 'POST') return send(res, 200, await exportVideo(JSON.parse(await readBody(req))));
     if (url.pathname === '/studio/fav' && req.method === 'POST') {
       const { file, time, fav } = JSON.parse(await readBody(req));
@@ -2465,7 +2526,11 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // clear only once we own the port, so a second copy that fails to start can't touch the first one's images
   // Closing Studio (Ctrl+C, the console window's X, Ctrl+Break, a stop): the incognito pictures go first.
   // A Forge that Studio started goes with it (Windows would end it anyway: it is Studio's child).
-  for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} try { comfy.stopSync(); } catch {} wipeIncog(); pics.flush(); process.exit(0); });
+  for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => {
+    try { forgeCtl.stopSync(); } catch {} try { comfy.stopSync(); } catch {}
+    if (endFf()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400); // Windows frees its files a moment later
+    wipeIncog(); pics.flush(); process.exit(0);
+  });
   server.listen(PORT, '127.0.0.1', () => {
     clearUnsaved(); qLoad(); train.tidy();
     comfy.init().catch(e => console.error('Could not clear the video engine\'s leftovers:', e.message)); // its working folder, and an engine left from a crash

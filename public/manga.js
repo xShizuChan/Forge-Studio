@@ -756,16 +756,19 @@ function setup() {
   // ---------- export ----------
   const fname = s => String(s).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'Manga';
   const blobOf = c => new Promise((ok, bad) => c.toBlob(bl => bl ? ok(bl) : bad(new Error('the page could not be made')), 'image/png'));
-  async function rendered(b, pg) {
-    await Promise.all(leaves(pg.root).filter(l => l.pic).map(l => picOf(l.pic).p)); // every picture loaded (or known missing)
-    const k = (SIZES[b.size] || SIZES.manga).out / W, c = document.createElement('canvas');
-    c.width = Math.round(W * k); c.height = Math.round(pageH(b) * k); paint(c.getContext('2d'), b, pg, k);
+  // A page with an incognito picture in it is incognito too. Its folder tells as well: another tab, or a deleted gallery entry, does not know the picture.
+  const secret = pg => incog || leaves(pg.root).some(l => l.pic && (/[\\/]unsaved[\\/]incognito[\\/]/i.test(l.pic.file) || D.history.some(h => h.incog && h.file === l.pic.file)));
+  const ready = pg => Promise.all(leaves(pg.root).filter(l => l.pic).map(l => picOf(l.pic).p)); // every picture loaded (or known missing)
+  async function rendered(b, pg, k = (SIZES[b.size] || SIZES.manga).out / W, look) {
+    await ready(pg); const c = document.createElement('canvas');
+    c.width = Math.round(W * k); c.height = Math.round(pageH(b) * k); paint(c.getContext('2d'), b, pg, k, { look });
     c.missing = leaves(pg.root).filter(l => l.pic && !picOf(l.pic).ok).length; return c;
   }
   function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 15000); }
   $('#mkExport').addEventListener('click', e => {
     const what = e.target.closest('[data-ex]')?.dataset.ex, b = book(); if (!what || !b) return;
     if (what === 'choose') return pickPages(b);
+    if (what === 'video') return window.MangaFilm.open();
     exportPages(b, what === 'galleryall' ? 'gallery' : what, what === 'gallery' || what === 'png' ? [page(b)] : b.pages);
   });
   // Choose pages…: the book's pages with a box each (all selected at first), then the gallery or a download (one page: a PNG, more: a .zip)
@@ -796,9 +799,9 @@ function setup() {
         for (const pg of list) files.push({ name: `${fname(b.name)} - page ${String(num(pg)).padStart(2, '0')}.png`, data: new Uint8Array(await (await blobOf(await make(pg))).arrayBuffer()) });
         download(new Blob([zip(files)], { type: 'application/zip' }), fname(b.name) + '.zip');
       } else {
-        let last = null;
+        let last = null; const priv = list.some(secret);
         for (const pg of list) {
-          last = await api('/studio/sheet', { method: 'POST', body: { png: (await make(pg)).toDataURL('image/png'), title: `${b.name} · page ${num(pg)}`, priv: incog } });
+          last = await api('/studio/sheet', { method: 'POST', body: { png: (await make(pg)).toDataURL('image/png'), title: `${b.name} · page ${num(pg)}`, priv } });
           D.history.unshift(last); if (last.saved === false && !last.incog) await saveImage(last, true);
         }
         toast(last.incog ? `${plural(list.length, 'page')} in the gallery (incognito: not saved)` : `${plural(list.length, 'page')} saved to the gallery ✓`);
@@ -999,5 +1002,12 @@ function setup() {
   // The panel pictures' files: an unsaved one that was saved has a new file (app.js saveImage); used: every file in a panel.
   const allPics = () => books().flatMap(x => x.pages.flatMap(pg => leaves(pg.root))).map(l => l.pic).filter(Boolean);
   function moved(old, en) { let n = 0; for (const pc of allPics()) if (pc.file === old) { pc.file = en.file; pc.time = en.time; n++; } if (n) { save(); if (shownNow()) renderAll(); } }
-  window.Manga = { like, plan: takePlan, shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); }, take, moved, used: () => new Set(allPics().map(p => p.file)) };
+  // For mangafilm.js: a page's panels in reading order (empty: no picture to show, lost: its file is gone) and its bubbles, each as big as it is drawn
+  function parts(b, pg) {
+    const L = layOf(b, pg).panels, own = lf => lf.pic && picOf(lf.pic).ok;
+    return { h: pageH(b), panels: leaves(pg.root, rtl(b)).map(lf => L.find(p => p.leaf === lf)).filter(Boolean).map(({ leaf, poly }) => ({ poly, empty: !own(leaf), lost: !!leaf.pic && !own(leaf) })),
+      bubbles: pg.bubbles.map(bb => { const m = shape(bb, b); return { kind: bb.kind, text: bb.text, x: bb.x, y: bb.y, tail: tailed(bb) ? bb.tail : null, rot: bb.rot, w: m.w, h: m.h }; }) };
+  }
+  window.Manga = { like, plan: takePlan, shown: renderAll, refresh() { drag = null; if (shownNow()) renderAll(); }, take, moved, used: () => new Set(allPics().map(p => p.file)),
+    film: { book, page, rtl, secret, ready, parts, rendered, drawBubble } };
 }

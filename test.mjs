@@ -2869,6 +2869,96 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   console.log('batch 15 ok');
 }
 
+{ // Living pictures (public/living.js): the hair, the wind map, the hole behind the character, what falls; and clips the page draws (server.mjs filmArgs)
+  const { depth, hairOf, windOf, patch, FX, fxFor, bits, spot } = await import('./public/living.js'), { filmArgs } = await import('./server.mjs');
+  const w = 100, h = 160, draw = f => { const px = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = f(x, y); if (c) px.set([...c, 255], (y * w + x) * 4); } return px; };
+  const PINK = [235, 120, 170], SKIN = [250, 220, 205], BLUE = [40, 60, 150], round = (x, y, cx, cy, r) => Math.hypot(x - cx, y - cy) < r;
+  const girl = (hair, cloth) => (x, y) => round(x, y, 50, 42, 15) && y > 36 ? SKIN : round(x, y, 50, 38, 24) || y > 38 && y < 130 && (x > 26 && x < 36 || x > 64 && x < 74) ? hair : y > 56 && x > 36 && x < 64 ? cloth : null;
+  const px = draw(girl(PINK, BLUE)), at = (x, y) => y * w + x, f = hairOf(px, w, h);
+  assert.ok(f && f.hair[at(50, 20)] && f.hair[at(30, 100)] && f.hair[at(70, 120)], 'the hair, down to its ends'); assert.ok(!f.hair[at(50, 45)] && !f.hair[at(50, 90)] && !f.hair[at(5, 5)], 'not the face, the clothes or the background');
+  assert.ok(Math.hypot(f.head[0] - 50, f.head[1] - 38) < 8 && f.head[2] > 18 && f.head[2] < 32, `the head: ${f.head.map(Math.round)}`);
+  const wind = windOf(px, w, h); assert.ok(wind[at(50, 20)] === 0 && wind[at(30, 125)] > 120 && wind[at(30, 125)] > wind[at(30, 70)] && wind[at(50, 90)] === 0, 'still on the head, the more the farther it hangs, nothing on the body');
+  assert.equal(windOf(draw(girl(PINK, PINK)), w, h), null, 'clothes in the same color: no hair found, so the picture is not torn'); assert.equal(windOf(draw(() => null), w, h), null, 'an empty picture');
+  const d = depth(Uint8Array.from({ length: 49 }, (_, i) => +(i % 7 > 0 && i % 7 < 6 && i > 6 && i < 42)), 7, 7); assert.deepEqual([d[0], d[8], Math.round(d[24])], [0, 1, 3], 'how far from the outline');
+  const hole = draw((x, y) => x < 40 ? [200, 0, 0] : x > 60 ? [0, 0, 200] : null); patch(hole, w, h); assert.deepEqual([...hole.slice(at(45, 0) * 4, at(45, 0) * 4 + 4), ...hole.slice(at(56, 0) * 4, at(56, 0) * 4 + 4)], [200, 0, 0, 255, 0, 0, 200, 255], 'the nearest color, no hole left');
+  assert.deepEqual(['1girl, snowy street', 'rainbow, 1girl', 'cherry blossoms', 'autumn forest', 'forest at night', 'heavy rain, city', ''].map(fxFor), ['snow', 'dust', 'petals', 'leaves', 'fireflies', 'rain', 'dust'], 'what falls, by the prompt');
+  for (const kind of Object.keys(FX)) { const all = bits(kind, 1); assert.equal(all.length > 0, kind !== 'none'); assert.deepEqual(bits(kind, 1), all, 'the clip has the same pieces as the preview');
+    for (const b of all) { const a = spot(b, kind, 0, 832, 1216), z = spot(b, kind, 1, 832, 1216), u = 832 / 880; // the last picture leads back to the first: the same place, or gone out at one side and in again at the other
+      const same = (p, q, ...spans) => [0, ...spans].some(s => Math.abs(Math.abs(p - q) - s) < 1e-4); assert.ok(same(a.x, z.x, 832 + 180 * u, 832 * 1.2 + .1 * (1216 + 2 * a.s)) && same(a.y, z.y, 1216 + 180 * u, 1216 + 2 * a.s) && same(a.a, z.a) && same(a.s, z.s), `${kind}: ${JSON.stringify([a, z])}`);
+      if (a.turn !== undefined) assert.ok(same(Math.cos(a.turn), Math.cos(z.turn)) && same(a.flat, z.flat), kind + ' turns whole times'); } }
+  const { spawnSync } = await import('node:child_process'), sound = filmArgs({ fps: 30, song: 's.wav', out: 'o.mp4' });
+  assert.ok(!sound.some(a => /apad|-shortest/.test(a)), 'no endless silence: it runs ahead of the pictures while the page still draws them, until ffmpeg gives up'); assert.ok(filmArgs({ fps: 30, out: 'o.mp4' }).includes('-an'));
+  if (!spawnSync('ffmpeg', ['-version'], { windowsHide: true }).error) {
+    const { track } = await import('./public/mangafilm.js'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-film-')), file = n => path.join(dir, n), run = (args, input) => { const r = spawnSync('ffmpeg', args, { input, maxBuffer: 1e8, windowsHide: true }); assert.equal(r.status, 0, String(r.stderr).slice(-400)); return r.stdout; };
+    try {
+      const { probeClip } = await import('./server.mjs'), shots = run(['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x96:rate=30', '-frames:v', '45', '-f', 'mjpeg', '-']); fs.writeFileSync(file('s.wav'), track(1.5, [], 'calm', false));
+      for (const song of [null, file('s.wav')]) { run(filmArgs({ fps: 30, song, out: file('o.mp4') }), shots); const o = await probeClip(file('o.mp4')); assert.deepEqual([o.frames, o.w, o.h, o.fps, o.audio], [45, 128, 96, 30, !!song], JSON.stringify(o)); }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+  console.log('batch 16 ok');
+}
+
+{ // Manga to video (public/mangafilm.js): the order, the camera, what is in view while it is read, and the sound
+  const { plan, camera, reading, track, SHAPES, TUNES } = await import('./public/mangafilm.js'), { W, layout, leaves, TEMPLATES } = await import('./public/manga.js');
+  let seed = 5; const rnd = (a = 0, b = 1) => { seed = seed * 48271 % 2147483647; return a + (b - a) * seed / 2147483647; }, pick = l => l[Math.floor(rnd(0, l.length))];
+  const page = (tpl, rtl, bubbles, empty = () => false, h = 1414) => { const root = TEMPLATES[tpl].make(), L = layout(root, h, 40, 18).panels; return { h, bubbles, panels: leaves(root, rtl).map((lf, n) => ({ poly: L.find(p => p.leaf === lf).poly, empty: empty(n) })) }; };
+  const B = (kind, x, y, o = {}) => ({ kind, x, y, w: 200, h: 90, text: 'Hello there, you two!', tail: null, rot: 0, ...o }), four = Object.keys(TEMPLATES).find(k => leaves(TEMPLATES[k].make()).length === 4);
+
+  // which panel when: in reading order, nothing for an empty one without a bubble, the whole page at the start and at the end of each page
+  const p1 = page(four, false, [B('speech', 250, 1000), B('shout', 250, 120), B('box', 300, 300)], n => n === 1), f = plan([p1, page(four, false, [])], SHAPES.tall);
+  assert.deepEqual(f.shots.map(s => [s.page, s.panel].join()), ['0,-1', '0,0', '0,2', '0,3', '0,-1', '1,0', '1,1', '1,2', '1,3', '1,-1']); assert.deepEqual(f.of[0], [2, 0, 0]); assert.ok(f.pops[0][1] < f.pops[0][2] && f.pops[0][2] < f.pops[0][0], 'the upper bubble first');
+  assert.ok(f.shots.every((s, i) => !i || s.t === f.shots[i - 1].end) && f.secs === f.shots.at(-1).end, 'no gaps'); assert.deepEqual(f.events.map(e => e.t), f.events.map(e => e.t).toSorted((a, b) => a - b));
+  assert.ok(f.shots.at(-1).ox > W && plan([p1, p1], SHAPES.tall, 1, true).shots.at(-1).ox < -W, 'the next page: to the right, or to the left in a right-to-left book');
+  const two = [B('speech', 200, 200), B('speech', 700, 210)], one = b => ({ h: 1414, bubbles: b, panels: [{ poly: [[40, 40], [960, 40], [960, 1374], [40, 1374]], empty: false }] });
+  assert.ok(plan([one(two)], SHAPES.tall).pops[0][0] < plan([one(two)], SHAPES.tall).pops[0][1]); const r = plan([one(two)], SHAPES.tall, 1, true).pops[0]; assert.ok(r[1] < r[0], 'right to left: the right one first');
+  const far = page(four, false, [B('speech', 500, 1410), B('speech', 20, 20, { tail: { x: 900, y: 1300 } })]); assert.deepEqual(plan([far], SHAPES.tall).of[0], [plan([far], SHAPES.tall).of[0][0], 3], 'in the margin: where the tail points'); assert.ok(plan([far], SHAPES.tall).of[0][0] >= 2, 'else the nearest');
+  const [slow, quick] = [1.35, .75].map(p => plan([p1], SHAPES.tall, p).secs); assert.ok(slow > quick * 1.3); assert.ok(reading('') < 1 && Math.abs(reading('one two three four five') - 2.1) < .01 && reading('今日はとても良い天気ですね。') > 1.5, 'Japanese has no spaces, and still takes time');
+
+  // the camera: what is being read stays wholly in view for as long as it takes, nothing jumps, and the film ends on the whole page
+  for (let n = 0; n < 60; n++) {
+    const rtl = n % 2 === 1, out = SHAPES[Object.keys(SHAPES)[n % 3]], pace = pick([1.35, 1, .75]), book = Array.from({ length: 1 + n % 3 }, () => { const tpl = pick(Object.keys(TEMPLATES)), h = pick([1414, 3000]);
+      return page(tpl, rtl, Array.from({ length: Math.floor(rnd(0, 9)) }, () => { const kind = pick(['speech', 'thought', 'shout', 'whisper', 'box', 'sfx']); return B(kind, rnd(20, 980), rnd(20, h - 20), { w: rnd(60, 700), h: rnd(40, 420), rot: kind === 'sfx' ? rnd(-90, 90) : 0, text: 'word '.repeat(rnd(0, 30)) }); }), () => rnd() < .2, h); });
+    const film = plan(book, out, pace, rtl), view = t => { const c = camera(film, t); return { ...c, l: c.x - out[0] / 2 / c.s, r: c.x + out[0] / 2 / c.s, t: c.y - out[1] / 2 / c.s, b: c.y + out[1] / 2 / c.s }; };
+    book.forEach((pg, i) => pg.bubbles.forEach((b, k) => { const t0 = film.pops[i][k], t1 = t0 + (b.kind === 'sfx' ? .75 : reading(b.text)) * pace, shot = film.shots.find(s => s.page === i && s.panel === film.of[i][k]); assert.ok(t0 > shot.at && t1 < shot.end, 'read while its panel is shown');
+      const q = Math.abs(b.rot) * Math.PI / 180, z = b.kind === 'shout' ? 1.14 : 1, bw = (b.w * Math.cos(q) + b.h * Math.sin(q)) * z / 2, bh = (b.w * Math.sin(q) + b.h * Math.cos(q)) * z / 2;
+      for (const t of [t0, (t0 + t1) / 2, t1]) { const v = view(t), x = shot.ox + b.x; assert.ok(v.l <= x - bw && v.r >= x + bw && v.t <= b.y - bh && v.b >= b.y + bh, `bubble ${k} of film ${n} at ${t.toFixed(2)}`); } }));
+    const far = (t, d) => { const a = camera(film, t), b = camera(film, t + d); return Math.hypot(b.x - a.x, b.y - a.y) * a.s + Math.abs(Math.log(b.s / a.s)) * 1e3; }; // how far the picture moves on the screen: a glide spreads it over the whole step, a jump does not
+    for (let t = 0; t < film.secs - 1 / 30; t += 1 / 30) { const d = far(t, 1 / 30); if (d > 40) for (let k = 0; k < 20; k++) assert.ok(far(t + k / 600, 1 / 600) < d / 4, `a jump at ${t.toFixed(2)} in film ${n}`); }
+    const v = view(film.secs - .1), x = film.shots.at(-1).ox; assert.ok(v.l <= x && v.r >= x + W && v.t <= 0 && v.b >= book.at(-1).h, 'the whole page');
+  }
+
+  // the sound: a WAV of exactly the film's length, never too loud, quiet at the end; a short song starts again
+  const wav = (...a) => { const u = track(...a), v = new DataView(u.buffer); assert.equal(String.fromCharCode(...u.slice(0, 4), ...u.slice(8, 12)), 'RIFFWAVE'); assert.equal(v.getUint32(40, true), u.length - 44); return new Int16Array(u.buffer, 44); }, top = (p, a = 0, b = p.length / 88200) => { let m = 0; for (let i = Math.round(a * 88200); i < Math.round(b * 88200); i++) m = Math.max(m, Math.abs(p[i])); return m; };
+  for (const tune of Object.keys(TUNES)) { const p = wav(12, f.events.filter(e => e.t < 12), tune, true); assert.equal(p.length, 12 * 88200); assert.ok(top(p) > 9000 && top(p) <= 26870 && top(p, 11.99) < 300 && top(p, 5, 6) > 3000, `${tune}: ${[top(p), top(p, 11.99)]}`); }
+  assert.equal(top(wav(3, f.events, null, false)), 0, 'nothing chosen: silence'); const only = wav(4, [{ t: 1, kind: 'speech' }, { t: 2, kind: 'shout' }], null, true); assert.ok(top(only, 0, .99) === 0 && top(only, 1, 1.2) > 1500 && top(only, 2, 2.2) > top(only, 1, 1.2) && top(only, 1.3, 1.99) === 0, 'a pop, then a thump');
+  const song = [0, 1].map(c => Float32Array.from({ length: 44100 }, (_, i) => .5 * Math.sin(i / (20 + c)))), own = wav(5, [], song, false); assert.ok(own[2 * 1000] === own[2 * (44100 + 1000)] && own[1] !== undefined && top(own, 2, 3) > 9000, 'a short song starts again');
+  console.log('batch 17 ok');
+}
+
+{ // The way a clip takes (server.mjs /studio/film), asked as the page asks: in a Studio of its own, a copy in a temp folder on a free port, without Forge
+  const { spawn, spawnSync } = await import('node:child_process'), net = await import('node:net'), { track } = await import('./public/mangafilm.js');
+  if (!spawnSync('ffmpeg', ['-version'], { windowsHide: true }).error) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-route-')), hid = path.join(root, 'unsaved', 'incognito'), port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+    for (const [d, kind] of [['.', /\.mjs$|^default-data\.json$/], ['public', /\.(m?js|json)$/]]) { fs.mkdirSync(path.join(root, d), { recursive: true }); for (const f of fs.readdirSync(path.join(import.meta.dirname, d))) if (kind.test(f)) fs.copyFileSync(path.join(import.meta.dirname, d, f), path.join(root, d, f)); }
+    fs.writeFileSync(path.join(root, 'studio-data.json'), JSON.stringify({ settings: { saveFolder: path.join(root, 'saved'), autoSave: false } }));
+    const p = spawn(process.execPath, ['server.mjs'], { cwd: root, windowsHide: true, stdio: 'ignore', env: { ...process.env, PORT: port, STUDIO_NO_BROWSER: '1', STUDIO_FORGE_AUTOSTART: '0', STUDIO_UPDATE_REPO: 'off', FORGE_URL: 'http://127.0.0.1:9', FORGE_DIR: path.join(root, 'forge') } }), gone = new Promise(ok => p.on('close', ok));
+    const ask = async (what, id, body = '{}', type = 'application/octet-stream') => { const r = await fetch(`http://127.0.0.1:${port}/studio/${what}?id=${id}`, { method: 'POST', body, headers: { 'content-type': type } }); return { s: r.status, ...await r.json() }; };
+    const start = (id, o) => ask('film/start', id, JSON.stringify({ id, vmode: 'manga', title: 'A title', w: 128, h: 96, fps: 30, ...o })), tmps = () => [path.dirname(hid), hid].flatMap(d => fs.existsSync(d) ? fs.readdirSync(d) : []).filter(f => f.startsWith('tmp-')).length;
+    try {
+      for (let i = 0; ; i++) try { await fetch(`http://127.0.0.1:${port}/`); break; } catch (e) { if (i > 100) throw e; await new Promise(ok => setTimeout(ok, 100)); }
+      const [A, B, C] = [1, 2, 3].map(() => crypto.randomUUID()), shots = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x96:rate=30', '-frames:v', '12', '-f', 'mjpeg', '-'], { windowsHide: true }).stdout, wav = track(.4, [], 'calm', false);
+      assert.deepEqual([(await start('x')).s, (await start(A)).s, (await start(B)).s, (await ask('film/frames', B, shots)).s, (await ask('film/frames', A, 'not a picture')).s], [400, 200, 409, 409, 400], 'one clip at a time, only by its own id, only pictures');
+      assert.equal((await ask('film/sound', A, wav)).s, 200); assert.equal((await ask('film/frames', A, shots)).s, 200); const en = await ask('film/end', A);
+      assert.deepEqual([en.s, en.frames, en.sound, en.vmode, en.prompt, !!en.incog, fs.existsSync(en.file), fs.existsSync(en.poster), tmps()], [200, 12, true, 'manga', 'A title', false, true, true, 0], JSON.stringify(en));
+      await start(B); await ask('film/frames', B, shots); assert.deepEqual([tmps(), (await ask('film/stop', B)).s, tmps(), (await ask('film/end', B)).s], [1, 200, 0, 409], 'stopped: nothing is left');
+      await start(C, { priv: true }); await ask('film/sound', C, wav); for (let i = 0; i < 20; i++) await ask('film/frames', C, shots); const [dir] = fs.readdirSync(hid); // incognito: in its own folder
+      for (let i = 0; i < 80 && !fs.existsSync(path.join(hid, dir, 'film.mp4')); i++) await new Promise(ok => setTimeout(ok, 50)); assert.ok(fs.existsSync(path.join(hid, dir, 'film.mp4')), 'ffmpeg writes to it');
+      await ask('quit', '', '{"force":true}'); await gone; assert.ok(!fs.existsSync(hid), 'nothing of it is left when Studio closes in the middle');
+    } finally { p.kill(); await gone; fs.rmSync(root, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); }
+  }
+  console.log('batch 18 ok');
+}
+
 // ---- the page's files ----
 { // each one reads without a mistake: most run only in a browser, so nothing above opens them
   const { execFile } = await import('node:child_process'), dir = path.join(import.meta.dirname, 'public'), all = fs.readdirSync(dir).filter(f => f.endsWith('.js')), bad = [];

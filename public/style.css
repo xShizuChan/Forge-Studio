@@ -894,7 +894,20 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 #spotImg { display: block; } /* its size is set by spot.js fit() */
 #spotCv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 /* edit.js: the picture, and the one before it on top while the button is held */
-#editDlg, #opDlg, #avDlg { height: fit-content; max-height: 92vh; }
+#editDlg, #opDlg, #avDlg, #lvDlg, #mfDlg { height: fit-content; max-height: 92vh; }
+/* living.js: the picture beside its settings, under each other in a narrow window */
+.lvbody { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(250px, 1fr); gap: 4px 20px; align-items: start; }
+.lvview { position: relative; width: fit-content; margin: 12px auto 0; }
+.lvview canvas { display: block; max-width: 100%; max-height: 62vh; border-radius: 10px; }
+#lvInk { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; touch-action: none; cursor: crosshair; }
+.lvbody fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.lvslide { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; }
+#lvBrushRow { margin-top: 10px; }
+.mfbar { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-top: 10px; }
+#mfAt { font-variant-numeric: tabular-nums; }
+#mfPages { max-height: 124px; overflow-y: auto; }
+#mfOwn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 700px) { .lvbody { grid-template-columns: minmax(0, 1fr); } }
 #editDlg input { width: 100%; }
 .edview { position: relative; width: fit-content; margin: 8px auto 0; }
 .edview img { display: block; max-width: 100%; max-height: 46vh; border-radius: 10px; }

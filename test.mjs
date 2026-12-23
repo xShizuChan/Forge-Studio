@@ -2953,6 +2953,9 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
       await start(B); await ask('film/frames', B, shots); assert.deepEqual([tmps(), (await ask('film/stop', B)).s, tmps(), (await ask('film/end', B)).s], [1, 200, 0, 409], 'stopped: nothing is left');
       await start(C, { priv: true }); await ask('film/sound', C, wav); for (let i = 0; i < 20; i++) await ask('film/frames', C, shots); const [dir] = fs.readdirSync(hid); // incognito: in its own folder
       for (let i = 0; i < 80 && !fs.existsSync(path.join(hid, dir, 'film.mp4')); i++) await new Promise(ok => setTimeout(ok, 50)); assert.ok(fs.existsSync(path.join(hid, dir, 'film.mp4')), 'ffmpeg writes to it');
+      // the background remover's pictures (no Forge here, so both only fail): the Cutout tab's goes at once, smart select's newest stays, since a helper stopped meanwhile reads it again
+      const pic = { image: 'data:image/png;base64,AAAA' }, others = () => fs.readdirSync(hid).filter(f => f !== dir), look = async (what, o) => { assert.ok((await ask(what, '', JSON.stringify({ ...pic, ...o }))).s >= 400); return others(); };
+      assert.deepEqual(await look('rembg-any', { model: 'isnet-anime' }), []); const [one] = await look('smart'), two = await look('smart'); assert.ok(two.length === 1 && two[0] !== one && fs.existsSync(path.join(hid, two[0], 'pic.png')), `${one} ${two}`);
       await ask('quit', '', '{"force":true}'); await gone; assert.ok(!fs.existsSync(hid), 'nothing of it is left when Studio closes in the middle');
     } finally { p.kill(); await gone; fs.rmSync(root, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); }
   }

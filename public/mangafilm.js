@@ -194,7 +194,7 @@ function setup() {
 
   // ---------- the window ----------
   function open() {
-    b = M.book(); if (!b) return; on = new Set([M.page(b).id]); note = ''; now = 0; S.music = store.get('mfMusic', 'bright'); if (!TUNES[S.music] && S.music !== 'none') S.music = 'bright';
+    if (dlg.open) return; b = M.book(); if (!b) return; on = new Set([M.page(b).id]); note = ''; now = 0; S.music = store.get('mfMusic', 'bright'); if (!TUNES[S.music] && S.music !== 'none') S.music = 'bright';
     $('#mfPages').innerHTML = b.pages.map((p, i) => `<button class="chip" type="button" data-v="${esc(p.id)}" aria-label="Page ${i + 1}">${i + 1}</button>`).join(''); $('#mfPagesRow').hidden = b.pages.length < 2;
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); dlg.showModal(); draw(); build().then(() => play.focus());
   }

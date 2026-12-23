@@ -317,16 +317,15 @@ async function cutout({ file, time, model, priv: asked }) {
 async function cutoutAny(req) {
   const { image, model } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most'));
   if (!REMBG_MODELS.includes(model)) throw Object.assign(new Error('Pick a background remover model first'), { code: 400 });
-  upscaling++;
-  try { return { image: 'data:image/png;base64,' + (await withPic(image, f => rembg(f, model, ''))).image }; } finally { upscaling--; }
+  const file = picFile(image); upscaling++;
+  try { return { image: 'data:image/png;base64,' + (await rembg(file, model, '')).image }; } finally { upscaling--; rmTree(path.dirname(file)); }
 }
-// A picture from the page (a data URL) as a file for the helper: each in a folder of its own, so two at once never get mixed up, and gone right
-// after. It may be an incognito one, so it goes where the wipes find it.
-async function withPic(image, use) {
+// A picture from the page (a data URL) as a file for the helper: each in a folder of its own, so two at once never get mixed up. It may be an
+// incognito one, so it goes where the wipes find it. The caller removes the folder.
+function picFile(image) {
   const b64 = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(typeof image === 'string' ? image : '')?.[2];
   if (!b64) throw Object.assign(new Error('That is not a PNG, JPEG or WebP picture'), { code: 400 });
-  const dir = tmpFor({ incog: true }), file = path.join(dir, 'pic.png');
-  try { fs.writeFileSync(file, Buffer.from(b64, 'base64')); return await use(file); } finally { rmTree(dir); }
+  const file = path.join(tmpFor({ incog: true }), 'pic.png'); fs.writeFileSync(file, Buffer.from(b64, 'base64')); return file;
 }
 async function rembg(file, model, where) {
   try { return await smart.ask({ op: 'remove', path: file, model }); }
@@ -338,11 +337,14 @@ function forgePy() {
   return { py: forgePython(u, dir, process.env).py, cwd: dir };
 }
 // Smart select (Background remover tab): { image: data URL } once per picture, then { x, y } per click → { mask: base64 PNG }.
-// Nothing is kept on disk.
-const smart = makeSmart(path.join(ROOT, 'tools', 'smartselect.py'), forgePy);
+// The picture's file stays until the next one, or until Studio closes: a helper that was stopped meanwhile reads it again.
+const smart = makeSmart(path.join(ROOT, 'tools', 'smartselect.py'), forgePy); let smartPic = '';
 async function smartSelect(req) {
   const { image, x, y } = JSON.parse(await readCapped(req, SHEET_MAX * 1.4, 'The picture is too big: 40 MB at most'));
-  if (image !== undefined) return withPic(image, f => smart.ask({ op: 'image', path: f }));
+  if (image !== undefined) {
+    const old = smartPic; smartPic = picFile(image);
+    try { return await smart.ask({ op: 'image', path: smartPic }); } finally { if (old) rmTree(path.dirname(old)); }
+  }
   if (![x, y].every(Number.isFinite)) throw Object.assign(new Error('Click on the picture'), { code: 400 });
   return smart.ask({ op: 'point', x, y });
 }
@@ -929,7 +931,7 @@ async function filmRoute(what, req, id) {
     return {};
   }
   if (what !== 'end') no('not found', 404);
-  const f = filmOf(id), { b, src, priv } = f; clearTimeout(f.timer); f.seen = Infinity; // finishing a long one takes a while: it is not abandoned
+  const f = filmOf(id), { b, src, priv } = f; clearTimeout(f.timer); f.seen = Date.now() + 6e5; // finishing a long one takes a while: it is not abandoned
   try {
     f.pipe.end(); await f.over;
     const o = await probeClip(f.out); if (!o.frames) no('The clip came out empty: try again', 500);

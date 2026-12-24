@@ -649,6 +649,7 @@ function setForge(up, why = 'off') {
   $('#forgeBanner').hidden = up || bannerHid === text || forgeInfo.state === 'off'; $('#forgeBannerText').textContent = text; $('#bannerLog').hidden = !log; $('#bannerFix').hidden = up || forgeInfo.state !== 'crashed' || forgeInfo.why !== 'settings'; // ✕ hides it until Forge's state says something new; "off" is the pill's job
   $('#styles').dataset.empty = listed ? STYLES_EMPTY : 'Waiting for Forge…';
   syncDock(); window.PromptTools?.drawChips(); // LoRA chips mark "not installed" only while Forge's list is there
+  if (typeof loadExtState === 'function') loadExtState(); // extensions.js: what a panel's extension still needs changes with Forge's state
   if (up && !was) pump(); // jobs that waited for Forge start now
   if ($('#welcomeDlg').open) { drawWelcome(); if (up && !was) drawForgeDir('w'); } // the guide waits for Forge where it needs it
 }

@@ -67,7 +67,7 @@ function setup() {
       const state = x.present
         ? (disabled ? `<label title="${off ? 'Off: Forge skips it. Switch on, then restart Forge' : 'On. Switch off to make Forge skip it after a restart (the folder stays)'}"><span class="state">${off ? 'Off' : 'On'}</span><input type="checkbox" class="switch" data-toggle="${i}"${off ? '' : ' checked'}></label>` : `<span class="tag">Installed</span>`)
         : `<button class="primary sm" data-install="${i}"${S.busy ? ' disabled' : ''}>${busy ? 'Installing…' : 'Install'}</button>`;
-      const note = off ? '' : x.wait ? 'Restart Forge to load it.' : x.why ? `Forge had a problem loading it. ${esc(x.why)}${twin(x) ? ` Install the version for Forge Neo instead: ${esc(twin(x).name)}` : ''}` : x.other ? `Its folder holds another version now: ${esc(x.other)}` : '';
+      const note = off ? '' : x.wait ? 'Restart Forge to load it.' : x.why ? `${esc(x.why)}${twin(x) ? ` Install the version for Forge Neo instead: ${esc(twin(x).name)}` : ''}` : x.other ? `Its folder holds another version now: ${esc(x.other)}` : '';
       return `<article class="excard${x.present ? ' in' : ''}">` +
         `<div class="exhead"><b>${esc(x.name)}</b><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="Open on GitHub" aria-label="Open ${esc(x.name)} on GitHub">${icon('link')}</a></div>` +
         `<div class="exdesc" title="${esc(x.description)}">${esc(x.description)}</div>` +

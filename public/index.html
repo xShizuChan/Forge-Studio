@@ -607,12 +607,11 @@
       <details class="sec" data-sec="layerdiffuse" data-title="LayerDiffuse (experimental)" data-shut>
         <summary><h2>LayerDiffuse</h2><span class="tag">experimental</span><span class="sum"></span><input type="checkbox" class="switch" data-k="ld" aria-label="LayerDiffuse on or off"></summary>
         <div class="secbody">
-          <p class="hint">Makes a picture with a see-through background (PNG). SD 1.5 and SDXL / Illustrious / NoobAI only. The first use downloads its model from Hugging Face.</p>
+          <p class="hint">Makes a picture with a see-through background (PNG). SDXL / Illustrious / NoobAI only. The first use downloads its model from Hugging Face: about 1 GB, or 4 GB for Conv Injection.</p>
           <label class="lbl" for="ldMethod">Method</label>
           <select data-k="ldMethod" id="ldMethod">
             <option>(SDXL) Only Generate Transparent Image (Attention Injection)</option>
             <option>(SDXL) Only Generate Transparent Image (Conv Injection)</option>
-            <option>(SD1.5) Only Generate Transparent Image (Attention Injection)</option>
           </select>
           <div class="two">
             <label><span class="lbl">Weight</span><input type="number" data-k="ldWeight" value="1" min="0" max="2" step="0.05"></label>

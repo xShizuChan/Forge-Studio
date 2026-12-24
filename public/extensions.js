@@ -7,12 +7,14 @@
 
 // ---------- which scripts this Forge has (GET /sdapi/v1/script-info; names are lower-case titles) ----------
 let scriptInfo = null, xl = {}; // xl: Forge's lists, for X/Y/Z "All" buttons
+let extState = null; // GET /studio/extensions: { dir, busy, list: { id: { name, repo, folder, about, warn, keep, present, other, off, wait, why, again, old } } }
 const SCRIPT = { ad: 'adetailer', cn: 'controlnet', dp: 'dynamic prompts', noo: 'never oom integrated', sp: 'spectrum integrated',
   ld: 'layerdiffuse', xyz: 'x/y/z plot', matrix: 'prompt matrix', file: 'prompts from file or textbox', soft: 'soft inpainting',
   dd: 'detail daemon', fc: 'forge couple' };
 // The script's name in this Forge (Dynamic Prompts' carries its version), or null if it isn't installed.
 // Forge lists txt2img and img2img scripts separately; Image → Image and Inpaint use the img2img ones.
 function scriptName(id) {
+  if (id === 'ld' && (extState?.list.layerdiffuse.old || extState?.list.layerdiffuse.wait)) return null; // Forge has the copy whose pictures all fail
   if (!scriptInfo) return id === 'dp' ? 'dynamic prompts v2.17.1' : SCRIPT[id]; // Forge not asked yet
   return scriptInfo.find(s => !!s.is_img2img === (mode !== 'txt2img') && s.name.startsWith(SCRIPT[id]))?.name ?? null;
 }
@@ -276,20 +278,23 @@ function extModeChanged() {
 }
 
 // ---------- an extension this Forge lacks: install it (server.mjs → extinstall.mjs), or what else it needs ----------
-let extState = null; // GET /studio/extensions: { dir, busy, list: { id: { name, repo, folder, about, warn, keep, present, other, off, wait, why } } }
-const loadExtState = () => api('/studio/extensions').then(s => { extState = s; drawMissing(); }).catch(() => {});
+const loadExtState = () => api('/studio/extensions').then(s => { extState = s; extModeChanged(); }).catch(() => {}); // also each time Forge goes, starts or comes back (app.js setForge)
+const forgeOff = () => ['off', 'crashed', 'needs-setup'].includes(forgeInfo.state), forgeBoot = () => ['starting', 'stopping'].includes(forgeInfo.state);
 // What stands between Forge and this extension: [words, its button]; no words: it is not installed. Only asked where Forge lacks it.
 function extNeed(id) {
   const x = extState?.list[id]; if (!x) return ['', ''];
   const n = esc(x.name), btn = (cls, words, kind = 'primary') => `<button class="${kind} sm ${cls}" type="button" data-ext="${id}"${extState.busy ? ' disabled' : ''}>${words}</button>`;
-  const own = forgeInfo.state === 'external' ? ' (close its own window and start it again)' : ''; // Studio can't restart a Forge it did not start
-  const again = kind => btn('extInstall', x.other ? 'Install the right one' : 'Install again', kind), restart = kind => own ? '' : btn('extRestart', 'Restart Forge', kind);
+  const own = forgeInfo.state === 'external' ? ' (close its own window and start it again)' : '', go = forgeOff() ? 'Start' : 'Restart'; // Studio can't restart a Forge it did not start
+  const again = kind => btn('extInstall', x.other ? 'Install the right one' : 'Install again', kind), restart = kind => own ? '' : btn('extRestart', `${go} Forge`, kind);
   if (extState.busy === id || !x.present) return ['', btn('extInstall', extState.busy === id ? 'Installing…' : `Install ${n}`)];
-  if (x.off) return [`${n} is switched off in Forge.`, btn('extOn', 'Switch it on')];
-  if (x.wait) return [`${n} is installed. Restart Forge${own} to load it.`, restart()];
-  if (/list index out of range/.test(x.why) && !lists.models?.length) return [`${n} is installed, but Forge could not load it yet: Forge has no checkpoint. Add one, then restart Forge${own}.`, restart()]; // ADetailer stops on that
-  if (x.why) return [`${x.other ? `Forge has another version of ${n} (${esc(x.other)}), not the one made for Forge Neo, and` : `${n} is installed, but Forge`} could not load it. ${esc(x.why)}`, again()];
-  return x.other ? [`Forge has another version of ${n} (${esc(x.other)}), not the one made for Forge Neo.`, again() + restart('ghost')] : [`${n} is installed, but Forge has not loaded it. Restart Forge${own}.`, restart() + again('ghost')];
+  if (x.off) return [x.off === 'all' ? esc(x.why) : `${n} is switched off in Forge.`, forgeBoot() ? '' : btn('extOn', x.off === 'all' ? 'Switch them on' : 'Switch it on')];
+  if (forgeBoot()) return [`${n} is installed.` + (forgeInfo.state === 'stopping' ? '' : x.wait ? ' Forge is starting: restart it once more when it is ready.' : ' Forge is starting and loads it now. The first time can take a few minutes.'), '']; // a restart now would cut its installer short
+  if (x.wait) return [`${n} is installed. ${go} Forge${own} to load it.`, restart()];
+  if (x.old) return [`This copy of ${n} doesn’t work in Forge Neo: every picture with it ends in an error. Installing it again repairs that.`, again()];
+  if (/list index out of range/.test(x.why) && !lists.models?.length) return [`${n} is installed, but Forge could not load it yet: Forge has no checkpoint. Add one, then ${go.toLowerCase()} Forge${own}.`, restart()]; // ADetailer stops on that
+  const what = x.other ? `Forge has another version of ${n} (${esc(x.other)}), not the one made for Forge Neo.` : `${n} is installed.`;
+  if (x.why) return [`${what} ${esc(x.why)}`, x.other || x.again ? again() : restart()];
+  return x.other ? [what, again() + restart('ghost')] : [`${n} is installed, but Forge has not loaded it. ${go} Forge${own}.`, restart() + again('ghost')];
 }
 // The note at the top of a missing panel, and every other place that offers an extension (.extneed; data-say: its words while it is not installed, data-done: once it works).
 function drawMissing() {
@@ -310,11 +315,11 @@ function drawMissing() {
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('.extInstall, .extRestart, .extOn'), id = b?.dataset.ext, x = id && extState?.list[id]; if (!x) return;
-  if (b.classList.contains('extRestart')) return extRestart(x.name);
+  if (b.classList.contains('extRestart')) return forgeOff() ? forgeStart() : extRestart(x.name);
   if (b.classList.contains('extOn')) return extOn(x);
   const pack = id === 'rembg', again = !pack && !!x.present; // Rembg: a package for Forge's Python, not an extension
   if (!await ask(`${x.name} ${x.about}.\n\n` + (pack ? 'It is downloaded from pypi.org into Forge’s own Python, and works right away: Forge does not have to restart.'
-    : `It is downloaded from github.com/${x.repo} into\n${extState.dir}\\${x.folder}\n\n` +
+    : `It is downloaded from github.com/${x.repo} into\n${extState.dir}\\${x.present || x.folder}\n\n` +
       (again ? `What is there now moves to the folder extensions-old, beside extensions${x.keep ? ` (your ${x.keep} are copied into the new one)` : ''}. Delete it whenever you like.\n\n` : '') +
       `Forge must restart afterward to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.${x.warn ? `\n\n${x.warn}` : ''}`),
     { title: `Install ${x.name}${again ? ' again' : ''}?`, ok: 'Install' })) return;
@@ -325,14 +330,15 @@ document.addEventListener('click', async e => {
   toast(`${x.name} is installed${pack ? ': Remove background works now' : ''}`);
   if (!pack) extRestart(x.name);
 });
-async function extOn(x) { // Forge's own "Disable these extensions" setting, as the switch in the Extensions tab
+async function extOn(x) { // Forge's own "Disable these extensions" setting, as the switch in the Extensions tab, or the one that skips them all
   try {
     const o = await api('/sdapi/v1/options');
-    await api('/sdapi/v1/options', { method: 'POST', body: { disabled_extensions: (o.disabled_extensions || []).filter(n => n.toLowerCase() !== x.present.toLowerCase()) } });
+    await api('/sdapi/v1/options', { method: 'POST', body: { disabled_extensions: (o.disabled_extensions || []).filter(n => n.toLowerCase() !== x.present.toLowerCase()), ...(x.off === 'all' && { disable_all_extensions: 'none' }) } });
   } catch (e) { return toast(`Could not switch on ${x.name}: ${e.message}`, 'bad'); }
   await loadExtState(); extRestart(x.name);
 }
 async function extRestart(name) {
+  if (forgeBoot()) return toast(`Forge is starting. Restart it when it is ready, to load ${name}`);
   if (!forgeInfo.managed) return toast(['ready', 'external'].includes(forgeInfo.state) ? `Restart Forge to load ${name}: close Forge's own window and start it again` : `${name} loads when Forge starts`);
   if (!await ask(`Restart Forge now to load ${name}? Its first start with it can take a few minutes while it installs what it needs.`, { title: 'Restart Forge?', ok: 'Restart' })) return;
   if (await askFirst('Restart', f => forgeOp('restart', undefined, f))) toast('Restarting Forge…');

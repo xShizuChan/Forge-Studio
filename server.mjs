@@ -23,7 +23,7 @@ import { pngChunks } from './public/pnginfo.js';
 import { markBox, stampSpec } from './public/mark.js';
 import { loadTags, searchTags, tagQuery } from './tags.mjs';
 import { makeForge, extraProblem, pageOpen, closeDue, forgePython, parseUserBat } from './forge-proc.mjs';
-import { installState, installExtension, installFromIndex, extensionIndex } from './extinstall.mjs';
+import { installState, installExtension, installFromIndex, extensionIndex, hasRembg } from './extinstall.mjs';
 import { makeSmart } from './smartselect.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -46,7 +46,7 @@ const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
 const SMI = process.env.NVIDIA_SMI || 'nvidia-smi'; // the graphics card meter in the header reads its numbers from NVIDIA's own program
-export const VERSION = '2.2.2';
+export const VERSION = '2.2.3';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
 // Forge's folder (read: models, tags, wildcards; written: CivitAI downloads into its model folders, and a model file renamed in Settings → Models). The FORGE_DIR environment
@@ -326,7 +326,7 @@ async function cutoutAny(req) {
 const CUT_PIC = path.join(os.tmpdir(), 'forge-studio-cut.png');
 async function rembg(file, model, where) {
   try { return await smart.ask({ op: 'remove', path: file, model }); }
-  catch (e) { throw /ModuleNotFoundError|No module named/.test(e.message) ? Object.assign(new Error(`This Forge has no background remover: install Rembg${where}`), { code: 424 }) : e; }
+  catch (e) { throw /No module named/.test(e.message) && !hasRembg(forgePy().py) ? Object.assign(new Error(`This Forge has no background remover: install Rembg${where}`), { code: 424 }) : e; }
 }
 // Forge's Python (by webui-user.bat's settings): { py: '' when not found, cwd: Forge's folder }
 function forgePy() {

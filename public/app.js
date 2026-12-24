@@ -325,7 +325,9 @@ const clampHints = () => { for (const p of $$('p.hint:not([id]):not([data-c]), .
   }
   p.classList.add('clamp'); p.replaceChildren(h1, ' ', h2, Object.assign(document.createElement('button'), { type: 'button', className: 'hintMore', textContent: 'Details' }));
   p.lastChild.setAttribute('aria-expanded', 'false');
-} };
+}
+// a switch row belongs to its switch: without this, to its first button (Details, Play it), and a click on its text missed the switch
+for (const row of $$('label.switchrow:not([for])')) { const sw = row.querySelector('input'); if (sw?.id) row.htmlFor = sw.id; } };
 let clampDue = false;
 new MutationObserver(() => { if (!clampDue) { clampDue = true; requestAnimationFrame(() => { clampDue = false; clampHints(); }); } }).observe(document.body, { childList: true, subtree: true });
 clampHints();
@@ -2732,39 +2734,41 @@ function firstPicture() {
 }
 $('#sWelcome').onclick = openWelcome;
 
-// ---------- About and updates (server.mjs updateState): the version, and GitHub's newest release when Studio has a repository set ----------
+// ---------- About and updates (server.mjs updateState): the version, and GitHub's newest release when Studio has a repository set. Forge's are below ----------
 let upd = { current: '' };
+const UPD_OFF = 'Not checked: “Check for updates” is off.', checkedAt = t => ` Checked ${new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`;
+const updReady = () => !!upd.installed && upd.installed !== upd.current; // updated, but the old version still runs
 async function checkUpdates(op) { // op 'check': now, with the reason when it fails (the daily check at start fails silently)
   try { upd = await api('/studio/update', op ? { method: 'POST', body: { op } } : {}); }
-  catch (e) { if (op) { $('#sUpdState').textContent = 'Could not check: ' + e.message; toast('Could not check for updates: ' + e.message, 'bad'); } return; }
-  drawUpdates();
-  if (op) toast(upd.newer ? `Update available: ${upd.latest.tag}` : 'Studio is up to date');
+  catch (e) { if (op) $('#sUpdState').textContent = 'Could not check: ' + e.message; return false; }
+  drawUpdates(); return true;
 }
 function drawUpdates() {
-  const l = upd.latest;
+  const l = upd.latest, ready = updReady();
   $('#sVersion').textContent = upd.current;
   $('#sUpd').hidden = !upd.repo;
   $('#sUpdates').checked = D.settings.updates !== false;
   $('#sUpdCheck').disabled = !upd.enabled; $('#sUpdShow').hidden = !(upd.enabled && l);
-  $('#sUpdState').textContent = !upd.enabled ? 'Off: Studio does not ask GitHub.' : !l ? 'Not checked yet.'
-    : `${upd.newer ? `Update available: ${l.tag}.` : `Up to date (newest release: ${l.tag}).`} Checked ${new Date(upd.checked).toLocaleString()}.`;
-  $('#stabs [data-tab="about"]').classList.toggle('upd', !!(upd.enabled && upd.newer)); // stays while an update exists, dismissed or not
+  $('#sUpdPull').hidden = !(ready || upd.enabled && upd.newer && upd.canPull); $('#sUpdPull').textContent = ready ? 'Restart Studio' : 'Update Studio';
+  $('#sUpdState').textContent = ready ? `Version ${upd.installed} is installed. Restart Studio to use it.` : !upd.repo ? '' : !upd.enabled ? UPD_OFF : !l ? 'Not checked yet.'
+    : (upd.newer ? `Update available: ${l.tag}.` : 'Up to date.') + checkedAt(upd.checked);
   drawBar();
 }
-// The banner: Studio's own update wins, else Forge's. ✕ / Later: not again for that version (Forge: that upstream commit).
+// The banner: Studio's own update wins, else Forge's. ✕ / Later: not again for that version (Forge: that upstream commit). The tab's dot stays while anything waits.
 let bar = '';
 function drawBar() {
   const l = upd.latest, studio = !!(upd.enabled && upd.newer && store.get('updateSeen') !== l.tag);
   bar = studio ? 'studio' : fupd.behind && store.get('forgeUpdateSeen') !== fupd.hash ? 'forge' : '';
   $('#updNote').hidden = !bar; $('#updNote').dataset.tint = bar === 'forge' ? 'forge' : 'about';
-  $('#updNoteText').textContent = studio ? `Update available: ${l.tag}` : bar ? 'Forge update available' : '';
+  $('#updNoteText').textContent = studio ? `Studio update available: ${l.tag}` : bar ? 'Forge update available' : '';
   $('#updGo').hidden = studio && !upd.canPull; // a git copy with changes of its own: the notes say what to do
   $('#settingsBtn').classList.toggle('upd', !!bar); // the gear wears a dot
+  $('#stabs [data-tab="about"]').classList.toggle('upd', !!(updReady() || upd.enabled && upd.newer || fupd.behind));
 }
 async function openUpdate() {
   const l = upd.latest; if (!l) return;
   const pull = !!(upd.newer && upd.canPull);
-  $('#updTitle').textContent = upd.newer ? `Update available: ${l.tag}` : `Newest release: ${l.tag}`;
+  $('#updTitle').textContent = upd.newer ? `Studio update available: ${l.tag}` : `Newest Studio release: ${l.tag}`;
   $('#updWhat').textContent = [l.name !== l.tag && l.name, l.published && new Date(l.published).toLocaleDateString(), `You have ${upd.current}`].filter(Boolean).join(' · ');
   $('#updNotes').textContent = l.notes.replace(/\*\*|__|`/g, '').trim() || 'No release notes.'; // plain text, never HTML (GitHub's **bold** and `code` marks dropped)
   $('#updPull').hidden = !pull; $('#updLink').hidden = pull;
@@ -2782,19 +2786,29 @@ async function updateStudio() { // the banner's Update, or Update now in the not
     const r = await api('/studio/update', { method: 'POST', body: { op: 'pull' } });
     const lines = r.output.split('\n').map(x => x.trim()).filter(Boolean); // git's own reason: its fatal / error line, else its first line
     if (!r.ok) throw new Error(lines.find(x => /^(fatal|error):/.test(x)) || lines[0] || 'git pull did not work');
-    store.set('updateSeen', l.tag); drawUpdates();
-    $('#sUpdState').textContent = 'Updated. Restart Studio to finish.';
-    if (forgeInfo.restartable) { if (await ask('Updated. Restart Studio now to finish?', { title: 'Updated', ok: 'Restart now' })) restartStudio(true); }
-    else await ask('Updated. Close Studio and start it again to finish.', { title: 'Updated', ok: 'OK' });
+    store.set('updateSeen', l.tag); await checkUpdates(); // now the new version is in Studio's folder: the line says to restart
+    finishUpdate();
   } catch (e) { $('#sUpdState').textContent = 'The update did not work: ' + e.message; toast('The update did not work: ' + e.message, 'bad'); }
   finally { updating = false; }
 }
+async function finishUpdate() { // the restart that starts the new version, at once or later (the button in Settings)
+  const n = unsaved().length, lose = n ? ` ${n === 1 ? 'Your unsaved picture is' : `Your ${n} unsaved pictures are`} deleted then: save ${n === 1 ? 'it' : 'them'} first to keep ${n === 1 ? 'it' : 'them'}.` : '';
+  if (!forgeInfo.restartable) return ask('Updated. Close Studio and start it again to finish.' + lose, { title: 'Updated', ok: 'OK' });
+  if (await ask('Updated. Restart Studio now to finish? Forge restarts with it.' + lose, { title: 'Updated', ok: 'Restart now' })) restartStudio(true);
+}
 $('#updLink').onclick = () => { window.open(upd.latest.url, '_blank', 'noopener,noreferrer'); $('#updDlg').close(); };
 $('#sUpdShow').onclick = openUpdate;
+$('#sUpdPull').onclick = () => updReady() ? finishUpdate() : updateStudio();
 $('#updOpen').onclick = () => bar === 'forge' ? showForgeLog() : openUpdate(); // what changed, with Update now in it
 $('#updGo').onclick = () => bar === 'forge' ? updateForge() : updateStudio();
 $('#updClose').onclick = () => { if (bar === 'forge') store.set('forgeUpdateSeen', fupd.hash); else store.set('updateSeen', upd.latest.tag); drawBar(); };
-$('#sUpdCheck').onclick = () => checkUpdates('check');
+$('#sUpdCheck').onclick = async () => { // Studio and Forge together; each line says how its own check went
+  $('#sUpdState').textContent = $('#sFupdState').textContent = 'Checking…';
+  const ok = await Promise.all([checkUpdates('check'), checkForgeUpdates('check')]), news = [upd.newer && 'Studio', fupd.behind && 'Forge'].filter(Boolean);
+  if (ok.includes(false)) toast('Could not check everything', 'bad');
+  else toast(news.length ? `Update available for ${news.join(' and ')}` : updReady() ? 'Restart Studio to finish its update' : fupd.git ? 'Studio and Forge are up to date' : 'Studio is up to date');
+};
+$('#sForgeUpd').onclick = () => openSetting('#settings [data-sec="s-about"]');
 $('#sUpdates').onchange = async e => {
   D.settings = { ...D.settings, updates: e.target.checked };
   try { if (await persist('settings')) await Promise.all([checkUpdates(), checkForgeUpdates()]); } catch (err) { toast('Could not save: ' + err.message, 'bad'); }
@@ -2803,20 +2817,17 @@ $('#sUpdates').onchange = async e => {
 let fupd = {};
 async function checkForgeUpdates(op) { // as checkUpdates: op 'check' says why it failed
   try { fupd = await api('/studio/forge-update', op ? { method: 'POST', body: { op } } : {}); }
-  catch (e) { if (op) { $('#sFupdState').textContent = 'Could not check: ' + e.message; toast('Could not check Forge: ' + e.message, 'bad'); } return; }
-  drawForgeUpdates();
-  if (op && fupd.git) toast(fupd.behind ? 'Forge update available' : 'Forge is up to date'); // otherwise the state line says why
+  catch (e) { if (op) $('#sFupdState').textContent = 'Could not check: ' + e.message; return false; }
+  drawForgeUpdates(); return true;
 }
 function drawForgeUpdates() {
   const f = fupd, n = f.behind || 0;
-  $('#sFupdState').textContent = f.enabled === undefined ? '' : !f.enabled ? 'Off: turn on “Check for updates” in Settings → About.' : f.noGit ? 'Git is not installed, so Studio can’t update Forge.'
+  $('#sFupdState').textContent = f.enabled === undefined ? '' : !f.enabled ? UPD_OFF : f.noGit ? 'Git is not installed, so Studio can’t update Forge.'
     : f.owner ? 'Forge’s folder belongs to another Windows user, so git won’t work in it. To allow it, run this once in a command window, then press Check now:'
     : !f.git ? 'Forge is not a git copy: update it the way you installed it.' : !f.checked ? 'Not checked yet.'
-    : `${!f.upstream ? 'Forge’s branch has no GitHub branch to compare with.' : n ? `${n} update${n > 1 ? 's' : ''} available.` : 'Forge is up to date.'} Checked ${new Date(f.checked).toLocaleString()}.`;
-  $('#sFupdCheck').disabled = !(f.enabled && (f.git || f.owner));
+    : (!f.upstream ? 'Forge’s branch has no GitHub branch to compare with.' : n ? `${n} update${n > 1 ? 's' : ''} available.` : 'Up to date.') + checkedAt(f.checked);
   $('#sFupdCmd').hidden = !f.owner; $('#sFupdCmd').textContent = f.owner ? `git config --global --add safe.directory "${f.dir}"` : ''; // the user runs it, never Studio
   $('#sFupdShow').hidden = $('#sFupdPull').hidden = !n;
-  $('#stabs [data-tab="forge"]').classList.toggle('upd', !!n);
   drawBar();
 }
 async function showForgeLog() { // the commit list as plain text in the notes dialog; Update now = Update Forge
@@ -2839,7 +2850,6 @@ async function updateForge() {
   } catch (e) { $('#sFupdState').textContent = 'The update did not work: ' + e.message; toast('The update did not work: ' + e.message, 'bad'); }
   finally { $('#sFupdPull').disabled = false; }
 }
-$('#sFupdCheck').onclick = () => checkForgeUpdates('check');
 $('#sFupdShow').onclick = showForgeLog;
 $('#sFupdPull').onclick = updateForge;
 

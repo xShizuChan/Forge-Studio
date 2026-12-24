@@ -40,7 +40,7 @@ function setup() {
       ['Start Forge', 'Forge', () => { const b = $('#forgePower'); if (b.disabled) toast('Forge is busy: try again in a moment'); else if (b.dataset.act === 'stop') toast('Forge is already running'); else b.click(); }],
       ['Stop Forge', 'Forge', () => { const b = $('#forgePower'); if (b.disabled) toast('Forge is busy: try again in a moment'); else if (b.dataset.act !== 'stop') toast('Forge is not running'); else b.click(); }],
       ['Restart Forge', 'Loads new extensions and settings', press('#hdrRestart', 'Forge is not running, or Studio did not start it')],
-      ['Check for updates', 'Studio and Forge', () => { openSetting('#sUpdCheck'); $('#sUpdCheck').click(); }],
+      ['Check for updates (Studio and Forge)', 'Settings → About & updates', () => { openSetting('#settings [data-sec="s-about"]'); $('#sUpdCheck').click(); }],
       ['Back up now', 'Settings → Backups', () => { openSetting('#sBackupNow'); landed('#sBackupNow', 'Back up now'); }],
       ['Keyboard shortcuts', 'All the keys', () => $('#helpDlg').showModal()],
     ];

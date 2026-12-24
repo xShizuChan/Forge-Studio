@@ -991,7 +991,7 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   for (const id of ('settings updNote updNoteText updOpen updClose stabs sAutoSave sFolder sName sReplace sExample sSave sOpen sIncog sIncogForge sIncogPurge sStartup shareExport shareImport shareFile sTags ' +
     'sBg sBgKind sBgColor sBgDrop sBgFit sBgReset sChimeTest sChime sNotify sCivKey sCivSave sCivClear sCivState sForge sForgeRun sForgeWhy sForgeStart sForgeRestart sForgeStop sForgePage ' +
     'sForgeAuto sForgeWebui sOnClose sQuit sOpenAs sForgeExtra sForgeExtraSet sForgeArgs sForgeReveal sForgeLog sShortcut sFound sFoundDir sFoundUse sForgeDir sForgeSet sForgeState ' +
-    'sModelScan sModelsSeg sModelsTodo sModelSearch sModelList sVersion sUpd sUpdates sUpdState sUpdCheck sUpdShow sWelcome sBackups sBackupNow sBackupOpen sCivUpd sCivUpdState sCivUpdCheck gpuMeter gpuLine lbWall lbShare shareDlg shPrompt shNote shMark shGo expDlg expFolder expMark exPing exMark sDiscUrl sDiscSave sDiscClear sDiscState sMarkSave sMarkRemove sMarkExport sMarkPrev sMarkAt').split(' ')) assert.ok(ids.includes(id), `#${id} is gone`);
+    'sModelScan sModelsSeg sModelsTodo sModelSearch sModelList sVersion sUpd sUpdates sUpdState sUpdCheck sUpdShow sUpdPull sFupdState sFupdCmd sFupdShow sFupdPull sForgeUpd sWelcome sBackups sBackupNow sBackupOpen sCivUpd sCivUpdState sCivUpdCheck gpuMeter gpuLine lbWall lbShare shareDlg shPrompt shNote shMark shGo expDlg expFolder expMark exPing exMark sDiscUrl sDiscSave sDiscClear sDiscState sMarkSave sMarkRemove sMarkExport sMarkPrev sMarkAt').split(' ')) assert.ok(ids.includes(id), `#${id} is gone`);
   const tabs = [...html.matchAll(/<button data-tab="([\w-]+)"/g)].map(m => m[1]), panels = [...html.matchAll(/class="stab" data-tab="([\w-]+)"/g)].map(m => m[1]);
   assert.ok(tabs.length > 1); assert.deepEqual(tabs, panels);
   const secs = [...html.matchAll(/<(?:details|div)[^>]* data-sec="([^"]+)"/g)].map(m => m[1]).filter(s => s !== 'uniqueId'); // uniqueId: the how-to comment
@@ -2462,4 +2462,39 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     assert.equal(asked.at(-1)[1].options.num_predict, 400, 'the other tasks keep 400');
   } finally { globalThis.fetch = realFetch; fs.rmSync(tmp, { recursive: true, force: true }); }
   console.log('batch 10 ok');
+}
+
+// A Studio of its own for a test: a copy in a temp folder on a free port, without Forge. end() closes it and removes the folder
+async function ownStudio(settings, env) {
+  const { spawn } = await import('node:child_process'), net = await import('node:net'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-route-')), port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  for (const [d, kind] of [['.', /\.mjs$|^default-data\.json$/], ['public', /\.(m?js|json)$/]]) { fs.mkdirSync(path.join(root, d), { recursive: true }); for (const f of fs.readdirSync(path.join(import.meta.dirname, d))) if (kind.test(f)) fs.copyFileSync(path.join(import.meta.dirname, d, f), path.join(root, d, f)); }
+  fs.writeFileSync(path.join(root, 'studio-data.json'), JSON.stringify({ settings: { saveFolder: path.join(root, 'saved'), autoSave: false, ...settings } }));
+  const p = spawn(process.execPath, ['server.mjs'], { cwd: root, windowsHide: true, stdio: 'ignore', env: { ...process.env, PORT: port, STUDIO_NO_BROWSER: '1', STUDIO_FORGE_AUTOSTART: '0', STUDIO_UPDATE_REPO: 'off', FORGE_URL: 'http://127.0.0.1:9', FORGE_DIR: path.join(root, 'forge'), ...env } }), gone = new Promise(ok => p.on('close', ok));
+  const end = async () => { p.kill(); await gone; fs.rmSync(root, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); };
+  for (let i = 0; ; i++) try { await fetch(`http://127.0.0.1:${port}/`); break; } catch (e) { if (i > 100) { await end(); throw e; } await new Promise(ok => setTimeout(ok, 100)); }
+  return { root, port, gone, end };
+}
+{ // Updates: the version in Studio's folder counts, not the running one; a Forge updated outside Studio isn't behind anymore. Both answers are from today, so nobody asks GitHub
+  const { spawnSync } = await import('node:child_process'), git = (cwd, ...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...a], { cwd, windowsHide: true, encoding: 'utf8' });
+  if (!git('.', '--version').error) {
+    const top = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-git-')), hub = path.join(top, 'hub'), dir = path.join(top, 'forge'), at = new Date().toISOString(), commit = m => git(hub, 'commit', '-q', '--allow-empty', '-m', m);
+    fs.mkdirSync(hub); git(hub, 'init', '-q', '-b', 'main'); commit('one'); git(top, 'clone', '-q', 'hub', 'forge'); commit('two'); git(dir, 'fetch', '-q');
+    const { root, port, end } = await ownStudio({ updateCheck: { at, repo: 'a/b', tag: 'v99.0.0' }, forgeUpdateCheck: { at, dir, branch: 'main', upstream: 'x', behind: 1, log: '' } }, { STUDIO_UPDATE_REPO: 'a/b', FORGE_DIR: dir });
+    const ask = async what => (await fetch(`http://127.0.0.1:${port}/studio/${what}`)).json(), own = path.join(root, 'server.mjs');
+    try {
+      let u = await ask('update'); assert.deepEqual([u.newer, u.installed === u.current], [true, true], 'an update waits');
+      fs.writeFileSync(own, fs.readFileSync(own, 'utf8').replace(`VERSION = '${u.current}'`, "VERSION = '99.0.0'")); u = await ask('update');
+      assert.deepEqual([u.newer, u.installed, u.current !== '99.0.0'], [false, '99.0.0', true], 'updated, not restarted yet');
+      assert.equal((await ask('forge-update')).behind, 1); git(dir, 'merge', '-q', '--ff-only', '@{u}'); assert.equal((await ask('forge-update')).behind, 0, 'updated outside Studio');
+    } finally { await end(); fs.rmSync(top, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); }
+  }
+  console.log('batch 19 ok');
+}
+
+// ---- the page's files ----
+{ // each one reads without a mistake: most run only in a browser, so nothing above opens them
+  const { execFile } = await import('node:child_process'), dir = path.join(import.meta.dirname, 'public'), all = fs.readdirSync(dir).filter(f => f.endsWith('.js')), bad = [];
+  await Promise.all(Array.from({ length: 8 }, async () => { for (let f; f = all.pop();) await new Promise(ok => execFile(process.execPath, ['--check', path.join(dir, f)], e => { if (e) bad.push(`${f}: ${/\w*Error: .*/.exec(e.message)?.[0]}`); ok(); })); }));
+  assert.deepEqual(bad, []);
+  console.log('page files ok');
 }

@@ -344,8 +344,8 @@ main { padding: 18px 20px 28px; }
 p.hint { margin-top: 6px; }
 /* a long hint: its first sentence whole, then Details (app.js clampHints); open, the whole text with Less after it */
 .hint.clamp:not(.open) > .h2 { display: none; }
-.hintMore { flex: none; border: 0; background: none; padding: 0 2px; margin-left: 4px; border-radius: 4px; font-size: 12px; font-weight: 600; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
-.hintMore:hover { background: none; color: var(--text); }
+:is(.hintMore, .linkbtn) { flex: none; border: 0; background: none; padding: 0 2px; margin-left: 4px; border-radius: 4px; font-size: 12px; font-weight: 600; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+:is(.hintMore, .linkbtn):hover { background: none; color: var(--text); }
 .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .row.between { justify-content: space-between; }
 .row.tight { gap: 6px; } /* a group kept together; it still wraps when its column is too narrow */
@@ -1505,7 +1505,10 @@ input.huebar::-moz-range-thumb { width: 16px; height: 16px; background: #fff; bo
 .updbar .mini.primary { background: var(--cta); color: var(--cta-text); margin-left: 2px; }
 .updbar .mini.primary:hover { background: var(--cta); color: var(--cta-text); filter: brightness(1.05); }
 .updnotes { max-height: 40vh; overflow: auto; }
-:is(nav, .stabs) button.upd::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
+.updrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); } /* Settings → About & updates: one program, its state, its buttons */
+.updrow > div { flex: 1 1 260px; min-width: 0; }
+.updrow p.hint { margin-top: 2px; }
+:is(nav, .stabs) button.upd::after { content: ""; display: inline-block; flex: none; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
 #settingsBtn { position: relative; }
 #settingsBtn.upd::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--card); } /* an update waits in Settings → About */
 #generate.pointme { animation: pointme 1s var(--ease) 3; }

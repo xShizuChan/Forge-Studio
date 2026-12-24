@@ -1,5 +1,5 @@
-# Forge Studio: the Background remover's helper. Runs in Forge's own Python (its venv has rembg, onnxruntime, numpy, PIL, from the
-# Rembg extension), started by smartselect.mjs on first use and stopped after 10 idle minutes. Models stay loaded meanwhile, so
+# Forge Studio: the Background remover's helper. Runs in Forge's own Python (its venv has onnxruntime, numpy, PIL, and rembg once
+# extinstall.mjs put it there), started by smartselect.mjs on first use and stopped after 10 idle minutes. Models stay loaded meanwhile, so
 # only the first picture waits for one (Forge's own /rembg loads the model again for every picture). One JSON line in, one out:
 #   {"op": "remove", "path": "...", "model": "birefnet-general"} -> the picture with its background removed: a PNG, base64
 #   {"op": "image", "path": "..."}            -> smart select: reads the picture and works out its "embedding" once (the slow part)

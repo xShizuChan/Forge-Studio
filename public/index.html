@@ -240,7 +240,7 @@
             <button class="ghost sm" id="pvVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
             <button class="ghost sm" id="pvFinish" hidden title="Makes this draft again in full: same seed and settings, with the Hires fix and ADetailer it left out">Finish</button>
             <button class="ghost sm" id="pvUp" hidden title="A bigger copy made by Forge's upscaler. The picture stays the same, only bigger.">Upscale</button><button class="ghost sm" id="pvUpMore" hidden aria-label="Upscale choices" title="Pick the upscaler and how much bigger">▾</button>
-            <button class="ghost sm" id="pvCut" hidden title="Cuts the subject out: a new picture with a see-through background (Forge’s Rembg extension). The picture itself stays as it is.">Remove background</button><button class="ghost sm" id="pvCutMore" hidden aria-label="Background remover choices" title="Pick what the background remover is best at">▾</button>
+            <button class="ghost sm" id="pvCut" hidden title="Cuts the subject out: a new picture with a see-through background (Rembg, in Forge’s Python). The picture itself stays as it is.">Remove background</button><button class="ghost sm" id="pvCutMore" hidden aria-label="Background remover choices" title="Pick what the background remover is best at">▾</button>
             <button class="ghost sm danger" id="pvClearUnsaved" hidden title="Deletes every picture that is not saved yet. They were never saved to your folder, so they are gone for good."></button><button class="ghost sm" id="pvGrid" hidden title="Puts every unsaved picture into one grid picture and saves it. The single pictures stay as they are."></button><button class="ghost sm" id="pvSaveAll" hidden></button>
             <button class="primary sm" id="pvSave" hidden><svg class="i"><use href="#i-save"/></svg>Save</button>
           </span>
@@ -607,12 +607,11 @@
       <details class="sec" data-sec="layerdiffuse" data-title="LayerDiffuse (experimental)" data-shut>
         <summary><h2>LayerDiffuse</h2><span class="tag">experimental</span><span class="sum"></span><input type="checkbox" class="switch" data-k="ld" aria-label="LayerDiffuse on or off"></summary>
         <div class="secbody">
-          <p class="hint">Makes a picture with a see-through background (PNG). SD 1.5 and SDXL / Illustrious / NoobAI only. The first use downloads its model from Hugging Face.</p>
+          <p class="hint">Makes a picture with a see-through background (PNG). SDXL / Illustrious / NoobAI only. The first use downloads its model from Hugging Face: about 1 GB, or 4 GB for Conv Injection.</p>
           <label class="lbl" for="ldMethod">Method</label>
           <select data-k="ldMethod" id="ldMethod">
             <option>(SDXL) Only Generate Transparent Image (Attention Injection)</option>
             <option>(SDXL) Only Generate Transparent Image (Conv Injection)</option>
-            <option>(SD1.5) Only Generate Transparent Image (Attention Injection)</option>
           </select>
           <div class="two">
             <label><span class="lbl">Weight</span><input type="number" data-k="ldWeight" value="1" min="0" max="2" step="0.05"></label>
@@ -699,7 +698,7 @@
         <p class="hint" id="coTip">Tip: a subject that stands out from a plain, clear background comes out cleanest. Busy or same-colored backgrounds may need a little touching up.</p>
         <div id="coSide" hidden>
           <label class="lbl" for="coModel">Best for</label><select id="coModel"></select>
-          <div id="coInstall" hidden><p class="note">This Forge has no background remover. The Rembg extension adds it (you can still erase by hand).</p><button class="primary sm extInstall" type="button" data-ext="rembg">Install Rembg</button></div>
+          <div class="extneed" id="coInstall" data-ext="rembg" data-say="This Forge has no background remover. Rembg adds it (you can still erase by hand)." hidden></div>
           <div class="row"><button class="primary" id="coGo">Remove background</button></div>
           <div class="fieldhead"><span>Fix with a click</span></div>
           <div class="row tight"><button class="ghost sm" data-brush="keep" aria-pressed="false" title="Click a part that was removed by mistake and the whole part comes back (K)">Keep part</button><button class="ghost sm" data-brush="cut" aria-pressed="false" title="Click a leftover piece of background and the whole piece goes (X)">Remove part</button></div>
@@ -986,7 +985,7 @@
         <summary><h2>Search inside pictures</h2></summary>
         <label class="switchrow"><span><b>Look at my pictures so search finds what is in them</b><span class="hint">Uses the WD14 Tagger extension inside Forge. While Forge is idle, Studio asks it what each gallery picture shows and keeps those tags on this PC (picture-index.json in Studio's folder). The first time, Forge downloads the tagger's model (a few hundred MB). Nothing is sent anywhere else.</span></span><input type="checkbox" class="switch" id="sAutoTag"></label>
         <p class="hint" id="sAutoTagState" aria-live="polite"></p>
-        <div class="row" id="sTagInstall" hidden><button class="primary sm extInstall" type="button" data-ext="tagger">Install WD14 Tagger</button></div>
+        <div id="sTagInstall" hidden><div class="extneed" data-ext="tagger"></div></div>
       </details>
       <details class="card narrow sset" data-tint="privacy" data-sec="s-privacy" open>
         <summary><h2>Privacy</h2></summary>
@@ -1436,7 +1435,7 @@
     <p class="hint">Goes first in every text file. Use the word you will type to call the LoRA.</p>
     <label class="switchrow"><span><b>Describe each picture with WD14 tags</b></span><input type="checkbox" class="switch" id="dsTagger"></label>
     <p class="note" id="dsNoTagger" hidden>No tagger: the text files hold the trigger word and each picture's own prompt tags.</p>
-    <div class="row" id="dsInstall" hidden><button class="primary sm extInstall" type="button" data-ext="tagger">Install WD14 Tagger</button></div>
+    <div id="dsInstall" hidden><div class="extneed" data-ext="tagger"></div></div>
     <label class="lbl" for="dsDrop">Leave out these tags</label>
     <input id="dsDrop" type="text" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="pink hair, blue eyes">
     <p class="hint">Things the trigger word should stand for, like the character's hair and eye color: left out, the LoRA learns them as part of the word.</p>
@@ -1892,7 +1891,7 @@
       </div>
       <div class="row">
         <button class="ghost" id="lbVary" hidden title="Four more of this picture with small changes: same prompt and seed, a new variation seed each (Text → Image, your current settings)">4 variations</button>
-        <button class="ghost" id="lbUp" hidden title="A bigger copy made by Forge's upscaler. The picture stays the same, only bigger.">Upscale</button><button class="ghost" id="lbUpMore" hidden aria-label="Upscale choices" title="Pick the upscaler and how much bigger">▾</button><button class="ghost" id="lbCut" hidden title="Cuts the subject out: a new picture with a see-through background (Forge’s Rembg extension). The picture itself stays as it is.">Remove background</button><button class="ghost" id="lbCutMore" hidden aria-label="Background remover choices" title="Pick what the background remover is best at">▾</button>
+        <button class="ghost" id="lbUp" hidden title="A bigger copy made by Forge's upscaler. The picture stays the same, only bigger.">Upscale</button><button class="ghost" id="lbUpMore" hidden aria-label="Upscale choices" title="Pick the upscaler and how much bigger">▾</button><button class="ghost" id="lbCut" hidden title="Cuts the subject out: a new picture with a see-through background (Rembg, in Forge’s Python). The picture itself stays as it is.">Remove background</button><button class="ghost" id="lbCutMore" hidden aria-label="Background remover choices" title="Pick what the background remover is best at">▾</button>
         <button class="ghost" id="lbFinish" hidden title="Makes this draft again in full: same seed and settings, with the Hires fix and ADetailer it left out">Finish</button>
       </div>
       <div class="row">
@@ -1954,7 +1953,7 @@
     <h3>Remove background</h3>
     <label class="lbl" for="cutModel">Best for</label><select id="cutModel"></select>
     <p class="hint">The first time, Forge downloads that model (about 170 MB) unless it already has it.</p>
-    <div id="cutInstall" hidden><p class="note">This Forge has no background remover. The Rembg extension adds it.</p><button class="primary sm extInstall" type="button" data-ext="rembg">Install Rembg</button></div>
+    <div class="extneed" id="cutInstall" data-ext="rembg" data-say="This Forge has no background remover. Rembg adds it." hidden></div>
     <button class="primary" id="cutGo">Remove background</button>
     <button class="ghost sm" id="cutHand" title="Opens the Background remover tab with this picture: remove the background there and touch it up with a brush">Touch up by hand…</button>
   </div>

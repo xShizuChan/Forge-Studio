@@ -670,6 +670,7 @@ function setForge(up, why = 'off') {
   $('#forgeBanner').hidden = up || bannerHid === text || forgeInfo.state === 'off'; $('#forgeBannerText').textContent = text; $('#bannerLog').hidden = !log; $('#bannerFix').hidden = up || forgeInfo.state !== 'crashed' || forgeInfo.why !== 'settings'; // ✕ hides it until Forge's state says something new; "off" is the pill's job
   $('#styles').dataset.empty = listed ? STYLES_EMPTY : 'Waiting for Forge…';
   syncDock(); window.PromptTools?.drawChips(); // LoRA chips mark "not installed" only while Forge's list is there
+  if (typeof loadExtState === 'function') loadExtState(); // extensions.js: what a panel's extension still needs changes with Forge's state
   if (up && !was) pump(); // jobs that waited for Forge start now
   if ($('#welcomeDlg').open) { drawWelcome(); if (up && !was) drawForgeDir('w'); } // the guide waits for Forge where it needs it
 }
@@ -688,7 +689,7 @@ async function watchForge() {
       else if (!forgeUp) {
         if (forgeState !== 'starting') setForge(false, 'starting');
         try { await loadLists(); setForge(true); } catch (e) { $('#forgeStatus').title = explain(e).title; }
-      }
+      } else if (moved) setForge(true); // connected while Forge still said "starting", now "ready": the extension panels go by that
     } catch { if (forgeState !== 'studio') setForge(false, 'studio'); drawPower(); }
     watching = false;
   }
@@ -1598,7 +1599,7 @@ $('#upName').onchange = e => { store.set('upName', e.target.value); drawUp(); };
 $('#upScale').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { store.set('upScale', b.dataset.v); drawUp(); } };
 $('#upGo').onclick = () => { const h = $('#upMenu').pic; $('#upMenu').hidePopover(); if ($('#lightbox').open) $('#lightbox').close(); upscaleJob(h); };
 $('#pvUpMore').onclick = e => openUp(e.currentTarget, shown);
-// Remove background (server.mjs cutout → Forge's Rembg extension): a new see-through PNG; ▾ (cutMenu) picks the model, per browser.
+// Remove background (server.mjs cutout → Rembg in Forge's Python): a new see-through PNG; ▾ (cutMenu) picks the model, per browser.
 // birefnet-general: the cleanest edges on anything, but ~10 s a picture on the processor, and Forge downloads it (about 1 GB) the first time
 const CUT_MODELS = [['birefnet-general', 'Best quality, any picture (slower)'], ['isnet-anime', 'Anime pictures (fast)'], ['u2net_human_seg', 'Photos of people (fast)'], ['isnet-general-use', 'Anything else (fast)'], ['u2net', 'Anything else (older model)']];
 const cutModel = () => { const m = store.get('cutModel'); return CUT_MODELS.some(x => x[0] === m) ? m : 'birefnet-general'; };
@@ -1612,8 +1613,7 @@ async function openCut(btn, h) {
   if (!canUpscale(h)) return;
   const pop = $('#cutMenu'); (btn.closest('dialog') || document.body).append(pop);
   fill($('#cutModel'), CUT_MODELS.map(([v, t]) => [v, t]), cutModel()); pop.pic = h;
-  const x = await api('/studio/extensions').then(s => s.list?.rembg).catch(() => null);
-  $('#cutInstall').hidden = !x || !!x.present;
+  await loadExtState(); // #cutInstall: is Rembg there?
   try { pop.showPopover(); } catch {}
   placePop(pop, btn, true);
 }

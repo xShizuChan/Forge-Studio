@@ -229,10 +229,11 @@ function setup() {
     if (!cur) { out.innerHTML = `<div class="empty what">${icon('list')}<b>What you get</b><span>The prompt, negative prompt, model, sampler, steps, CFG, seed, size, hires fix and ADetailer stored in the picture, with buttons to use them in Create. Pictures from Forge, Studio, A1111 and most from CivitAI carry them.</span></div>`; return; }
     const block = (title, text, id) => `<div class="fieldhead"><span>${title}</span>${text ? `<button class="mini" data-copy="${id}">${icon('copy')}Copy</button>` : ''}</div><p class="block${text ? '' : ' none'}">${esc(text || 'None')}</p>`;
     const tg = cur.tags, tags = !tg ? '' : tg.none
-      ? `<div class="fieldhead"><span>Tags</span></div><p class="note">This Forge can't describe pictures by itself. The WD14 Tagger extension adds that.</p><div class="row"><button class="primary sm extInstall" type="button" data-ext="tagger">Install WD14 Tagger</button></div>`
+      ? '<div class="fieldhead"><span>Tags</span></div><div class="extneed" data-ext="tagger" data-say="This Forge can’t describe pictures by itself. The WD14 Tagger extension adds that." data-done="Forge can describe pictures now: press Describe this picture."></div>'
       : block('Tags', tg.text, 't') + (tg.text ? '<div class="row"><button class="ghost sm" data-tags="use">Use as prompt</button><button class="ghost sm" data-tags="add">Add to prompt</button></div>' : '') +
         '<p class="hint">These are tags: what a tagger sees in the picture. Models that read tags (Illustrious, NoobAI, Pony, Anima) can use them as they are. Flux, Krea and other models that read sentences follow full sentences better: use the tags as a list of what to mention.</p>' +
         (r.empty ? '' : '<p class="hint">This picture still has its own prompt (above). The tags are a second opinion.</p>');
+    if (tg?.none) queueMicrotask(drawMissing); // fills it in (extensions.js)
     const dn = dnaHtml(cur.dna);
     if (r.empty) { out.innerHTML = `<div class="empty">${icon('image')}<b>No settings in this picture</b><span>It has no generation data. Screenshots, edited pictures and many downloads lose it. The picture itself can still go to Image → Image or Inpaint.</span></div>` + tags + dn; out._copy = { t: tg?.text }; return; }
     const { prompt, negative, params: p } = parseInfo(cur.text);
@@ -253,9 +254,9 @@ function setup() {
   // Describe this picture: the WD14 Tagger extension inside Forge lists what it sees (tags scored above 0.35).
   async function describe() {
     const c = cur; if (!c) return;
-    if (!forgeUp) return toast('Start Forge first: the tagger runs inside it', 'bad');
-    const all = lists.taggers;
-    if (!all?.length) { c.tags = { none: true }; return draw(); }
+    if (!forgeUp) return toast(forgeInfo.state === 'starting' ? 'Forge is still starting: try again when it is ready' : 'Start Forge first: the tagger runs inside it', 'bad');
+    const all = lists.taggers?.length ? lists.taggers : lists.taggers = (await api('/tagger/v1/interrogators').catch(() => null))?.models || null; // asked again: it may have come since
+    if (!all?.length) { c.tags = { none: true }; await loadExtState(); if (cur === c) draw(); return; }
     const model = [/wd.*vit.*v3/i, /wd.*v3/i, /wd/i].map(re => all.find(m => re.test(m))).find(Boolean) || all[0];
     const b = $('#piDescribe'); b.disabled = true; b.textContent = 'Describing…';
     if (!store.get('taggerUsed')) toast('The first time, Forge downloads the tagger’s model (a few hundred MB). That can take a few minutes.');

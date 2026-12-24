@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { editNotes, mayReplace, recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
+import { editNotes, mayReplace, recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, dataDir, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES, tidyAlpha } from './public/emote.js';
@@ -39,7 +39,7 @@ import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts
 import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
 import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, isForge, forgePython, killList, withChildren, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
 import zlib from 'node:zlib';
-import { EXTENSIONS, extInfo, presentAs } from './extinstall.mjs';
+import { EXTENSIONS, extInfo, presentAs, loadErrors, installState, installExtension, mend } from './extinstall.mjs';
 import { autoScripts, argKind, autoArgs, slugOf, compat, worksWith } from './public/autoext.js';
 import { pictureStats, brokenLook, shrink } from './public/corrupt.js';
 import { makeCull } from './public/cull.js';
@@ -605,6 +605,7 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(findForgeDirs(['D:\\Apps'], fex, d => dirs[d] || []), ['C:\\sd-webui-forge-classic-neo\\sd-webui-forge-classic-neo', 'D:\\Apps\\webui_forge_cu121\\webui', 'D:\\Apps\\sd-webui-forge-x\\sd-webui-forge-x']);
   assert.deepEqual(findForgeDirs(['D:\\Nope'], () => false, () => []), []);
   for (const m of [[], null, [{ filename: '\\\\srv\\f\\models\\x' }], [{ filename: 'C:\\x.safetensors' }], [{ filename: 5 }]]) assert.equal(forgeDirFrom(m), '');
+  assert.equal(dataDir(JSON.stringify({ error: 'x', body: { controlnet_dir: null, data_dir: 'D:\\AI\\Forge "2"', f: false } })), 'D:\\AI\\Forge "2"'); assert.equal(dataDir('{"data_dir": "D:/F"}'), 'D:/F'); assert.equal(dataDir('Not Found'), '');
 }
 // the launcher (forge-proc.mjs)
 {
@@ -675,15 +676,77 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
     assert.deepEqual(withChildren(null, [10]), [10]);
   }
 }
-{ // extension install: a fixed list of official repositories; nothing from the page becomes a URL or a folder
-  assert.deepEqual(Object.fromEntries(Object.entries(EXTENSIONS).map(([k, v]) => [k, v.repo])), { adetailer: 'Haoming02/ADetailer-Neo', dynprompts: 'adieyal/sd-dynamic-prompts',
+{ // extension install: a fixed list of repositories; nothing from the page becomes a URL or a folder
+  assert.deepEqual(Object.fromEntries(Object.entries(EXTENSIONS).map(([k, v]) => [k, v.repo])), { adetailer: 'Haoming02/ADetailer-Neo', dynprompts: 'abzaloff/sd-dynamic-prompts',
     couple: 'Haoming02/sd-forge-couple', layerdiffuse: 'lllyasviel/sd-forge-layerdiffuse', detaildaemon: 'muerrilla/sd-webui-detail-daemon', rembg: 'AUTOMATIC1111/stable-diffusion-webui-rembg', tagger: 'hirorohi03/stable-diffusion-webui-wd14-tagger' });
   const x = extInfo('detaildaemon');
   assert.equal(x.url, 'https://github.com/muerrilla/sd-webui-detail-daemon.git'); assert.equal(x.zipPath, '/muerrilla/sd-webui-detail-daemon/zip/HEAD'); assert.equal(x.folder, 'sd-webui-detail-daemon');
   for (const bad of ['controlnet', 'toString', '__proto__', '../x', 'https://github.com/evil/x', '', null, undefined, 1, ['adetailer']]) assert.equal(extInfo(bad), null);
-  assert.equal(presentAs(['ADetailer-Neo-main', 'x'], 'ADetailer-Neo'), 'ADetailer-Neo-main');
-  assert.equal(presentAs(['sd-dynamic-prompts'], 'sd-dynamic-prompts'), 'sd-dynamic-prompts');
-  assert.equal(presentAs(['sd-dynamic-promptsX', 'other'], 'sd-dynamic-prompts'), '');
+  // which folder holds it: the clone of its repository under any name, one with its name, GitHub's zip unpacked by hand; never another extension's clone
+  const ad = { repo: 'a/adetailer', folder: 'adetailer' }, from = o => n => o[n] || '';
+  assert.equal(presentAs(['x', 'ADetailer-main'], ad), 'ADetailer-main');
+  assert.equal(presentAs(['adetailer-ultimate'], ad, from({ 'adetailer-ultimate': 'b/adetailer-ultimate' })), '');
+  assert.equal(presentAs(['adetailer', 'adetailer-main'], ad, from({ adetailer: 'b/adetailer', 'adetailer-main': 'A/ADetailer' })), 'adetailer-main');
+  assert.equal(presentAs(['adetailerX', 'other'], ad), '');
+}
+{ // why an extension did not load, from Forge's log (blocks as Forge Neo writes them), and what else keeps one from working
+  const X = 'C:\\Forge\\extensions\\', tb = (what, file, ...err) => ['*** ' + what, '    Traceback (most recent call last):', '      File "C:\\Forge\\modules\\scripts.py", line 5, in load', ...file.map(f => '      File "' + X + f + '", line 7, in <module>'), ...err.map(e => '    ' + e), '', '---'].join('\r\n');
+  const log = ['Python 3.13', '*** Error running install.py for extension ' + X + 'old-rembg.', '*** Command: "python.exe" "' + X + 'old-rembg\\install.py"', '*** Error code: 1', '*** stderr: Traceback (most recent call last):',
+    '***     raise RuntimeError(message)', '*** ERROR: No matching distribution found for rembg==2.0.50', '***', 'Installing something else', 'RuntimeError: not part of it', 'huggingface: Read timed out', '*** Error completing request', '*** ERROR: much later',
+    '*** Error running install.py for extension ' + X + 'offline.', '*** Error code: 1', '*** stderr: ERROR: Could not find a version (NewConnectionError: getaddrinfo failed)', 'More text',
+    tb('Error loading script: tagger.py', ['tagger\\scripts\\tagger.py', 'tagger\\tagger\\ui.py'], "ModuleNotFoundError: No module named 'modules.deepbooru'"),
+    tb('Error loading script: tagger.py', ['tagger\\scripts\\again.py'], 'ValueError: a later one'), tb('Error loading script: own.py', [], 'ValueError: Forge’s own script'),
+    tb('Error calling: ' + X + 'couple\\scripts\\fc.py/ui', ['couple\\scripts\\fc.py'], "FileNotFoundError: [WinError 3] The system cannot find the path specified: 'tmp'"), 'Startup time: 40s',
+    tb('Error executing callback app_started_callback for ' + X + 'late\\scripts\\api.py', ['late\\scripts\\api.py'], 'KeyError: 1'), tb('Error running process: ' + X + 'fine\\scripts\\p.py', ['fine\\scripts\\p.py'], 'ValueError: in one picture')].join('\r\n');
+  const errs = loadErrors(log), no = 'Forge could not load it: ';
+  assert.deepEqual(Object.fromEntries(Object.entries(errs).map(([k, v]) => [k, v.why])), { 'old-rembg': 'Its installer reported a problem: ERROR: No matching distribution found for rembg==2.0.50.', offline: 'The packages it needs could not be downloaded: no connection to pypi.org. Forge tries again at every start.',
+    tagger: no + "ModuleNotFoundError: No module named 'modules.deepbooru'.", couple: no + "FileNotFoundError: [WinError 3] The system cannot find the path specified: 'tmp'.", late: no + 'KeyError: 1.' });
+  assert.deepEqual(Object.keys(errs).filter(k => errs[k].net), ['offline']);
+  assert.deepEqual([loadErrors(''), loadErrors(null)], [{}, {}]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-ext-')), tag = 'stable-diffusion-webui-wd14-tagger', git = (name, repo) => { fs.mkdirSync(path.join(dir, 'extensions', name, '.git'), { recursive: true }); fs.writeFileSync(path.join(dir, 'extensions', name, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/' + repo + '.git\n'); };
+  git(tag, 'picobyte/' + tag); git('ADetailer-Neo-main', 'Haoming02/ADetailer-Neo'); fs.mkdirSync(path.join(dir, 'venv', 'Scripts'), { recursive: true });
+  const st = (forge, cfg) => { fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(cfg || {})); return installState(dir, forge).list; }, py = path.join(dir, 'venv', 'Scripts', 'python.exe'), bad = tb('Error loading script: t.py', [tag + '\\t.py'], "ModuleNotFoundError: No module named 'jsonschema'");
+  let l = st({ started: Date.now() + 6e4, log: bad.replaceAll('C:\\Forge', dir) });
+  assert.deepEqual([l.tagger.present, l.tagger.other, l.tagger.off, l.tagger.wait, l.tagger.why, l.tagger.again], [tag, 'picobyte/' + tag, false, false, no + "ModuleNotFoundError: No module named 'jsonschema'.", true]); // the other tagger with the same folder name
+  assert.deepEqual([l.adetailer.present, l.adetailer.other, l.couple.present, l.rembg.present], ['ADetailer-Neo-main', '', '', '']);
+  l = st({ started: Date.now() - 6e4, args: '--api --skip-install', log: bad }, { disabled_extensions: [tag.toUpperCase()] });
+  assert.ok(l.tagger.off === true && l.tagger.wait && !l.tagger.again && /--skip-install/.test(l.tagger.why) && !l.adetailer.off); // another download would not help there
+  l = st({}, { disable_all_extensions: 'extra' }).adetailer; assert.deepEqual([l.off, l.wait], ['all', false]); assert.match(l.why, /skip every added extension/); // no Forge runs: nothing to wait for
+  l = st({ args: '--disable-extra-extensions' }).adetailer; assert.deepEqual([l.off, l.again], [false, false]); assert.match(l.why, /starts with --disable-extra-extensions/);
+  for (const p of ['rembg', 'pymatting', 'pooch', 'jsonschema']) { // all four, or the remover can't start
+    assert.equal(st({ py }).rembg.present, ''); const d = path.join(dir, 'venv', 'Lib', 'site-packages', p); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, '__init__.py'), '');
+  }
+  assert.equal(st({ py }).rembg.present, 'rembg'); assert.equal(st({}).rembg.present, '');
+  fs.mkdirSync(path.join(dir, 'elsewhere')); fs.symlinkSync(path.join(dir, 'elsewhere'), path.join(dir, 'extensions', 'sd-forge-couple'), 'junction'); assert.equal(st({}).couple.present, 'sd-forge-couple'); // a link to a folder, as Forge takes it
+  // LayerDiffuse as it comes can't make a picture in Forge Neo; Studio's repair, once
+  const ld = path.join(dir, 'extensions', 'sd-forge-layerdiffuse'), file = path.join(ld, 'scripts', 'forge_layerdiffusion.py'), old = () => st({}).layerdiffuse.old, how = EXTENSIONS.layerdiffuse.mend;
+  git('sd-forge-layerdiffuse', 'lllyasviel/sd-forge-layerdiffuse'); fs.mkdirSync(path.dirname(file)); fs.writeFileSync(file, "def process():\r\n    unet.load_frozen_patcher('x', m, weight)\r\n");
+  const unet = path.join(dir, 'backend', 'patcher', 'unet.py'), other = path.join(ld, 'other.py'); fs.mkdirSync(path.dirname(unet), { recursive: true }); fs.writeFileSync(unet, 'def load_frozen_patcher(self):');
+  assert.equal(old(), false); fs.mkdirSync(path.join(dir, 'modules_forge', 'packages', 'comfy', 'weight_adapter'), { recursive: true }); assert.equal(old(), true); // only Forge Neo needs it…
+  fs.writeFileSync(unet, 'from x import LoRAAdapter'); assert.equal(old(), false); fs.writeFileSync(unet, ''); fs.writeFileSync(other, 'import weight_adapter'); assert.equal(old(), false); fs.writeFileSync(other, ''); assert.equal(old(), true); // …until it reads the old form itself, and not a copy somebody repaired
+  mend(ld, how); const mended = fs.readFileSync(file, 'utf8'); assert.equal(old(), false); assert.ok(mended.startsWith("def process():\n    load_frozen_patcher(unet, 'x', m, weight)\n") && mended.includes('\ndef load_frozen_patcher(unet, filename'));
+  mend(ld, how); assert.equal(fs.readFileSync(file, 'utf8'), mended);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+{ // installing again, for real, from repositories on this disk: under the name it has, with the user's wildcards; when the new copy can't take its place, the old one comes back
+  const { spawnSync } = await import('node:child_process'), git = (cwd, ...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...a], { cwd, windowsHide: true, encoding: 'utf8' });
+  if (!git('.', '--version').error) {
+    const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-ext-'))), hub = path.join(top, 'hub', 'abzaloff', 'sd-dynamic-prompts.git'), forge = path.join(top, 'forge'), ext = path.join(forge, 'extensions'), has = (...p) => fs.existsSync(path.join(ext, ...p));
+    fs.mkdirSync(path.join(hub, 'wildcards'), { recursive: true }); fs.mkdirSync(ext, { recursive: true }); fs.writeFileSync(path.join(hub, 'wildcards', 'theirs.txt'), 'a'); git(hub, 'init', '-q', '-b', 'main'); git(hub, 'add', '.'); git(hub, 'commit', '-q', '-m', 'one');
+    const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.file:///${path.join(top, 'hub').replaceAll('\\', '/')}/.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/' }, was = { ...process.env }, rename = fs.renameSync; Object.assign(process.env, env);
+    const again = () => installExtension('dynprompts', forge, { again: true }), away = () => fs.readdirSync(path.join(forge, 'extensions-old')).length, left = () => fs.readdirSync(ext).filter(n => n.startsWith('.studio')).length;
+    try {
+      await installExtension('dynprompts', forge); assert.ok(has('sd-dynamic-prompts', 'wildcards', 'theirs.txt'));
+      await assert.rejects(installExtension('dynprompts', forge), /is already in/);
+      // it has another name, a look-alike has its own, and the user's wildcards are a link to a folder of theirs
+      fs.renameSync(path.join(ext, 'sd-dynamic-prompts'), path.join(ext, 'dp-neo')); fs.mkdirSync(path.join(ext, 'sd-dynamic-prompts', '.git'), { recursive: true }); fs.writeFileSync(path.join(ext, 'sd-dynamic-prompts', '.git', 'config'), 'url = https://github.com/adieyal/sd-dynamic-prompts\n');
+      fs.mkdirSync(path.join(top, 'mine')); fs.writeFileSync(path.join(top, 'mine', 'mine.txt'), 'b'); fs.writeFileSync(path.join(top, 'mine', 'theirs.txt'), 'changed by me'); fs.rmSync(path.join(ext, 'dp-neo', 'wildcards'), { recursive: true }); fs.symlinkSync(path.join(top, 'mine'), path.join(ext, 'dp-neo', 'wildcards'), 'junction');
+      let n = 0; fs.renameSync = (a, b) => { if (b === path.join(ext, 'dp-neo') && n++ < 2) throw Object.assign(new Error('held'), { code: 'EPERM' }); return rename(a, b); }; // Windows' virus scanner still looks at the new files
+      await again(); assert.ok(n === 3 && has('dp-neo', 'wildcards', 'mine.txt') && has('sd-dynamic-prompts')); assert.equal(fs.readFileSync(path.join(ext, 'dp-neo', 'wildcards', 'theirs.txt'), 'utf8'), 'changed by me'); assert.deepEqual([away(), left()], [1, 0]);
+      fs.writeFileSync(path.join(ext, 'dp-neo', 'here.txt'), ''); fs.renameSync = (a, b) => { if (b === path.join(ext, 'dp-neo') && a.includes('.studio-install')) throw Object.assign(new Error('no'), { code: 'EXDEV' }); return rename(a, b); };
+      await assert.rejects(again(), /nothing was changed/); assert.ok(has('dp-neo', 'here.txt') && has('dp-neo', 'wildcards', 'mine.txt')); assert.deepEqual([away(), left()], [1, 0]);
+    } finally { fs.renameSync = rename; for (const k of Object.keys(env)) if (k in was) process.env[k] = was[k]; else delete process.env[k]; fs.rmSync(top, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); }
+  }
 }
 { // Other extensions: which scripts get a panel, and the exact args sent
   const info = [
@@ -2981,7 +3044,46 @@ async function ownStudio(settings, env) {
       assert.equal((await ask('forge-update')).behind, 1); git(dir, 'merge', '-q', '--ff-only', '@{u}'); assert.equal((await ask('forge-update')).behind, 0, 'updated outside Studio');
     } finally { await end(); fs.rmSync(top, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); }
   }
+  { // a Forge that runs from another folder than the one Studio is set to: said, offered in Settings, and no extension goes into the wrong one
+    const http = await import('node:http'), top = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-two-')), [set, runs] = ['set', 'runs'].map(n => { const d = path.join(top, n); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'launch.py'), ''); return d; });
+    let asked = 0, says = runs; const f = http.createServer((q, s) => { if (q.url !== '/sdapi/v1/cmd-flags') return s.end('[]'); asked++; s.statusCode = 500; s.end(JSON.stringify({ error: 'x', body: { data_dir: says } })); }); await new Promise(ok => f.listen(0, '127.0.0.1', ok));
+    const trial = async then => {
+      const { port, end } = await ownStudio({}, { FORGE_DIR: set, FORGE_URL: `http://127.0.0.1:${f.address().port}` }), at = `http://127.0.0.1:${port}`, get = async p => (await fetch(at + p)).json();
+      try { for (let i = 0; i < 80 && (await get('/studio/forge')).state !== 'external'; i++) await new Promise(ok => setTimeout(ok, 100)); await then(get, (p, b) => fetch(at + p, { method: 'POST', headers: { origin: at, 'content-type': 'application/json' }, body: JSON.stringify(b) })); } finally { await end(); }
+    };
+    try {
+      await trial(async (get, post) => {
+        assert.equal((await get('/studio/extensions')).runs, runs); assert.equal((await get('/studio/forge-dir')).suggestion, runs);
+        for (const [p, b] of [['/studio/extensions', { id: 'couple' }], ['/studio/extindex', { url: 'https://github.com/a/b' }]]) { const r = await post(p, b); assert.equal(r.status, 409); assert.match((await r.json()).error, /^Forge is running from .*runs, but Studio is set to .*set\. /); }
+        assert.ok(!fs.existsSync(path.join(set, 'extensions'))); assert.equal(asked, 1, 'asked once per run');
+      });
+      says = set.toUpperCase() + '\\'; await trial(async get => { assert.equal((await get('/studio/extensions')).runs, '', 'the same folder, written differently'); assert.equal(asked, 2); });
+    } finally { f.closeAllConnections(); f.close(); fs.rmSync(top, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); }
+  }
   console.log('batch 19 ok');
+}
+
+{ // the extension panels (public/extensions.js, app.js): with every state of an extension and of Forge, the words are true and there is a way on
+  const read = f => fs.readFileSync(path.join(import.meta.dirname, 'public', f), 'utf8').replace(/\r\n/g, '\n'), ext = read('extensions.js');
+  const need = new Function('extState', 'forgeInfo', 'forgeUp', `const esc = s => s, lists = { models: [1] }; ${/const forgeOff = .*/.exec(ext)[0]}\n${/function extNeed\(id\) \{[\s\S]*?\n\}/.exec(ext)[0]}\nreturn extNeed('t');`);
+  const there = { wait: { wait: true }, off: { off: true }, all: { off: 'all', why: 'All off.' }, old: { old: true }, other: { other: 'a/b' }, failedOther: { other: 'a/b', why: 'No.', again: true }, failed: { why: 'No.', again: true }, net: { why: 'No.', again: false }, plain: {} };
+  for (const state of ['off', 'crashed', 'needs-setup', 'starting', 'stopping', 'ready', 'external']) {
+    const ask = (x, more, up = true) => need({ list: { t: { name: 'Tagger', ...x } }, ...more }, { state }, up), off = ['off', 'crashed', 'needs-setup'].includes(state);
+    assert.match(ask({})[1], /extInstall.*Install Tagger</); assert.match(ask({ present: 'x' }, { runs: 'D:\\F' }).join(), /running from D:\\F.*extFolder/); assert.match(ask({ present: 'x' }, { busy: 't' }).join(), /being installed.*disabled/);
+    if (!off) { const [say, btn] = ask({ present: 'x' }, {}, false); assert.ok(/installed\./.test(say) && !btn, 'the page has not read yet what Forge loaded: ' + say); }
+    for (const [k, x] of Object.entries(there)) {
+      const [say, btn] = ask({ present: 'x', ...x }), at = `${k}, Forge ${state}: ${say} ${btn}`;
+      assert.ok(say && !/>Install Tagger</.test(btn), at); // it is there: never "install" again
+      if (['starting', 'stopping'].includes(state)) assert.equal(btn, '', at); // a restart now would cut its installer short
+      else if (state === 'external') assert.ok(!/extRestart/.test(btn) && (btn || /own window/.test(say)), at); // not Studio's to restart
+      else assert.ok(btn && (!off || !/extOn|>Restart/.test(btn)), at); // off: what needs a running Forge is not offered
+    }
+  }
+  const drawn = [], polls = ['starting', 'starting', 'ready', 'ready', 'stopping'].map(state => ({ state, up: true }));
+  const watch = new Function('api', 'drawn', `let watching = false, running = false, queue = [], forgeUp = false, forgeState = 'off', forgeInfo = {}, bannerFor = '', D = {}; const document = {}, clearTimeout = () => {}, setTimeout = clearTimeout, drawPower = clearTimeout, loadLists = clearTimeout, $ = () => ({ classList: { contains: () => false } });
+    const setForge = (up, why) => { forgeUp = up; forgeState = up ? 'on' : why; bannerFor = forgeInfo.state; if (up) drawn.push(bannerFor); }; ${/async function watchForge\(\) \{[\s\S]*?\n\}/.exec(read('app.js'))[0]}\nreturn watchForge;`)(async () => polls.shift(), drawn);
+  while (polls.length) await watch();
+  assert.deepEqual(drawn, ['starting', 'ready', 'stopping'], 'drawn again when the state changes, and only then');
 }
 
 // ---- the page's files ----

@@ -7,7 +7,7 @@
 
 // ---------- which scripts this Forge has (GET /sdapi/v1/script-info; names are lower-case titles) ----------
 let scriptInfo = null, xl = {}; // xl: Forge's lists, for X/Y/Z "All" buttons
-let extState = null; // GET /studio/extensions: { dir, busy, list: { id: { name, repo, folder, about, warn, keep, present, other, off, wait, why, again, old } } }
+let extState = null; // GET /studio/extensions: { dir, busy, runs, list: { id: { name, repo, folder, about, warn, keep, present, other, off, wait, why, again, old } } }
 const SCRIPT = { ad: 'adetailer', cn: 'controlnet', dp: 'dynamic prompts', noo: 'never oom integrated', sp: 'spectrum integrated',
   ld: 'layerdiffuse', xyz: 'x/y/z plot', matrix: 'prompt matrix', file: 'prompts from file or textbox', soft: 'soft inpainting',
   dd: 'detail daemon', fc: 'forge couple' };
@@ -286,14 +286,17 @@ function extNeed(id) {
   const n = esc(x.name), btn = (cls, words, kind = 'primary') => `<button class="${kind} sm ${cls}" type="button" data-ext="${id}"${extState.busy ? ' disabled' : ''}>${words}</button>`;
   const own = forgeInfo.state === 'external' ? ' (close its own window and start it again)' : '', go = forgeOff() ? 'Start' : 'Restart'; // Studio can't restart a Forge it did not start
   const again = kind => btn('extInstall', x.other ? 'Install the right one' : 'Install again', kind), restart = kind => own ? '' : btn('extRestart', `${go} Forge`, kind);
-  if (extState.busy === id || !x.present) return ['', btn('extInstall', extState.busy === id ? 'Installing…' : `Install ${n}`)];
-  if (x.off) return [x.off === 'all' ? esc(x.why) : `${n} is switched off in Forge.`, forgeBoot() ? '' : btn('extOn', x.off === 'all' ? 'Switch them on' : 'Switch it on')];
+  if (extState.runs && id !== 'rembg') return [`Forge is running from ${esc(extState.runs)}, but Studio is set to another folder, so an extension from here would not reach it. Open Settings and press <b>Use this folder</b>.`, btn('extFolder', 'Open Settings')];
+  if (extState.busy === id) return [`${n} is being installed.`, btn('extInstall', 'Installing…')];
+  if (!x.present) return ['', btn('extInstall', `Install ${n}`)];
+  if (x.off) return [(x.off === 'all' ? esc(x.why) : `${n} is switched off in Forge.`) + (forgeOff() ? ' Start Forge first, then switch it on here.' : ''), // Forge keeps that setting itself
+    forgeBoot() ? '' : forgeOff() ? restart() : btn('extOn', x.off === 'all' ? 'Switch them on' : 'Switch it on')];
   if (forgeBoot()) return [`${n} is installed.` + (forgeInfo.state === 'stopping' ? '' : x.wait ? ' Forge is starting: restart it once more when it is ready.' : ' Forge is starting and loads it now. The first time can take a few minutes.'), '']; // a restart now would cut its installer short
   if (x.wait) return [`${n} is installed. ${go} Forge${own} to load it.`, restart()];
   if (x.old) return [`This copy of ${n} doesn’t work in Forge Neo: every picture with it ends in an error. Installing it again repairs that.`, again()];
   if (/list index out of range/.test(x.why) && !lists.models?.length) return [`${n} is installed, but Forge could not load it yet: Forge has no checkpoint. Add one, then ${go.toLowerCase()} Forge${own}.`, restart()]; // ADetailer stops on that
   const what = x.other ? `Forge has another version of ${n} (${esc(x.other)}), not the one made for Forge Neo.` : `${n} is installed.`;
-  if (x.why) return [`${what} ${esc(x.why)}`, x.other || x.again ? again() : restart()];
+  if (x.why) return [`${what} ${esc(x.why)}${own && !x.other && !x.again ? ` Then restart Forge${own}.` : ''}`, x.other || x.again ? again() : restart()];
   return x.other ? [what, again() + restart('ghost')] : [`${n} is installed, but Forge has not loaded it. ${go} Forge${own}.`, restart() + again('ghost')];
 }
 // The note at the top of a missing panel, and every other place that offers an extension (.extneed; data-say: its words while it is not installed, data-done: once it works).
@@ -314,7 +317,8 @@ function drawMissing() {
   }
 }
 document.addEventListener('click', async e => {
-  const b = e.target.closest('.extInstall, .extRestart, .extOn'), id = b?.dataset.ext, x = id && extState?.list[id]; if (!x) return;
+  const b = e.target.closest('.extInstall, .extRestart, .extOn, .extFolder'), id = b?.dataset.ext, x = id && extState?.list[id]; if (!x) return;
+  if (b.classList.contains('extFolder')) return openSetting('#sForgeDir');
   if (b.classList.contains('extRestart')) return forgeOff() ? forgeStart() : extRestart(x.name);
   if (b.classList.contains('extOn')) return extOn(x);
   const pack = id === 'rembg', again = !pack && !!x.present; // Rembg: a package for Forge's Python, not an extension

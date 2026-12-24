@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
+import { recycleWhy, lessons, fillTokens, pickFilename, parseInfotext, keepIndexes, insideModelDirs, splitImages, videoArgs, exportArgs, localPath, fileBase, overridesFor, guardForgeDirs, forDisk, imageType, cleanBackground, sheetPng, albumName, exportOk, recycleFiles, psJson, newerVersion, forgeDirProblem, forgeDirFrom, dataDir, findForgeDirs, gitWords, ownerDir, forgeFix, cleanDraft, previewPlan, modelDirTarget, backupDay, backupsToDrop, restoreData, pngParts, pngText, samePixels, pngHead, importOk, SECRETS, pageSettings, parseGpu, gpuNext, typePresets, presetOpts, presetWith, wallpaperWhy, webhookOk, stripPngText, discordBody, discordAnswer, markArgs, markClipArgs, cleanStill, readAnswer, metaLeft, datasetDir, queueFor, ownerOpen, Q_GRACE, postFit, lapseArgs, lapseFrames } from './server.mjs';
 import { cmdMatch } from './public/cmdk.js';
 import { setOver, cellOf, nineSeeds, shootoutForm, NEEDS_PARTS, previewPrompt, needPreview, withoutLoras, catalogPut, styleText, CATALOG_MAX } from './public/sets.js';
 import { alphaBox, fitBox, EMOTES, tidyAlpha } from './public/emote.js';
@@ -592,6 +592,7 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.deepEqual(findForgeDirs(['D:\\Apps'], fex, d => dirs[d] || []), ['C:\\sd-webui-forge-classic-neo\\sd-webui-forge-classic-neo', 'D:\\Apps\\webui_forge_cu121\\webui', 'D:\\Apps\\sd-webui-forge-x\\sd-webui-forge-x']);
   assert.deepEqual(findForgeDirs(['D:\\Nope'], () => false, () => []), []);
   for (const m of [[], null, [{ filename: '\\\\srv\\f\\models\\x' }], [{ filename: 'C:\\x.safetensors' }], [{ filename: 5 }]]) assert.equal(forgeDirFrom(m), '');
+  assert.equal(dataDir(JSON.stringify({ error: 'x', body: { controlnet_dir: null, data_dir: 'D:\\AI\\Forge "2"', f: false } })), 'D:\\AI\\Forge "2"'); assert.equal(dataDir('{"data_dir": "D:/F"}'), 'D:/F'); assert.equal(dataDir('Not Found'), '');
 }
 // the launcher (forge-proc.mjs)
 {
@@ -2550,7 +2551,45 @@ async function ownStudio(settings, env) {
       assert.equal((await ask('forge-update')).behind, 1); git(dir, 'merge', '-q', '--ff-only', '@{u}'); assert.equal((await ask('forge-update')).behind, 0, 'updated outside Studio');
     } finally { await end(); fs.rmSync(top, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); }
   }
+  { // a Forge that runs from another folder than the one Studio is set to: said, offered in Settings, and no extension goes into the wrong one
+    const http = await import('node:http'), top = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-two-')), [set, runs] = ['set', 'runs'].map(n => { const d = path.join(top, n); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'launch.py'), ''); return d; });
+    let asked = 0, says = runs; const f = http.createServer((q, s) => { if (q.url !== '/sdapi/v1/cmd-flags') return s.end('[]'); asked++; s.statusCode = 500; s.end(JSON.stringify({ error: 'x', body: { data_dir: says } })); }); await new Promise(ok => f.listen(0, '127.0.0.1', ok));
+    const trial = async then => {
+      const { port, end } = await ownStudio({}, { FORGE_DIR: set, FORGE_URL: `http://127.0.0.1:${f.address().port}` }), at = `http://127.0.0.1:${port}`, get = async p => (await fetch(at + p)).json();
+      try { for (let i = 0; i < 80 && (await get('/studio/forge')).state !== 'external'; i++) await new Promise(ok => setTimeout(ok, 100)); await then(get, (p, b) => fetch(at + p, { method: 'POST', headers: { origin: at, 'content-type': 'application/json' }, body: JSON.stringify(b) })); } finally { await end(); }
+    };
+    try {
+      await trial(async (get, post) => {
+        assert.equal((await get('/studio/extensions')).runs, runs); assert.equal((await get('/studio/forge-dir')).suggestion, runs);
+        for (const [p, b] of [['/studio/extensions', { id: 'couple' }], ['/studio/extindex', { url: 'https://github.com/a/b' }]]) { const r = await post(p, b); assert.equal(r.status, 409); assert.match((await r.json()).error, /^Forge is running from .*runs, but Studio is set to .*set\. /); }
+        assert.ok(!fs.existsSync(path.join(set, 'extensions'))); assert.equal(asked, 1, 'asked once per run');
+      });
+      says = set.toUpperCase() + '\\'; await trial(async get => { assert.equal((await get('/studio/extensions')).runs, '', 'the same folder, written differently'); assert.equal(asked, 2); });
+    } finally { f.closeAllConnections(); f.close(); fs.rmSync(top, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); }
+  }
   console.log('batch 19 ok');
+}
+
+{ // the extension panels (public/extensions.js, app.js): with every state of an extension and of Forge, the words are true and there is a way on
+  const read = f => fs.readFileSync(path.join(import.meta.dirname, 'public', f), 'utf8').replace(/\r\n/g, '\n'), ext = read('extensions.js');
+  const need = new Function('extState', 'forgeInfo', `const esc = s => s, lists = { models: [1] }; ${/const forgeOff = .*/.exec(ext)[0]}\n${/function extNeed\(id\) \{[\s\S]*?\n\}/.exec(ext)[0]}\nreturn extNeed('t');`);
+  const there = { wait: { wait: true }, off: { off: true }, all: { off: 'all', why: 'All off.' }, old: { old: true }, other: { other: 'a/b' }, failedOther: { other: 'a/b', why: 'No.', again: true }, failed: { why: 'No.', again: true }, net: { why: 'No.', again: false }, plain: {} };
+  for (const state of ['off', 'crashed', 'needs-setup', 'starting', 'stopping', 'ready', 'external']) {
+    const ask = (x, more) => need({ list: { t: { name: 'Tagger', ...x } }, ...more }, { state }), off = ['off', 'crashed', 'needs-setup'].includes(state);
+    assert.match(ask({})[1], /extInstall.*Install Tagger</); assert.match(ask({ present: 'x' }, { runs: 'D:\\F' }).join(), /running from D:\\F.*extFolder/); assert.match(ask({ present: 'x' }, { busy: 't' }).join(), /being installed.*disabled/);
+    for (const [k, x] of Object.entries(there)) {
+      const [say, btn] = ask({ present: 'x', ...x }), at = `${k}, Forge ${state}: ${say} ${btn}`;
+      assert.ok(say && !/>Install Tagger</.test(btn), at); // it is there: never "install" again
+      if (['starting', 'stopping'].includes(state)) assert.equal(btn, '', at); // a restart now would cut its installer short
+      else if (state === 'external') assert.ok(!/extRestart/.test(btn) && (btn || /own window/.test(say)), at); // not Studio's to restart
+      else assert.ok(btn && (!off || !/extOn|>Restart/.test(btn)), at); // off: what needs a running Forge is not offered
+    }
+  }
+  const drawn = [], polls = ['starting', 'starting', 'ready', 'ready', 'stopping'].map(state => ({ state, up: true }));
+  const watch = new Function('api', 'drawn', `let watching = false, running = false, queue = [], forgeUp = false, forgeState = 'off', forgeInfo = {}, bannerFor = '', D = {}; const document = {}, clearTimeout = () => {}, setTimeout = clearTimeout, drawPower = clearTimeout, loadLists = clearTimeout, $ = () => ({ classList: { contains: () => false } });
+    const setForge = (up, why) => { forgeUp = up; forgeState = up ? 'on' : why; bannerFor = forgeInfo.state; if (up) drawn.push(bannerFor); }; ${/async function watchForge\(\) \{[\s\S]*?\n\}/.exec(read('app.js'))[0]}\nreturn watchForge;`)(async () => polls.shift(), drawn);
+  while (polls.length) await watch();
+  assert.deepEqual(drawn, ['starting', 'ready', 'stopping'], 'drawn again when the state changes, and only then');
 }
 
 // ---- the page's files ----

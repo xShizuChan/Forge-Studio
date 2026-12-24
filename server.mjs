@@ -1633,12 +1633,32 @@ export function forgeDirFrom(models) {
   const f = typeof models?.[0]?.filename === 'string' ? models[0].filename : '', i = f.toLowerCase().replace(/\//g, '\\').indexOf('\\models\\');
   return i > 0 && localPath(f) ? path.win32.resolve(f.slice(0, i)) : '';
 }
+// The folder a running Forge says it is in (/sdapi/v1/cmd-flags; with --port its answer is an error with the options in it)
+export const dataDir = flags => { const m = /"data_dir":\s*("(?:[^"\\]|\\.)+")/.exec(flags); return m ? JSON.parse(m[1]) : ''; };
+// A Forge that Studio did not start can run from another folder than the one Studio is set to, and what Studio installs never
+// reaches it → that folder, else ''. Asked once per run: the answer can be long, also in Forge's log.
+// ponytail: a Forge with its own --data-dir is not noticed
+let ranFrom = { since: 0, dir: '' };
+async function otherForge() {
+  const i = forgeCtl.info(), real = d => { try { return fs.realpathSync.native(d); } catch { return path.win32.resolve(d); } };
+  if (i.state !== 'external') return '';
+  if (ranFrom.since !== i.since) try {
+    const dir = dataDir(await (await fetch(new URL('/sdapi/v1/cmd-flags', FORGE), { signal: AbortSignal.timeout(3000) })).text());
+    if (dir) ranFrom = { since: i.since, dir };
+  } catch {}
+  return ranFrom.since === i.since && !forgeDirProblem(ranFrom.dir) && !sameDir(real(ranFrom.dir), real(forgeDir())) ? path.win32.resolve(ranFrom.dir) : '';
+}
+// What is wrong with the folder an extension would go into ('' = nothing). Rembg goes into the Python that Studio itself uses.
+async function extDirProblem(id) {
+  const why = forgeDirProblem(forgeDir()); if (why) return `Set Forge’s folder first (Settings → Forge): ${why}`;
+  const runs = id === 'rembg' ? '' : await otherForge(); return runs && `Forge is running from ${runs}, but Studio is set to ${forgeDir()}. Press Use this folder in Settings → Forge first`;
+}
 const forgeFrom = () => process.env.FORGE_DIR ? 'env' : data.settings.forgeDir ? 'setting' : foundOne() ? 'found' : 'default';
 async function forgeDirInfo() {
   foundForge = findForgeDirs(FORGE_BASES); // look again: Forge may have been installed or moved since
   const dir = forgeDir(), why = forgeDirProblem(dir);
-  let suggestion = ''; // asked by the server: the path never comes from the page
-  if (await forgeUp()) try {
+  let suggestion = await otherForge(); // asked by the server: the path never comes from the page
+  if (!suggestion && await forgeUp()) try {
     const s = forgeDirFrom(await Promise.race([forge('GET', '/sdapi/v1/sd-models'), new Promise((_, no) => setTimeout(no, 3000))]));
     if (s && !forgeDirProblem(s)) suggestion = s;
   } catch {}
@@ -2162,10 +2182,10 @@ export const server = http.createServer(async (req, res) => {
       keep('forgeDir', path.win32.resolve(dir)); saveData(); // the tag list and CivitAI's "installed" list follow on their next use
       return send(res, 200, await forgeDirInfo());
     }
-    if (url.pathname === '/studio/extensions' && req.method === 'GET') return send(res, 200, installState(forgeDir(), forgeRun()));
+    if (url.pathname === '/studio/extensions' && req.method === 'GET') return send(res, 200, { ...installState(forgeDir(), forgeRun()), runs: await otherForge() });
     if (url.pathname === '/studio/extensions' && req.method === 'POST') { // { id, again }: one of extinstall.mjs's list, never a URL or folder from the page. again: the one that is there goes
-      const { id, again } = JSON.parse(await readBody(req)), why = forgeDirProblem(forgeDir());
-      if (why) return send(res, 409, { error: `Set Forge’s folder first (Settings → Forge): ${why}` });
+      const { id, again } = JSON.parse(await readBody(req)), why = await extDirProblem(id);
+      if (why) return send(res, 409, { error: why });
       const r = await installExtension(id, path.win32.resolve(forgeDir()), { py: forgePy().py, again: again === true });
       if (id === 'rembg') smart.stop(); // the helper that ran without it
       return send(res, 200, r || {});
@@ -2173,8 +2193,8 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/studio/learn' && req.method === 'GET') return send(res, 200, lessons()); // the Learn tab: public\learn\*.txt in name order
     if (url.pathname === '/studio/extindex' && req.method === 'GET') return send(res, 200, await extensionIndex(forgeDir(), forgeRun())); // the Extensions tab
     if (url.pathname === '/studio/extindex' && req.method === 'POST') { // { url, again }: must be an address in the index
-      const { url: u, again } = JSON.parse(await readBody(req)), why = forgeDirProblem(forgeDir());
-      if (why) return send(res, 409, { error: `Set Forge’s folder first (Settings → Forge): ${why}` });
+      const { url: u, again } = JSON.parse(await readBody(req)), why = await extDirProblem();
+      if (why) return send(res, 409, { error: why });
       return send(res, 200, await installFromIndex(u, path.win32.resolve(forgeDir()), { py: forgePy().py, again: again === true }));
     }
     if (url.pathname === '/studio/backups' && req.method === 'GET') return send(res, 200, { keep: 14, items: backupList() });

@@ -668,7 +668,7 @@ async function watchForge() {
       else if (!forgeUp) {
         if (forgeState !== 'starting') setForge(false, 'starting');
         try { await loadLists(); setForge(true); } catch (e) { $('#forgeStatus').title = explain(e).title; }
-      }
+      } else if (moved) setForge(true); // connected while Forge still said "starting", now "ready": the extension panels go by that
     } catch { if (forgeState !== 'studio') setForge(false, 'studio'); drawPower(); }
     watching = false;
   }

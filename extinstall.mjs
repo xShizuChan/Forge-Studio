@@ -20,7 +20,7 @@ def load_frozen_patcher(unet, filename, state_dict, strength):
     for k, w in state_dict.items():
         key, kind, i = k.split('::')
         parts.setdefault(key, (kind, {}))[1][int(i)] = w
-    patches = {k: LoRAAdapter(set(), (v[0], v[1], None, None, None, None)) if kind == 'lora' else (kind, (v[0],)) for k, (kind, v) in parts.items()}
+    patches = {k: LoRAAdapter(set(), tuple(v.get(i) for i in range(6))) if kind == 'lora' else (kind, (v[0],)) for k, (kind, v) in parts.items()}
     unet.add_patches(filename=filename, patches=patches, strength_patch=float(strength), strength_model=1.0)
 `;
 // Panel id (data-sec in index.html) → the repository whose version loads in Forge Neo. The folder is named after the repository. keep: what

@@ -2572,11 +2572,12 @@ async function ownStudio(settings, env) {
 
 { // the extension panels (public/extensions.js, app.js): with every state of an extension and of Forge, the words are true and there is a way on
   const read = f => fs.readFileSync(path.join(import.meta.dirname, 'public', f), 'utf8').replace(/\r\n/g, '\n'), ext = read('extensions.js');
-  const need = new Function('extState', 'forgeInfo', `const esc = s => s, lists = { models: [1] }; ${/const forgeOff = .*/.exec(ext)[0]}\n${/function extNeed\(id\) \{[\s\S]*?\n\}/.exec(ext)[0]}\nreturn extNeed('t');`);
+  const need = new Function('extState', 'forgeInfo', 'forgeUp', `const esc = s => s, lists = { models: [1] }; ${/const forgeOff = .*/.exec(ext)[0]}\n${/function extNeed\(id\) \{[\s\S]*?\n\}/.exec(ext)[0]}\nreturn extNeed('t');`);
   const there = { wait: { wait: true }, off: { off: true }, all: { off: 'all', why: 'All off.' }, old: { old: true }, other: { other: 'a/b' }, failedOther: { other: 'a/b', why: 'No.', again: true }, failed: { why: 'No.', again: true }, net: { why: 'No.', again: false }, plain: {} };
   for (const state of ['off', 'crashed', 'needs-setup', 'starting', 'stopping', 'ready', 'external']) {
-    const ask = (x, more) => need({ list: { t: { name: 'Tagger', ...x } }, ...more }, { state }), off = ['off', 'crashed', 'needs-setup'].includes(state);
+    const ask = (x, more, up = true) => need({ list: { t: { name: 'Tagger', ...x } }, ...more }, { state }, up), off = ['off', 'crashed', 'needs-setup'].includes(state);
     assert.match(ask({})[1], /extInstall.*Install Tagger</); assert.match(ask({ present: 'x' }, { runs: 'D:\\F' }).join(), /running from D:\\F.*extFolder/); assert.match(ask({ present: 'x' }, { busy: 't' }).join(), /being installed.*disabled/);
+    if (!off) { const [say, btn] = ask({ present: 'x' }, {}, false); assert.ok(/installed\./.test(say) && !btn, 'the page has not read yet what Forge loaded: ' + say); }
     for (const [k, x] of Object.entries(there)) {
       const [say, btn] = ask({ present: 'x', ...x }), at = `${k}, Forge ${state}: ${say} ${btn}`;
       assert.ok(say && !/>Install Tagger</.test(btn), at); // it is there: never "install" again

@@ -279,7 +279,7 @@ function extModeChanged() {
 
 // ---------- an extension this Forge lacks: install it (server.mjs → extinstall.mjs), or what else it needs ----------
 const loadExtState = () => api('/studio/extensions').then(s => { extState = s; extModeChanged(); }).catch(() => {}); // also each time Forge goes, starts or comes back (app.js setForge)
-const forgeOff = () => ['off', 'crashed', 'needs-setup'].includes(forgeInfo.state), forgeBoot = () => ['starting', 'stopping'].includes(forgeInfo.state);
+const forgeOff = () => ['off', 'crashed', 'needs-setup'].includes(forgeInfo.state), forgeBoot = () => ['starting', 'stopping'].includes(forgeInfo.state) || !forgeOff() && !forgeUp; // forgeUp: the page has read what Forge loaded
 // What stands between Forge and this extension: [words, its button]; no words: it is not installed. Only asked where Forge lacks it.
 function extNeed(id) {
   const x = extState?.list[id]; if (!x) return ['', ''];

@@ -1576,7 +1576,7 @@ $('#upName').onchange = e => { store.set('upName', e.target.value); drawUp(); };
 $('#upScale').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { store.set('upScale', b.dataset.v); drawUp(); } };
 $('#upGo').onclick = () => { const h = $('#upMenu').pic; $('#upMenu').hidePopover(); if ($('#lightbox').open) $('#lightbox').close(); upscaleJob(h); };
 $('#pvUpMore').onclick = e => openUp(e.currentTarget, shown);
-// Remove background (server.mjs cutout → Forge's Rembg extension): a new see-through PNG; ▾ (cutMenu) picks the model, per browser.
+// Remove background (server.mjs cutout → Rembg in Forge's Python): a new see-through PNG; ▾ (cutMenu) picks the model, per browser.
 // birefnet-general: the cleanest edges on anything, but ~10 s a picture on the processor, and Forge downloads it (about 1 GB) the first time
 const CUT_MODELS = [['birefnet-general', 'Best quality, any picture (slower)'], ['isnet-anime', 'Anime pictures (fast)'], ['u2net_human_seg', 'Photos of people (fast)'], ['isnet-general-use', 'Anything else (fast)'], ['u2net', 'Anything else (older model)']];
 const cutModel = () => { const m = store.get('cutModel'); return CUT_MODELS.some(x => x[0] === m) ? m : 'birefnet-general'; };
@@ -1590,8 +1590,7 @@ async function openCut(btn, h) {
   if (!canUpscale(h)) return;
   const pop = $('#cutMenu'); (btn.closest('dialog') || document.body).append(pop);
   fill($('#cutModel'), CUT_MODELS.map(([v, t]) => [v, t]), cutModel()); pop.pic = h;
-  const x = await api('/studio/extensions').then(s => s.list?.rembg).catch(() => null);
-  $('#cutInstall').hidden = !x || !!x.present;
+  await loadExtState(); // #cutInstall: is Rembg there?
   try { pop.showPopover(); } catch {}
   placePop(pop, btn, true);
 }

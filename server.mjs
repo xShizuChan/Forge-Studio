@@ -300,7 +300,7 @@ function saveTarget(entry, ext = '.png', tails = [], action = data.settings.repl
   fs.mkdirSync(dir, { recursive: true });
   return pickFilename(dir, fileBase(fillTokens(s.filenamePattern, tok)), action, fs.existsSync, ext, tails);
 }
-// Remove background: rembg in Forge's Python (the Rembg extension installs it) cuts the subject out, through the helper that keeps
+// Remove background: rembg in Forge's Python (extinstall.mjs puts it there) cuts the subject out, through the helper that keeps
 // the model loaded (smartselect.mjs; Forge's own POST /rembg loads it again for every picture). The result is a new transparent PNG.
 export const REMBG_MODELS = ['birefnet-general', 'isnet-anime', 'u2net_human_seg', 'isnet-general-use', 'u2net'];
 async function cutout({ file, time, model, priv: asked }) {
@@ -326,12 +326,18 @@ async function cutoutAny(req) {
 const CUT_PIC = path.join(os.tmpdir(), 'forge-studio-cut.png');
 async function rembg(file, model, where) {
   try { return await smart.ask({ op: 'remove', path: file, model }); }
-  catch (e) { throw /ModuleNotFoundError|No module named/.test(e.message) ? Object.assign(new Error(`This Forge has no background remover: install the Rembg extension${where}`), { code: 424 }) : e; }
+  catch (e) { throw /ModuleNotFoundError|No module named/.test(e.message) ? Object.assign(new Error(`This Forge has no background remover: install Rembg${where}`), { code: 424 }) : e; }
 }
 // Forge's Python (by webui-user.bat's settings): { py: '' when not found, cwd: Forge's folder }
 function forgePy() {
   const dir = forgeDir(); let u; try { u = parseUserBat(fs.readFileSync(path.join(dir, 'webui-user.bat'), 'utf8')); } catch { u = parseUserBat(''); }
   return { py: forgePython(u, dir, process.env).py, cwd: dir };
+}
+// The Forge that runs, for extinstall.mjs: its Python, its options, since when it runs, and how the log of one that Studio started begins (an extension that does not load says why there)
+function forgeRun() {
+  const i = forgeCtl.info(); let log = '';
+  if (i.managed) try { const fd = fs.openSync(forgeCtl.logFile, 'r'), b = Buffer.alloc(1e6), n = fs.readSync(fd, b, 0, b.length, 0); fs.closeSync(fd); log = b.toString('utf8', 0, n); } catch {}
+  return { py: forgePy().py, args: i.args, started: i.started, log };
 }
 // Smart select (Background remover tab): { image: data URL } once per picture, then { x, y } per click → { mask: base64 PNG }.
 // The picture goes to a file in the temp folder for the helper; nothing else is kept.
@@ -2156,18 +2162,20 @@ export const server = http.createServer(async (req, res) => {
       keep('forgeDir', path.win32.resolve(dir)); saveData(); // the tag list and CivitAI's "installed" list follow on their next use
       return send(res, 200, await forgeDirInfo());
     }
-    if (url.pathname === '/studio/extensions' && req.method === 'GET') return send(res, 200, installState(forgeDir()));
-    if (url.pathname === '/studio/extensions' && req.method === 'POST') { // { id }: one of extinstall.mjs's list, never a URL or folder from the page
-      const { id } = JSON.parse(await readBody(req)), why = forgeDirProblem(forgeDir());
+    if (url.pathname === '/studio/extensions' && req.method === 'GET') return send(res, 200, installState(forgeDir(), forgeRun()));
+    if (url.pathname === '/studio/extensions' && req.method === 'POST') { // { id, again }: one of extinstall.mjs's list, never a URL or folder from the page. again: the one that is there goes
+      const { id, again } = JSON.parse(await readBody(req)), why = forgeDirProblem(forgeDir());
       if (why) return send(res, 409, { error: `Set Forge’s folder first (Settings → Forge): ${why}` });
-      return send(res, 200, await installExtension(id, path.win32.resolve(forgeDir())));
+      const r = await installExtension(id, path.win32.resolve(forgeDir()), { py: forgePy().py, again: again === true });
+      if (id === 'rembg') smart.stop(); // the helper that ran without it
+      return send(res, 200, r || {});
     }
     if (url.pathname === '/studio/learn' && req.method === 'GET') return send(res, 200, lessons()); // the Learn tab: public\learn\*.txt in name order
-    if (url.pathname === '/studio/extindex' && req.method === 'GET') return send(res, 200, await extensionIndex(forgeDir())); // the Extensions tab
-    if (url.pathname === '/studio/extindex' && req.method === 'POST') { // { url }: must be an address in the index
-      const { url: u } = JSON.parse(await readBody(req)), why = forgeDirProblem(forgeDir());
+    if (url.pathname === '/studio/extindex' && req.method === 'GET') return send(res, 200, await extensionIndex(forgeDir(), forgeRun())); // the Extensions tab
+    if (url.pathname === '/studio/extindex' && req.method === 'POST') { // { url, again }: must be an address in the index
+      const { url: u, again } = JSON.parse(await readBody(req)), why = forgeDirProblem(forgeDir());
       if (why) return send(res, 409, { error: `Set Forge’s folder first (Settings → Forge): ${why}` });
-      return send(res, 200, await installFromIndex(u, path.win32.resolve(forgeDir())));
+      return send(res, 200, await installFromIndex(u, path.win32.resolve(forgeDir()), { py: forgePy().py, again: again === true }));
     }
     if (url.pathname === '/studio/backups' && req.method === 'GET') return send(res, 200, { keep: 14, items: backupList() });
     if (url.pathname === '/studio/backups' && req.method === 'POST') return send(res, 200, backupOp(JSON.parse(await readBody(req))));

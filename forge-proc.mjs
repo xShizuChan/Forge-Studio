@@ -1,6 +1,6 @@
 // Forge Studio: starts, watches and stops Forge (the one-window launcher). Node stdlib only.
 // Forge runs as <venv>\Scripts\python.exe launch.py in its own folder, with COMMANDLINE_ARGS in the environment: nothing in
-// Forge's folder is changed, and the user's own options are read from webui-user.bat (never written).
+// Forge's folder is changed (only its tmp folder made), and the user's own options are read from webui-user.bat (never written).
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
@@ -165,6 +165,7 @@ export function makeForge({ root, dir, url, opts }) {
   function spawnForge() {
     const p = plan(), { py, venv } = python(p.u);
     if (!py) return set('needs-setup');
+    try { fs.mkdirSync(path.join(dir(), 'tmp'), { recursive: true }); } catch {} // webui.bat makes it: without it Forge Couple does not load
     fs.mkdirSync(LOGS, { recursive: true });
     try { fs.renameSync(LOG, path.join(LOGS, 'forge.prev.log')); } catch {}
     const fd = fs.openSync(LOG, 'w'), env = { ...process.env };
@@ -247,7 +248,8 @@ export function makeForge({ root, dir, url, opts }) {
       spawnSync('taskkill', taskkill(withChildren(listAll(), killList(list, pid))), { windowsHide: true, stdio: 'ignore', timeout: 15e3 });
       dropPid();
     },
-    info() { const p = plan(); return { ...st, managed: !!pid, mode: (pid ? last?.page : p.page) ? 'page' : 'api', args: pid && last?.args || p.args, user: p.u.args }; },
+    info() { const p = plan(); return { ...st, managed: !!pid, mode: (pid ? last?.page : p.page) ? 'page' : 'api', args: pid && last?.args || p.args, user: p.u.args,
+      started: pid ? Date.parse(last?.started) || 0 : st.state === 'external' ? st.since : 0 }; }, // ms; of one that Studio did not start: when Studio first saw it
     log(lines = 200) {
       try {
         const fd = fs.openSync(LOG, 'r'), size = fs.fstatSync(fd).size, n = Math.min(size, 64 * 1024), buf = Buffer.alloc(n);

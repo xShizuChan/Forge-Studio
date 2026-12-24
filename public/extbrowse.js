@@ -50,6 +50,8 @@ function setup() {
     S = idx.value; disabled = opts.status === 'fulfilled' && Array.isArray(opts.value.disabled_extensions) ? opts.value.disabled_extensions : null;
     fill(); draw();
   }
+  // the version for Forge Neo of an extension that isn't marked for it: another one of the list with the same folder name
+  const isNeo = x => x.tags.includes('forge-neo'), twin = x => !isNeo(x) && S.items.find(i => isNeo(i) && i.folder.toLowerCase() === x.folder.toLowerCase());
   const isOff = x => !!disabled && disabled.some(d => d.toLowerCase() === x.present.toLowerCase());
   function draw() {
     if (!S) return;
@@ -64,12 +66,12 @@ function setup() {
       const i = S.items.indexOf(x), busy = S.busy === x.url, off = isOff(x);
       const state = x.present
         ? (disabled ? `<label title="${off ? 'Off: Forge skips it. Switch on, then restart Forge' : 'On. Switch off to make Forge skip it after a restart (the folder stays)'}"><span class="state">${off ? 'Off' : 'On'}</span><input type="checkbox" class="switch" data-toggle="${i}"${off ? '' : ' checked'}></label>` : `<span class="tag">Installed</span>`)
-        : x.done ? `<span class="tag">Installed · restart Forge</span>`
         : `<button class="primary sm" data-install="${i}"${S.busy ? ' disabled' : ''}>${busy ? 'Installing…' : 'Install'}</button>`;
+      const note = off ? '' : x.wait ? 'Restart Forge to load it.' : x.why ? `Forge had a problem loading it. ${esc(x.why)}${twin(x) ? ` Install the version for Forge Neo instead: ${esc(twin(x).name)}` : ''}` : x.other ? `Its folder holds another version now: ${esc(x.other)}` : '';
       return `<article class="excard${x.present ? ' in' : ''}">` +
         `<div class="exhead"><b>${esc(x.name)}</b><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="Open on GitHub" aria-label="Open ${esc(x.name)} on GitHub">${icon('link')}</a></div>` +
         `<div class="exdesc" title="${esc(x.description)}">${esc(x.description)}</div>` +
-        `<div class="extags">${x.tags.map(t => `<span class="tag${t === 'forge-neo' ? ' neo' : ''}" title="${esc(S.tags[t] || '')}">${esc(t === 'forge-neo' ? 'Forge Neo' : t)}</span>`).join('')}</div>` +
+        `<div class="extags">${x.tags.map(t => `<span class="tag${t === 'forge-neo' ? ' neo' : ''}" title="${esc(S.tags[t] || '')}">${esc(t === 'forge-neo' ? 'Forge Neo' : t)}</span>`).join('')}</div>` + (note ? `<p class="note">${note}</p>` : '') +
         `<div class="exfoot"><span title="GitHub stars">★ ${x.stars}</span>${x.updated ? `<span title="Last change">${esc(x.updated)}</span>` : ''}${state}</div></article>`;
     }
   }
@@ -77,20 +79,22 @@ function setup() {
     if (e.target.closest('#exMore')) { limit += PAGE; draw(); return; }
     const b = e.target.closest('[data-install]'); if (!b) return;
     const x = S.items[+b.dataset.install];
-    if (!await ask(`${x.name}: ${x.description || 'no description'}.\n\nIt is downloaded from ${x.url} into\n${S.dir}\\${x.folder}\n\nForge must restart afterward to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.`, { title: `Install ${x.name}?`, ok: 'Install' })) return;
+    if (!await ask(`${x.name}: ${x.description || 'no description'}.\n\nIt is downloaded from ${x.url} into\n${S.dir}\\${x.folder}\n\n` +
+      (isNeo(x) ? '' : `The list does not mark it as made for Forge Neo, so Forge may not be able to load it.${twin(x) ? ` There is a version that is: ${twin(x).name}.` : ''}\n\n`) +
+      (x.other ? `That folder holds another version now (${x.other}). It moves to the folder extensions-old, beside extensions. Delete it whenever you like.\n\n` : '') + `Forge must restart afterward to load it. On that start Forge also installs the Python packages it needs, which can take a few minutes.`, { title: `Install ${x.name}?`, ok: 'Install' })) return;
     S.busy = x.url; draw();
-    try { await api('/studio/extindex', { method: 'POST', body: { url: x.url } }); toast(`${x.name} is installed. Restart Forge to load it.`); }
+    try { await api('/studio/extindex', { method: 'POST', body: { url: x.url, again: !!x.other } }); toast(`${x.name} is installed. Restart Forge to load it.`); }
     catch (err) { toast(`Could not install ${x.name}: ${err.message}`, 'bad'); }
-    await load();
+    loadExtState(); await load();
   };
   $('#exGrid').onchange = async e => {
     const t = e.target.closest('[data-toggle]'); if (!t) return;
     const x = S.items[+t.dataset.toggle], next = toggled(disabled, x.present, t.checked);
-    try { await api('/sdapi/v1/options', { method: 'POST', body: { disabled_extensions: next } }); disabled = next; toast(`${x.name} is ${t.checked ? 'on' : 'off'} after Forge restarts`); }
+    try { await api('/sdapi/v1/options', { method: 'POST', body: { disabled_extensions: next } }); disabled = next; loadExtState(); toast(`${x.name} is ${t.checked ? 'on' : 'off'} after Forge restarts`); }
     catch (err) { toast(`Could not change that: ${err.message}`, 'bad'); }
     draw();
   };
 
   fill();
-  window.ExtBrowse = { shown() { fill(); if (started) return; started = true; load(); }, reload: load };
+  window.ExtBrowse = { shown() { fill(); started = true; load(); }, reload() { if (started) load(); } }; // reload: Forge came back (extensions.js)
 }

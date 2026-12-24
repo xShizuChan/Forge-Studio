@@ -36,7 +36,7 @@ import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts
 import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
 import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, isForge, forgePython, killList, withChildren, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
 import zlib from 'node:zlib';
-import { EXTENSIONS, extInfo, presentAs } from './extinstall.mjs';
+import { EXTENSIONS, extInfo, presentAs, loadErrors, installState } from './extinstall.mjs';
 import { autoScripts, argKind, autoArgs, slugOf, compat, worksWith } from './public/autoext.js';
 import { pictureStats, brokenLook, shrink } from './public/corrupt.js';
 import { makeCull } from './public/cull.js';
@@ -662,15 +662,43 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
     assert.deepEqual(withChildren(null, [10]), [10]);
   }
 }
-{ // extension install: a fixed list of official repositories; nothing from the page becomes a URL or a folder
-  assert.deepEqual(Object.fromEntries(Object.entries(EXTENSIONS).map(([k, v]) => [k, v.repo])), { adetailer: 'Haoming02/ADetailer-Neo', dynprompts: 'adieyal/sd-dynamic-prompts',
+{ // extension install: a fixed list of repositories; nothing from the page becomes a URL or a folder
+  assert.deepEqual(Object.fromEntries(Object.entries(EXTENSIONS).map(([k, v]) => [k, v.repo])), { adetailer: 'Haoming02/ADetailer-Neo', dynprompts: 'abzaloff/sd-dynamic-prompts',
     couple: 'Haoming02/sd-forge-couple', layerdiffuse: 'lllyasviel/sd-forge-layerdiffuse', detaildaemon: 'muerrilla/sd-webui-detail-daemon', rembg: 'AUTOMATIC1111/stable-diffusion-webui-rembg', tagger: 'hirorohi03/stable-diffusion-webui-wd14-tagger' });
   const x = extInfo('detaildaemon');
   assert.equal(x.url, 'https://github.com/muerrilla/sd-webui-detail-daemon.git'); assert.equal(x.zipPath, '/muerrilla/sd-webui-detail-daemon/zip/HEAD'); assert.equal(x.folder, 'sd-webui-detail-daemon');
   for (const bad of ['controlnet', 'toString', '__proto__', '../x', 'https://github.com/evil/x', '', null, undefined, 1, ['adetailer']]) assert.equal(extInfo(bad), null);
-  assert.equal(presentAs(['ADetailer-Neo-main', 'x'], 'ADetailer-Neo'), 'ADetailer-Neo-main');
-  assert.equal(presentAs(['sd-dynamic-prompts'], 'sd-dynamic-prompts'), 'sd-dynamic-prompts');
-  assert.equal(presentAs(['sd-dynamic-promptsX', 'other'], 'sd-dynamic-prompts'), '');
+  // which folder holds it: the clone of its repository under any name, one with its name, GitHub's zip unpacked by hand; never another extension's clone
+  const ad = { repo: 'a/adetailer', folder: 'adetailer' }, from = o => n => o[n] || '';
+  assert.equal(presentAs(['x', 'ADetailer-main'], ad), 'ADetailer-main');
+  assert.equal(presentAs(['adetailer-ultimate'], ad, from({ 'adetailer-ultimate': 'b/adetailer-ultimate' })), '');
+  assert.equal(presentAs(['adetailer', 'adetailer-main'], ad, from({ adetailer: 'b/adetailer', 'adetailer-main': 'A/ADetailer' })), 'adetailer-main');
+  assert.equal(presentAs(['adetailerX', 'other'], ad), '');
+}
+{ // why an extension did not load, from Forge's log (blocks as Forge Neo writes them), and what else keeps one from working
+  const X = 'C:\\Forge\\extensions\\', tb = (what, file, ...err) => ['*** ' + what, '    Traceback (most recent call last):', '      File "C:\\Forge\\modules\\scripts.py", line 5, in load', ...file.map(f => '      File "' + X + f + '", line 7, in <module>'), ...err.map(e => '    ' + e), '', '---'].join('\r\n');
+  const log = ['Python 3.13', '*** Error running install.py for extension ' + X + 'old-rembg.', '*** Command: "python.exe" "' + X + 'old-rembg\\install.py"', '*** Error code: 1', '*** stderr: Traceback (most recent call last):',
+    '***     raise RuntimeError(message)', '*** ERROR: No matching distribution found for rembg==2.0.50', '***', 'Installing something else', 'RuntimeError: not part of it',
+    '*** Error running install.py for extension ' + X + 'offline.', '*** Error code: 1', '*** stderr: ERROR: Could not find a version (NewConnectionError: getaddrinfo failed)', 'More text',
+    tb('Error loading script: tagger.py', ['tagger\\scripts\\tagger.py', 'tagger\\tagger\\ui.py'], "ModuleNotFoundError: No module named 'modules.deepbooru'"),
+    tb('Error loading script: tagger.py', ['tagger\\scripts\\again.py'], 'ValueError: a later one'), tb('Error loading script: own.py', [], 'ValueError: Forge’s own script'),
+    tb('Error calling: ' + X + 'couple\\scripts\\fc.py/ui', ['couple\\scripts\\fc.py'], "FileNotFoundError: [WinError 3] The system cannot find the path specified: 'tmp'"), 'Startup time: 40s',
+    tb('Error executing callback app_started_callback for ' + X + 'late\\scripts\\api.py', ['late\\scripts\\api.py'], 'KeyError: 1'), tb('Error running process: ' + X + 'fine\\scripts\\p.py', ['fine\\scripts\\p.py'], 'ValueError: in one picture')].join('\r\n');
+  assert.deepEqual(loadErrors(log), { 'old-rembg': 'ERROR: No matching distribution found for rembg==2.0.50', offline: 'its packages could not be downloaded (no connection to pypi.org)', tagger: "ModuleNotFoundError: No module named 'modules.deepbooru'",
+    couple: "FileNotFoundError: [WinError 3] The system cannot find the path specified: 'tmp'", late: 'KeyError: 1' });
+  assert.deepEqual([loadErrors(''), loadErrors(null)], [{}, {}]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-ext-')), tag = 'stable-diffusion-webui-wd14-tagger', git = (name, repo) => { fs.mkdirSync(path.join(dir, 'extensions', name, '.git'), { recursive: true }); fs.writeFileSync(path.join(dir, 'extensions', name, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/' + repo + '.git\n'); };
+  git(tag, 'picobyte/' + tag); git('ADetailer-Neo-main', 'Haoming02/ADetailer-Neo'); fs.mkdirSync(path.join(dir, 'venv', 'Scripts'), { recursive: true });
+  const st = (forge, cfg) => { fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(cfg || {})); return installState(dir, forge).list; }, py = path.join(dir, 'venv', 'Scripts', 'python.exe'), bad = tb('Error loading script: t.py', [tag + '\\t.py'], "ModuleNotFoundError: No module named 'jsonschema'");
+  let l = st({ started: Date.now() + 6e4, log: bad.replaceAll('C:\\Forge', dir) });
+  assert.deepEqual([l.tagger.present, l.tagger.other, l.tagger.off, l.tagger.wait, l.tagger.why], [tag, 'picobyte/' + tag, false, false, "Forge’s log says: ModuleNotFoundError: No module named 'jsonschema'"]); // the other tagger with the same folder name
+  assert.deepEqual([l.adetailer.present, l.adetailer.other, l.couple.present, l.rembg.present], ['ADetailer-Neo-main', '', '', '']);
+  l = st({ started: Date.now() - 6e4, args: '--api --skip-install', log: bad }, { disabled_extensions: [tag.toUpperCase()] });
+  assert.ok(l.tagger.off && l.tagger.wait && /--skip-install/.test(l.tagger.why) && !l.adetailer.off);
+  assert.match(st({}, { disable_all_extensions: 'extra' }).adetailer.why, /skip every added extension/); assert.equal(st({}).adetailer.wait, false); // no Forge runs: nothing to wait for
+  fs.mkdirSync(path.join(dir, 'venv', 'Lib', 'site-packages', 'rembg'), { recursive: true }); fs.writeFileSync(path.join(dir, 'venv', 'Lib', 'site-packages', 'rembg', '__init__.py'), '');
+  assert.equal(st({ py }).rembg.present, 'rembg'); assert.equal(st({}).rembg.present, '');
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 { // Other extensions: which scripts get a panel, and the exact args sent
   const info = [

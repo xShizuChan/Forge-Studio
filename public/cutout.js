@@ -23,8 +23,7 @@ async function load(src, fname, from) { // from: the URL of the picture src was 
   undo = []; $('#coImg').src = pic.src; $('#coImg').hidden = false; $('#coDrop').classList.add('has');
   cv.hidden = false; $('#coEmpty').hidden = true; $('#coSide').hidden = false; drawEmote();
   fill($('#coModel'), CUT_MODELS, cutModel());
-  const x = await api('/studio/extensions').then(s => s.list?.rembg).catch(() => null);
-  $('#coInstall').hidden = !x || !!x.present;
+  loadExtState(); // #coInstall: is Rembg there?
 }
 function clear() {
   orig = null; undo = []; cv.hidden = true; $('#coEmpty').hidden = false; $('#coSide').hidden = true;
@@ -44,7 +43,7 @@ async function removeBg() {
     tidy(); if (model === 'birefnet-general') store.set('birefnetOk', '1');
     toast('Background removed ✓ Click Keep part or Remove part for anything it got wrong'); drawEmote();
   } catch (e) {
-    if (/no background remover/i.test(e.message)) $('#coInstall').hidden = false;
+    if (/no background remover/i.test(e.message)) loadExtState();
     toast('Could not remove the background: ' + e.message, 'bad');
   } finally { busy = b.disabled = false; b.textContent = 'Remove background'; }
 }

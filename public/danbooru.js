@@ -1,10 +1,11 @@
 // Forge Studio: Danbooru browser. Search Danbooru's pictures by tag (through server.mjs → danbooru.mjs, which also streams the
-// pictures), open one big with its tags, and send the tags, the picture, or both to Text → Image, Image → Image, Inpaint or
-// Video. SFW shows general and sensitive pictures; NSFW shows all, blurred until clicked (the same blur setting as CivitAI).
+// pictures), open one big with its tags, and send the tags, the picture, or both to Create, or the picture to PNG Info (send.js).
+// SFW shows general and sensitive pictures; NSFW shows all, blurred until clicked (the same blur setting as CivitAI).
 // A module loaded after app.js; uses its helpers ($, $$, api, esc, icon, store, toast, show, setMode, writeForm, persist).
 
 // Danbooru tags as a prompt: spaces for underscores (short tags like ^_^ stay), brackets escaped.
 import { appendTags } from './zoom.js';
+import { sendBtn as button, sendMenu as menu, send } from './send.js';
 
 export const tagsToText = tags => tags.map(t => (t.length <= 3 || !/[a-z]/i.test(t) ? t : t.replace(/_/g, ' ')).replace(/[()]/g, '\\$&')).join(', ');
 export const niceTags = tags => tags.map(t => t.replace(/_/g, ' ')).join(', '); // for titles: no prompt escaping
@@ -80,7 +81,7 @@ function setup() {
     } finally { if (my === seq) { loading = false; $('#dbMore').hidden = !more || !items.length; } }
   }
   const skeleton = () => Array(12).fill('<div class="cvcard skel"><div class="cvthumb"></div><div class="cvbody"><i></i><i></i></div></div>').join('');
-  const sendBtn = (i, cls = 'mini') => `<button class="${cls}" data-send-db="${i}" title="Send the tags, the picture, or both to Create">Send ${icon('down')}</button>`;
+  const sendBtn = (i, cls) => button(`data-send-db="${i}"`, cls);
   function draw() {
     if (!items.length) { $('#dbGrid').innerHTML = `<div class="empty">${icon('search')}<b>Nothing found</b><span>Try other tags. Danbooru writes them with underscores: long_hair, blue_eyes.</span></div>`; return; }
     $('#dbGrid').innerHTML = items.map((p, i) => `<article class="cvcard dbcard" data-i="${i}">` +
@@ -126,12 +127,13 @@ function setup() {
     const tag = t.closest('[data-tag]'); if (tag) { picked.has(tag.dataset.tag) ? picked.delete(tag.dataset.tag) : picked.add(tag.dataset.tag); return drawPost(); }
     const all = t.closest('[data-all]'), none = t.closest('[data-none]');
     if (all || none) { for (const x of p.tags[(all || none).dataset[all ? 'all' : 'none']]) all ? picked.add(x) : picked.delete(x); return drawPost(); }
-    if (t.closest('#dbdSendTags')) return sendTo(p, 'tags', true);
+    if (t.closest('#dbdSendTags')) return send(forSend(p), 'txt2img words');
     const s = t.closest('[data-send-db]'); if (s) sendMenu(p, s);
   });
   const tagsPicked = () => open ? GROUPS.flatMap(([g]) => open.tags[g]).filter(t => picked.has(t)) : [];
   // tags for a post: the selected ones when it is the open post, else the default groups
-  const tagsOf = p => p === open ? tagsPicked() : GROUPS.filter(([g]) => DEFAULT_ON.has(g)).flatMap(([g]) => p.tags[g]);
+  const byDefault = p => GROUPS.filter(([g]) => DEFAULT_ON.has(g)).flatMap(([g]) => p.tags[g]);
+  const tagsOf = p => p === open ? tagsPicked() : byDefault(p);
 
   // ---------- what a tag means: hover (or keyboard focus) on a tag chip in an open post, after a short wait ----------
   // Answers stay in this page's memory (Studio keeps nothing); an error or "slow down" shows nothing. ponytail: no long-press for touch
@@ -161,32 +163,18 @@ function setup() {
   addEventListener('keydown', e => { if (e.key === 'Escape') hideWiki(); }, true);
   $('#dbDlg').addEventListener('close', hideWiki);
 
-  // ---------- Send to…: one menu for the cards and the open post ----------
-  function sendMenu(p, btn) {
-    const m = $('#dbSendPop'); m.pic = p; ($('#dbDlg').open ? $('#dbDlg') : document.body).append(m); // inside the open drawer, else it can't be clicked
-    m.innerHTML = `<h3>Send to Create</h3>` +
-      `<button data-go="tags"><b>Tags → prompt</b><span class="hint">Text → Image: the tags become the prompt</span></button>` +
-      ['img2img', 'inpaint', 'video'].map(mode => `<button data-go="${mode}" data-with="1"><b>${MODES[mode]}: picture + tags</b><span class="hint">The picture as the start image, the tags as the prompt</span></button>` +
-        `<button data-go="${mode}"><b>${MODES[mode]}: picture only</b><span class="hint">Your prompt stays as it is</span></button>`).join('');
-    m.showPopover(); placePop(m, btn);
-  }
-  $('#dbSendPop').onclick = e => {
-    const b = e.target.closest('[data-go]'); if (!b) return;
-    $('#dbSendPop').hidePopover(); sendTo($('#dbSendPop').pic, b.dataset.go, b.dataset.go === 'tags' || !!b.dataset.with);
-  };
-  async function sendTo(p, mode, withTags) { // mode 'tags' (prompt only, Text → Image), or img2img / inpaint / video with the picture
-    const tags = tagsOf(p);
-    if (withTags && !tags.length) return toast('Select some tags first', 'bad');
-    if ($('#dbDlg').open) $('#dbDlg').close();
-    let added = 0, from;
-    if (withTags) { const was = readForm().prompt, r = appendTags(was, tagsToText(tags).split(', ')); added = r.added; from = (b => b ? b.length + 2 : 0)(was.replace(/[\s,]+$/, '')); window.Undo?.mark('Tags from a Danbooru post'); writeForm({ prompt: r.text }); } // added to your prompt, not instead of it
-    show('create');
-    if (mode === 'tags') { setMode('txt2img'); return added ? landed('#prompt', `${added} tags added to the prompt`, { from }) : toast('Those tags are already in the prompt'); }
-    if (p.video) return toast('That post is a video: only its tags can be sent', 'bad');
-    setMode(mode); if (mode === 'video') window.Video.wantImage();
-    await window.Inpaint.setImage(proxied(p.file || p.sample));
-    $('#initCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    landed('#initCard', `Start image set: ${MODES[mode]}${withTags ? `, ${added} tags added to the prompt` : ''}`);
+  // ---------- Send (send.js): one menu for the cards and the open post ----------
+  const sendMenu = (p, btn) => menu(btn, forSend(p));
+  function forSend(p) {
+    const tags = tagsOf(p); // now: the drawer closes before they are written
+    return { tint: 'danbooru', url: proxied(p.file || p.sample), still: !p.video, words: 'tags', stop: tags.length ? '' : 'Select some tags first',
+      info: { from: 'Danbooru', tags: tagsToText(byDefault(p)) },
+      write(what, alone) { // added to your prompt, not instead of it
+        const was = readForm().prompt, r = appendTags(was, tagsToText(tags).split(', ')), base = was.replace(/[\s,]+$/, '');
+        window.Undo?.mark('Tags from a Danbooru post'); writeForm({ prompt: r.text });
+        if (alone) r.added ? landed('#prompt', `${plural(r.added, 'tag')} added to the prompt`, { from: base ? base.length + 2 : 0 }) : toast('Those tags are already in the prompt');
+        return `, ${plural(r.added, 'tag')} added to the prompt`;
+      } };
   }
   addEventListener('keydown', e => { if ($('#dbDlg').open && open && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest?.('input, select, textarea')) { const i = items.indexOf(open) + (e.key === 'ArrowLeft' ? -1 : 1); if (items[i]) openPost(items[i]); } });
 

@@ -1092,8 +1092,8 @@ pre.block { font: 13px/1.5 var(--mono); margin-top: 8px; }
 .menubtn { gap: 4px; }
 .menubtn svg.i { width: 12px; height: 12px; opacity: .7; transition: transform .15s; }
 .menubtn[aria-expanded="true"] svg.i { transform: rotate(180deg); }
-.menuwrap .libmenu h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 6px 10px 2px; }
-.menuwrap .libmenu h3:first-child { margin-top: 2px; }
+:is(.menuwrap .libmenu, .sendpop) h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 6px 10px 2px; }
+:is(.menuwrap .libmenu, .sendpop) h3:first-child { margin-top: 2px; }
 
 /* ---------- Cutout (cutout.js) ---------- */
 .codrop { min-height: 200px; }
@@ -1601,8 +1601,8 @@ header .arrangebar > span { flex: 1 1 320px; }
 
 /* ---- Danbooru (danbooru.js): reuses the CivitAI grid, cards, drawer and blur ---- */
 .dbhint { margin: -4px 0 10px; }
-.cvgrid .dbcard .cvbody > .between { align-items: center; gap: 6px; }
-.dbcard .cvbody .mini svg { width: 12px; height: 12px; }
+.cvgrid .cvbody > .between { align-items: center; gap: 6px; }
+.cvbody .mini svg, .cvsend svg { width: 12px; height: 12px; }
 .dbstage { position: relative; overflow: hidden; border-radius: var(--r); background: var(--well); display: grid; place-items: center; max-height: 60vh; }
 .dbstage img, .dbstage video { max-width: 100%; max-height: 60vh; object-fit: contain; }
 .dbstage .cvmature { inset: auto 10px 48%; }
@@ -1610,9 +1610,13 @@ header .arrangebar > span { flex: 1 1 320px; }
 .dbtags { margin-bottom: 8px; }
 .dbtags .chip { text-transform: none; }
 .dbsource { overflow-wrap: anywhere; }
-.sendpop { min-width: 260px; }
-.sendpop button { flex-direction: column; align-items: flex-start; gap: 1px; }
-.sendpop button .hint { font-weight: 400; }
+.sendpop:popover-open { display: grid; grid-template-columns: repeat(3, auto); gap: 2px; } /* the three modes side by side: every choice shows without scrolling, on a laptop too */
+.sendpop :is(h3, [data-go^="txt2img"]) { grid-column: 1 / -1; }
+.sendpop button { padding-block: 6px; }
+/* the Send button on a picture of a model's page; not in fullscreen, where the menu would be behind the picture */
+.cvsend { position: absolute; left: 12px; bottom: 12px; z-index: 3; background: rgba(0, 0, 0, .55); color: #fff; }
+.cvsend:hover { background: rgba(0, 0, 0, .75); }
+:is(:fullscreen, .zoomfull) .cvsend { display: none; }
 .tagpop { padding: 4px; max-height: 40vh; }
 .tagpop button { gap: 10px; }
 .tagpop .tname { flex: 1; }

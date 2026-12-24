@@ -1,8 +1,9 @@
 // Forge Studio: CivitAI browser. Search and filter CivitAI's models (through server.mjs, which caches and checks what is
 // already installed), open one for its pictures, versions, trigger words, files and example settings, and download a
 // file into Forge's models folder with live progress. Pictures: CivitAI's picture feed, each with the settings its maker shared, to
-// use in Create. A module loaded after app.js; uses its helpers ($, api, toast…).
-import { parseInfo } from './pnginfo.js';
+// use in Create or send on (send.js). A module loaded after app.js; uses its helpers ($, api, toast…).
+import { parseInfo, fileName, stem, loraOf, promptLoras } from './pnginfo.js';
+import { sendBtn, sendMenu } from './send.js';
 
 // ---------- CivitAI descriptions are HTML: rebuild them from an allow-list (text, simple formatting, safe links) ----------
 const KEEP = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'BLOCKQUOTE', 'CODE', 'PRE', 'HR', 'A']);
@@ -42,44 +43,55 @@ export function metaParts(m) {
     ['Hires upscale', m['Hires upscale']], ['Hires upscaler', m['Hires upscaler']]].filter(([, v]) => v !== undefined && v !== null && v !== '' && typeof v !== 'object');
   return { prompt: String(m.prompt || '').trim(), negative: String(m.negativePrompt || '').trim(), params: Object.fromEntries(pairs.map(([k, v]) => [k, one(v)])) };
 }
-// The same as Forge text (for copying): prompt, "Negative prompt: …", the settings line.
+// The same as Forge text (PNG Info's raw text): prompt, "Negative prompt: …", the settings line.
 export function metaToInfotext(m) {
   const r = metaParts(m); if (!r) return '';
   const params = Object.entries(r.params).map(([k, t]) => `${k}: ${/[,:"]/.test(t) ? JSON.stringify(t) : t}`).join(', ');
   return [r.prompt, r.negative ? `Negative prompt: ${r.negative}` : '', params].filter(Boolean).join('\n');
 }
-// What a picture was made with, from its three lists (civitaiResources: on-site generations; resources and hashes: A1111 / Forge
-// pictures), each once: [{ kind: 'ckpt' | 'lora' | 'other', name, weight, versionId, hash }].
+// What a picture was made with, from all the places CivitAI keeps it (civitaiResources: its own generator; resources and hashes: A1111 and
+// Forge pictures; additionalResources, "Lora_0 …" and "Lora weights": ComfyUI ones), each once:
+// [{ kind: 'ckpt' | 'lora' | 'other', name, weight, versionId, hash }].
 const KIND = t => /^(checkpoint|model|diffusionmodel)$/i.test(t) ? 'ckpt' : /^(lora|locon|dora|lycoris)$/i.test(t) ? 'lora' : 'other';
 export function picResources(m) {
-  const out = [];
+  const out = [], list = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [], pairs = v => v && typeof v === 'object' ? Object.entries(v) : [];
   const add = r => {
-    r.name = String(r.name || '').trim(); r.hash = String(r.hash || '').toLowerCase().replace(/[^0-9a-f]/g, ''); r.versionId = +r.versionId || 0;
-    const same = out.find(x => (r.versionId && x.versionId === r.versionId) || (r.hash && x.hash === r.hash) || (r.name && x.kind === r.kind && x.name.toLowerCase() === r.name.toLowerCase()));
-    if (!same) return void out.push({ kind: r.kind, name: r.name, weight: r.weight, versionId: r.versionId, hash: r.hash });
+    const name = String(r.name || '').trim(), file = fileName(name), w = parseFloat(r.weight);
+    r = { kind: r.kind, name: name.endsWith(file) ? name : file, weight: isNaN(w) ? undefined : w, versionId: +r.versionId || 0, // a title may hold a slash: only a file's name is cut
+      hash: String(r.hash || '').toLowerCase().replace(/[^0-9a-f]/g, '').replace(/^e3b0c442.*/, '') }; // that one is an empty file's
+    if (!r.name && !r.versionId && !r.hash) return;
+    const same = out.find(x => (r.versionId && x.versionId === r.versionId) || (r.hash && x.hash === r.hash) || (r.name && x.kind === r.kind && stem(x.name) === stem(r.name)));
+    if (!same) return void out.push(r);
     for (const k of ['name', 'weight', 'versionId', 'hash']) if ((same[k] === undefined || same[k] === '' || same[k] === 0) && r[k] !== undefined && r[k] !== '') same[k] = r[k];
   };
   if (!m || typeof m !== 'object') return out;
-  for (const c of Array.isArray(m.civitaiResources) ? m.civitaiResources : []) if (c && typeof c === 'object') add({ kind: KIND(c.type), name: '', weight: c.weight, versionId: c.modelVersionId });
-  for (const r of Array.isArray(m.resources) ? m.resources : []) if (r && typeof r === 'object') add({ kind: KIND(r.type), name: r.name, weight: r.weight, hash: r.hash });
-  for (const [k, h] of Object.entries(m.hashes && typeof m.hashes === 'object' ? m.hashes : {})) {
+  for (const c of list(m.civitaiResources)) add({ kind: KIND(c.type), weight: c.weight, versionId: c.modelVersionId });
+  for (const r of list(m.resources)) add({ kind: KIND(r.type), name: r.name, weight: r.weight, hash: r.hash });
+  for (const r of list(m.additionalResources)) add({ kind: KIND(r.type), name: r.name, weight: r.strength });
+  for (const [k, h] of pairs(m.hashes)) {
     if (k === 'model') add({ kind: 'ckpt', name: m.Model, hash: h });
+    else if (k === 'vae') add({ kind: 'other', name: m.VAE, hash: h });
     else if (/^lora:/i.test(k)) add({ kind: 'lora', name: k.slice(5), hash: h });
   }
+  for (const k of Object.keys(m)) { const n = /^(lora_\d+) model name$/i.exec(k)?.[1]; if (n) add({ kind: 'lora', name: m[k], weight: m[`${n} Strength model`], hash: m[`${n} Model hash`] }); }
+  for (const [name, weight] of pairs(m['Lora weights'])) add({ kind: 'lora', name, weight });
   if (m['Model hash']) add({ kind: 'ckpt', name: m.Model, hash: m['Model hash'] });
   return out;
 }
 // The prompt with each installed LoRA under the name Forge knows it by: a <lora:X:w> whose X is the resource's name (or one of its
 // CivitAI file names) gets the installed name; an installed LoRA with no tag gets <lora:name:weight> at the end (CivitAI's own
 // generator lists LoRAs only as resources). list: [{ name, files, installedName, weight }].
-export function fixLoraNames(prompt, list) {
-  let p = String(prompt || '');
+// guessed: takes the ones added whose strength nobody says (1). hires: the picture's hires prompt; a LoRA with its tag there isn't added here.
+export function fixLoraNames(prompt, list, guessed, hires) {
+  let p = String(prompt || ''); const there = promptLoras(hires || '').map(l => stem(l.name));
   for (const r of list || []) {
     if (!r?.installedName) continue;
-    const names = [r.name, r.installedName, ...(r.files || [])].filter(Boolean).map(s => String(s).trim().toLowerCase());
+    const names = [r.name, r.installedName, ...(r.files || [])].filter(Boolean).map(stem);
     let hit = false;
-    p = p.replace(/<lora:([^:>]+)((?::[^>]*)?)>/gi, (all, n, rest) => names.includes(n.trim().toLowerCase()) ? (hit = true, `<lora:${r.installedName}${rest}>`) : all);
-    if (!hit) { p = p.replace(/[\s,]+$/, ''); p += `${p ? ', ' : ''}<lora:${r.installedName}:${r.weight ?? 1}>`; }
+    p = p.replace(/<lora:([^:>]+)((?::[^>]*)?)>/gi, (all, n, rest) => names.includes(stem(n)) ? (hit = true, `<lora:${r.installedName}${rest}>`) : all);
+    if (hit || names.some(n => there.includes(n))) continue;
+    p = p.replace(/[\s,]+$/, ''); p += `${p ? ', ' : ''}<lora:${r.installedName}:${r.weight ?? 1}>`;
+    if (r.weight === undefined) guessed?.push(r.installedName);
   }
   return p;
 }
@@ -216,6 +228,7 @@ function setup() {
   }
   $('#cvGrid').addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.replaceWith(Object.assign(document.createElement('span'), { className: 'cvnone', textContent: 'No preview' })); }, true);
   $('#cvGrid').onclick = e => {
+    const ps = e.target.closest('[data-psend]'); if (ps) { const p = pics[+ps.dataset.psend]; return sendMenu(ps, forSend(p, p.meta)); }
     const pb = e.target.closest('[data-popen]');
     if (pb) { const p = pics[+pb.dataset.popen]; if (hidden(p)) { revealed.add(p.url); return drawPics(); } return openPic(p); } // first click shows a mature picture
     const b = e.target.closest('[data-open]'); if (!b) return;
@@ -240,7 +253,8 @@ function setup() {
     const low = img && img.type !== 'video' && !hidden(img) ? ` style="background: url(&quot;${esc(thumb(img.url, 450))}&quot;) center / contain no-repeat"` : '';
     return `<div class="cvstage"${low}>${img ? (img.type === 'video' ? `<video class="${hidden(img) ? 'blur' : ''}" muted loop playsinline autoplay src="${esc(img.url)}"></video>`
         : `<img class="${hidden(img) ? 'blur' : ''}" src="${esc(thumb(img.url, 1024))}" alt="">`) + (hidden(img) ? '<span class="cvmature">Mature · click to show</span>' : '') : `<span class="cvnone">${icon('image')}No preview</span>`}` +
-      (imgs.length > 1 ? `<button class="lbnav prev" data-pic="-1" aria-label="Previous picture">${icon('left')}</button><button class="lbnav next" data-pic="1" aria-label="Next picture">${icon('right')}</button><span class="lbcount">${pic + 1} / ${imgs.length}</span>` : '') + '</div>';
+      (imgs.length > 1 ? `<button class="lbnav prev" data-pic="-1" aria-label="Previous picture">${icon('left')}</button><button class="lbnav next" data-pic="1" aria-label="Next picture">${icon('right')}</button><span class="lbcount">${pic + 1} / ${imgs.length}</span>` : '') +
+      (img && img.type !== 'video' ? sendBtn('data-msend', 'mini cvsend') : '') + '</div>';
   }
   const ahead = new Set(); // pictures asked for before they are needed (by url)
   function preload(v) { // the next and the previous picture, so clicking on is instant
@@ -262,6 +276,7 @@ function setup() {
   }
   function drawModel() {
     const m = open, v = m.versions[ver], imgs = v.images, img = imgs[pic], body = $('#cvdBody');
+    const to = [...new Set(v.files.map(fl => fl.folder || m.folder).filter(Boolean))]; // a VAE has a folder of its own (an older server names only the model's)
     const words = v.trainedWords.flatMap(w => w.split(',')).map(w => w.trim()).filter(Boolean);
     body.innerHTML =
       stageHtml(v) +
@@ -271,7 +286,7 @@ function setup() {
       (m.versions.length > 1 ? `<span class="lbl">Version</span><select id="cvdVer">${m.versions.map((x, i) => `<option value="${i}"${i === ver ? ' selected' : ''}>${esc(x.name)} · ${esc(x.baseModel)}${x.publishedAt ? ' · ' + day(x.publishedAt) : ''}${x.files.some(f => f.installed) ? ' · installed' : ''}${x.paid === 'paid' ? ' · paid' : x.paid ? ' · early access' : ''}</option>`).join('')}</select>` +
         (baseList(m).length > 1 ? `<p class="hint">This page has one file per base model (${esc(baseList(m).join(', '))}). Pick the version for the kind of model you use: a file made for one kind does not work with another.</p>` : '') : '') +
       (words.length ? `<div class="fieldhead"><span>Trigger words</span><button class="mini" id="cvdAddWords">+ Add to prompt</button><button class="mini" id="cvdCopyWords">${icon('copy')}Copy</button></div><div class="chips">${words.map(w => `<button class="chip" data-word="${esc(w)}" title="Copy">${esc(w)}</button>`).join('')}</div>` : '') +
-      `<div class="fieldhead"><span>Files</span><span class="hint">${m.folder ? `go to Forge's ${esc(m.folder)} folder` : ''}</span></div>` +
+      `<div class="fieldhead"><span>Files</span><span class="hint">${to.length ? `go to Forge's ${esc(to.join(' and '))} folder${to.length > 1 ? 's' : ''}` : ''}</span></div>` +
       `<div class="cvfiles">${v.files.map(fl => fileRow(m, v, fl)).join('') || '<p class="hint">No downloadable model file in this version.</p>'}</div>` +
       `<div id="cvdEx"></div>` +
       (v.description ? `<div class="fieldhead"><span>About this version</span></div><div class="cvdesc" id="cvdVerDesc"></div>` : '') +
@@ -295,11 +310,24 @@ function setup() {
       (fl.installed ? `<span class="ok">${icon('check')}Installed</span>` : job ? `<span class="hint">${job.state === 'waiting' ? 'Waiting…' : 'Downloading…'}</span>`
         : why ? `<span class="hint">${esc(why)}</span>` : `<button class="primary sm" data-dl="${fl.id}">${icon('save')}Download</button><button class="ghost sm" data-saveas="${fl.id}" title="Download it under a name you pick">Save as…</button>`) + '</div>';
   }
+  const metas = new Map(); // a model's pictures: url → the settings CivitAI has for it, false when it has none
+  // Send for the picture on show. The version's answer brings the settings of its first ten pictures; another one's are asked for by its number.
+  async function sendShown(btn, img) {
+    if (!metas.has(img.url) && img.id) {
+      if (btn.ariaBusy) return; btn.ariaBusy = 'true'; // a double-click
+      const slow = setTimeout(() => toast('Asking CivitAI for its settings…'), 900), wait = new Promise(ok => setTimeout(ok, 5000)); // too slow: the picture itself can go
+      const r = await Promise.race([api(`/studio/civitai/images?imageId=${img.id}&mature=1`).catch(() => null), wait]); // mature: it is on show already
+      if (r) metas.set(img.url, r.items[0]?.meta || false); else toast('CivitAI did not say this picture’s settings, so only the picture can be sent now. Try again in a moment.', 'bad');
+      clearTimeout(slow); btn.ariaBusy = null;
+    }
+    if (btn.getClientRects().length) sendMenu(btn, forSend(img, metas.get(img.url))); // still on this picture
+  }
   // example settings from the version's first picture that has them
   async function example(v) {
     const box = $('#cvdEx'), my = v;
     try {
       const r = await api(`/studio/civitai/version/${v.id}?mature=${f.mature ? 1 : 0}`);
+      for (const i of r.images) if (i.meta) metas.set(i.url, i.meta);
       if (open?.versions[ver] !== my) return;
       const meta = r.images.find(i => i.meta?.prompt || i.meta?.steps)?.meta; if (!meta) return;
       const rows = [['Sampler', meta.sampler], ['Steps', meta.steps], ['CFG', meta.cfgScale], ['Clip skip', meta.clipSkip], ['Size', meta.Size], ['Seed', meta.seed]].filter(x => x[1] !== undefined && x[1] !== '');
@@ -313,6 +341,7 @@ function setup() {
     const t = e.target, v = open.versions[ver];
     const step = t.closest('[data-pic]'), go = t.closest('[data-goto]');
     if (step || go) { pic = go ? +go.dataset.goto : (pic + +step.dataset.pic + v.images.length) % v.images.length; return drawPic(); }
+    const ms = t.closest('[data-msend]'); if (ms) return sendShown(ms, v.images[pic]);
     if (t.closest('.cvstage') && !t.closest('button') && v.images[pic] && hidden(v.images[pic])) { revealed.add(v.images[pic].url); return drawPic(); }
     const w = t.closest('[data-word]'); if (w) return copy(w.dataset.word, 'Trigger word');
     const words = v.trainedWords.flatMap(x => x.split(',')).map(x => x.trim()).filter(Boolean).join(', ');
@@ -333,7 +362,7 @@ function setup() {
     return n && n.trim() ? n.trim() : null;
   }
   async function download(m, v, fl, btn, saveAs = '') {
-    if (!saveAs && fl.sizeKB > 1048576 && !await ask(`${fl.name} is ${fmtSize(fl.sizeKB)}. Download it into Forge's ${m.folder || 'VAE'} folder?`, { title: 'Big download', ok: 'Download' })) return;
+    if (!saveAs && fl.sizeKB > 1048576 && !await ask(`${fl.name} is ${fmtSize(fl.sizeKB)}. Download it into Forge's ${fl.folder || m.folder || 'VAE'} folder?`, { title: 'Big download', ok: 'Download' })) return;
     btn.disabled = true;
     try { await api('/studio/civitai/download', { method: 'POST', body: { versionId: v.id, fileId: fl.id, mature: f.mature, saveAs } }); toast(`Downloading ${saveAs || fl.name}`); trayHidden = false; tray(false); poll(); }
     catch (e) {
@@ -449,7 +478,7 @@ function setup() {
     if (!pics.length) { $('#cvGrid').innerHTML = `<div class="empty">${icon('search')}<b>Nothing found</b><span>Try another sort or time span.</span></div>`; return; }
     $('#cvGrid').innerHTML = pics.map((p, i) => `<article class="cvcard cvpic" data-i="${i}"><button class="cvthumb" data-popen="${i}" aria-label="Picture by ${esc(p.user || 'someone')}">` +
       media({ ...p, type: 'image' }) + (hidden(p) ? '<span class="cvmature">Mature · click to show</span>' : '') + '</button>' +
-      `<div class="cvbody"><span class="hint">${p.user ? 'by ' + esc(p.user) : ''}</span><span class="cvstats hint"><span title="Reactions">${icon('heart')}${fmtN(p.likes)}</span>${hasMeta(p) ? '' : '<span title="Its maker did not share the settings">no settings</span>'}</span></div></article>`).join('');
+      `<div class="cvbody"><span class="hint">${p.user ? 'by ' + esc(p.user) : ''}</span><span class="row between"><span class="cvstats hint"><span title="Reactions">${icon('heart')}${fmtN(p.likes)}</span>${hasMeta(p) ? '' : '<span title="Its maker did not share the settings">no settings</span>'}</span>${sendBtn(`data-psend="${i}"`)}</span></div></article>`).join('');
   }
   function openPic(p) {
     pOpen = p; pRes = null;
@@ -462,10 +491,10 @@ function setup() {
     const p = pOpen; if (!p) return;
     const m = p.meta, res = picResources(m), body = $('#cvpBody');
     let html = `<div class="cvstage"><img class="${hidden(p) ? 'blur' : ''}" src="${esc(thumb(p.url, 1024))}" alt="">${hidden(p) ? '<span class="cvmature">Mature · click to show</span>' : ''}</div>`;
-    if (!hasMeta(p)) html += '<p class="note">This picture’s maker did not share its settings.</p>';
+    if (!hasMeta(p)) html += `<div class="row dbactions">${sendBtn('data-pact="send"', 'primary sm')}</div><p class="note">This picture’s maker did not share its settings.</p>`;
     else {
       const { prompt, negative, params } = metaParts(m);
-      html += '<div class="row"><button class="primary sm" data-pact="all">Use all settings</button><button class="ghost sm" data-pact="prompt">Use the prompt only</button></div>' +
+      html += `<div class="row dbactions"><button class="primary sm" data-pact="all">Use all settings</button><button class="ghost sm" data-pact="prompt">Use the prompt only</button>${sendBtn('data-pact="send"', 'ghost sm')}</div>` +
         `<div class="fieldhead"><span>Prompt</span></div><p class="block${prompt ? '' : ' none'}">${esc(prompt || 'None')}</p>` +
         `<div class="fieldhead"><span>Negative prompt</span></div><p class="block${negative ? '' : ' none'}">${esc(negative || 'None')}</p>` +
         (Object.keys(params).length ? `<dl class="pigrid">${Object.entries(params).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : '');
@@ -493,12 +522,23 @@ function setup() {
     } catch (e) { if (pOpen === my) { pRes = null; toast(e.message, 'bad'); } }
     if (pOpen === my) drawPicPanel();
   }
-  // The picture's settings as Forge text, LoRA tags renamed to the files on this PC (when "Find these" was asked) → PNG Info's Use all
-  function usePic(only) {
-    const m = pOpen.meta, res = picResources(m);
-    const mine = Array.isArray(pRes) ? res.map((r, i) => r.kind === 'lora' && pRes[i]?.installedName ? { ...pRes[i], name: r.name || pRes[i].name, weight: r.weight } : null).filter(Boolean) : [];
-    const parts = metaParts({ ...m, prompt: fixLoraNames(m.prompt, mine) }); // read as it is: no round trip through infotext
-    $('#cvpDlg').close(); window.PngInfo.useAll(parts, only);
+  // A picture's settings, with a tag for each LoRA it used that is on this PC: known by its name, or by what "Find these" said (found,
+  // when it was asked). Many are only in CivitAI's lists, not in the prompt (prompt: the file's own, when it holds one). Read as they
+  // are, no round trip through infotext. guessed: see fixLoraNames. null: its maker did not share them.
+  function partsOf(m, found, prompt = m?.prompt) {
+    const guessed = [], mine = picResources(m).map((r, i) => {
+      const a = Array.isArray(found) && found[i] || {};
+      return r.kind === 'lora' && { ...a, installedName: a.installedName || loraOf(r.name, lists.loras)?.name, name: r.name || a.name, weight: r.weight }; // not here: fixLoraNames leaves it out
+    }).filter(Boolean), parts = metaParts({ ...m, prompt: fixLoraNames(prompt, mine, guessed, m?.['Hires prompt']) });
+    return parts && { ...parts, guessed };
+  }
+  function usePic(only) { const parts = partsOf(pOpen.meta, pRes); $('#cvpDlg').close(); window.PngInfo.useAll(parts, only); }
+  // A picture for the Send menu (send.js): the feed's, or one of a model's page
+  function forSend(img, meta, found) {
+    const parts = partsOf(meta, found);
+    return { tint: 'civitai', url: img.url, still: true, words: metaParts(meta)?.prompt ? 'prompt' : '', all: !!parts && Object.keys(parts.params).length > 0,
+      info: parts && { from: 'CivitAI', parts: prompt => partsOf(meta, found, prompt), text: metaToInfotext(meta), meta },
+      write: (what, alone) => { window.PngInfo.useAll(parts, what !== 'all', { quiet: !alone }); return ', with its prompt'; } };
   }
   $('#cvpBody').addEventListener('click', e => {
     const t = e.target, p = pOpen; if (!p) return;
@@ -506,6 +546,7 @@ function setup() {
     const a = t.closest('[data-pact]')?.dataset.pact;
     if (a === 'find') return findRes();
     if (a === 'all' || a === 'prompt') return usePic(a === 'prompt');
+    if (a === 'send') return sendMenu(t.closest('[data-pact]'), forSend(p, p.meta, pRes));
     const o = t.closest('[data-popenm]'); if (o && Array.isArray(pRes)) { const r = pRes[+o.dataset.popenm]; if (r?.modelId) openId(r.modelId, r.versionId); }
   });
 

@@ -1,7 +1,7 @@
 // Forge Studio: Get what's missing (PNG Info). A picture that used a checkpoint, LoRA, VAE or text encoder you don't have lists it,
 // and Find on CivitAI looks each file up by its fingerprint. Only after that click: the look-up sends the fingerprints out.
 // A module loaded after app.js; uses its helpers ($, api, toast…). The helpers at the top touch no DOM (test.mjs).
-import { parseInfo } from './pnginfo.js';
+import { parseInfo, stem } from './pnginfo.js';
 import { picResources, fixLoraNames } from './civitai.js';
 
 // The JSON list or object written after a label in a settings line ("Hashes: {…}"): PNG Info's splitter would break it apart.
@@ -20,33 +20,32 @@ export function jsonAfter(text, label) {
 }
 // A picture's text as the meta picResources reads: CivitAI's resources, A1111's hashes, Forge's LoRA hashes and a VAE's.
 export function infoMeta(text) {
-  const p = parseInfo(text).params, meta = { Model: p.Model, 'Model hash': p['Model hash'] };
+  const p = parseInfo(text).params, meta = { ...p }; // its checkpoint, VAE and "Lora_0 …" are named as in CivitAI's
   const used = jsonAfter(text, 'Civitai resources:'); if (Array.isArray(used)) meta.civitaiResources = used;
   const h = jsonAfter(text, 'Hashes:'), hashes = h && !Array.isArray(h) ? { ...h } : {};
   for (const part of String(p['Lora hashes'] || '').split(',')) { const i = part.lastIndexOf(':'); if (i > 0) hashes['lora:' + part.slice(0, i).trim()] = part.slice(i + 1).trim(); }
+  if (p['VAE hash']) hashes.vae = p['VAE hash'];
   if (Object.keys(hashes).length) meta.hashes = hashes;
-  const vae = p['VAE hash'] || hashes.vae; if (vae) meta.resources = [{ type: 'vae', name: p.VAE || '', hash: vae }];
   return meta;
 }
-const bare = s => String(s || '').split(/[\\/]/).pop().replace(/\.(safetensors|sft|gguf|ckpt|pt|pth|bin)$/i, '').trim().toLowerCase();
 // What the picture used that isn't here: [{ kind: 'ckpt' | 'lora' | 'other', name, weight, versionId, hash, mod }] (mod: a VAE or text
 // encoder). res: PNG Info's reading of the text; moduleNames / loraNames: Forge's lists. Entries with only a CivitAI id stay: the
 // look-up says whether they are installed.
-export function missingOf(text, res, moduleNames = [], loraNames = []) {
-  const meta = infoMeta(text), p = parseInfo(text).params;
+export function missingOf(text, res, moduleNames = [], loraNames = [], known) { // known: CivitAI's own list of what it used, with the LoRAs' strengths
+  const meta = known || infoMeta(text), p = parseInfo(text).params, list = x => Array.isArray(x) ? x : [];
   const mods = Object.keys(p).filter(k => /^Module \d+$/.test(k)).map(k => p[k]);
   if (!mods.length && p.VAE) mods.push(p.VAE);
-  const byId = re => !!meta.civitaiResources?.some(r => re.test(r?.type)); // listed by id already: its name would be a second row
+  const byId = re => list(meta.civitaiResources).some(r => re.test(r?.type)); // listed by id already: its name would be a second row
   const named = [ // what has a name but maybe no fingerprint, so that it can at least be searched for
     ...(res?.checkpoint?.name && !byId(/^(checkpoint|model)$/i) ? [{ type: 'checkpoint', name: res.checkpoint.name }] : []),
     ...(byId(/^(lora|locon|dora|lycoris)$/i) ? [] : (res?.loras || []).map(l => ({ type: 'lora', name: l.name, weight: l.weight }))),
     ...mods.map(name => ({ type: 'vae', name })),
   ];
-  const loras = new Set([...loraNames, ...(res?.loras || []).filter(l => l.installed !== false).map(l => l.name)].map(n => n.toLowerCase()));
-  const modules = new Set(moduleNames.map(bare)), isMod = new Set([...mods, p.VAE].filter(Boolean).map(bare));
-  return picResources({ ...meta, resources: [...(meta.resources || []), ...named] }).filter(r => r.kind === 'ckpt' ? !res?.checkpoint?.found
-    : r.kind === 'lora' ? !loras.has(r.name.toLowerCase()) : !(r.name && modules.has(bare(r.name))))
-    .map(r => ({ ...r, mod: r.kind === 'other' && isMod.has(bare(r.name)) }));
+  const loras = new Set([...loraNames, ...(res?.loras || []).filter(l => l.installed !== false).map(l => l.name)].map(stem));
+  const modules = new Set(moduleNames.map(stem)), isMod = new Set([...mods, p.VAE].filter(Boolean).map(stem));
+  return picResources({ ...meta, resources: [...list(meta.resources), ...named] }).filter(r => r.kind === 'ckpt' ? !res?.checkpoint?.found
+    : r.kind === 'lora' ? !loras.has(stem(r.name)) : !(r.name && modules.has(stem(r.name))))
+    .map(r => ({ ...r, mod: r.kind === 'other' && isMod.has(stem(r.name)) }));
 }
 
 if (globalThis.document) setup();
@@ -57,10 +56,10 @@ function setup() {
   let cur = null; // { text, items, answers: Map(item → CivitAI's answer), busy, had }
   const key = r => [r.kind, r.name.toLowerCase(), r.versionId, r.hash].join('|');
   const answer = r => cur.answers.get(key(r));
-  function draw(text, res) {
+  function draw(text, res, known) {
     if (cur?.text !== text) cur = { text, answers: new Map(), busy: false, had: false };
     cur.items = listed && forgeUp && res && !res.empty // without Forge's lists nothing can be called missing
-      ? missingOf(text, res, lists.modules.map(m => m.model_name), lists.loras.flatMap(l => [l.name, l.alias].filter(Boolean))) : null;
+      ? missingOf(text, res, lists.modules.map(m => m.model_name), lists.loras.flatMap(l => [l.name, l.alias].filter(Boolean)), known) : null;
     render();
   }
   function row(r, i) {
@@ -121,7 +120,7 @@ function setup() {
   const mine = text => cur?.text !== text || !cur.items ? [] : cur.items.filter(r => r.kind === 'lora' && answer(r)?.installedName);
   window.Missing = {
     draw,
-    fix: (text, prompt) => fixLoraNames(prompt, mine(text).map(r => ({ ...answer(r), name: r.name || answer(r).name, weight: r.weight }))),
-    owned: (text, name) => mine(text).some(r => r.name.toLowerCase() === name.toLowerCase()),
+    fix: (text, prompt, guessed) => fixLoraNames(prompt, mine(text).map(r => ({ ...answer(r), name: r.name || answer(r).name, weight: r.weight })), guessed, parseInfo(text).params['Hires prompt']),
+    owned: (text, name) => mine(text).some(r => stem(r.name) === stem(name)),
   };
 }

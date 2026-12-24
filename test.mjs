@@ -16,7 +16,7 @@ import { snapFrames, framesFor, secsOf, videoSize, wanModels, withLora, splitLor
 import * as CV from './public/comfy-video.js';
 import { dilate, buildMask, sketchGrow, expandPlan, turned, cropRect } from './public/inpaint.js';
 import { BUILTIN_POSES, POSE_CATS, ADULT_CAT, poseForm, poseSlot, findPoseSlot, putPose } from './public/poses.js';
-import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize, tagsToPrompt } from './public/pnginfo.js';
+import { infotextToForm, parseInfo, splitParams, pngChunks, infoDiff, varySize, tagsToPrompt, guessArch } from './public/pnginfo.js';
 import { allowedUrl, safeName, inside, sdVersion, isMature, newerOf, checkUpdates, onDisk, license, LICENSE_FILTERS } from './civitai.mjs';
 import { allowedUrl as dbUrl, searchFor, slimPost, wikiSummary } from './danbooru.mjs';
 import { tagsToText, isMature as dbMature } from './public/danbooru.js';
@@ -2739,11 +2739,80 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   console.log('batch 10 ok');
 }
 
+{ // Send (send.js): the choices a picture gets, and what happens in which order
+  const { sendRows, send } = await import('./public/send.js'), { missingOf } = await import('./public/missing.js'), { slimPage } = await import('./civitai.mjs');
+  const N = { txt2img: 'Text → Image', img2img: 'Image → Image', inpaint: 'Inpaint', video: 'Video' }, gos = p => sendRows(p, N).map(([t, r]) => `${t}: ${r.map(x => x[0]).join(', ')}`);
+  const only = 'Picture only: img2img pic, inpaint pic, video pic, pose pic, pnginfo pic';
+  assert.deepEqual(gos({ still: true, words: 'tags' }), ['Tags: txt2img words', 'Picture and tags: img2img both, inpaint both, video both', only]);
+  assert.deepEqual(gos({ still: false, words: 'tags' }), ['Tags: txt2img words']); // a video post
+  assert.deepEqual(gos({ still: true, words: 'prompt', all: true }), ['Prompt: txt2img all, txt2img words', 'Picture and prompt: img2img both, inpaint both, video both', only]);
+  assert.deepEqual(gos({ still: true, words: '', all: true }), ['Prompt: txt2img all', only]); assert.deepEqual(gos({ still: true, words: '' }), [only]);
+  const realFetch = globalThis.fetch, log = [], waits = []; let start = null;
+  const page = { MODES: N, $: () => ({ scrollIntoView() {} }), $$: () => [], show: v => log.push('show ' + v), setMode: m => log.push('mode ' + m), toast: t => log.push('say ' + t), landed: (at, t) => log.push('landed ' + t),
+    window: { Video: { wantImage: () => log.push('video takes a picture') }, Poses: { openCopy: async b => log.push('pose ' + (await b)?.size) }, PngInfo: { read: async (b, i) => log.push(`png info ${(await b)?.size} ${i.from}`) }, // both get the picture while it is on its way
+      Inpaint: { image: () => start, setImage: async b => { start = {}; log.push('picture ' + b.size); } } } };
+  const pic = size => ({ url: 'p' + size, still: true, words: 'tags', info: { from: 'Danbooru' }, write: (what, alone) => { log.push(`write ${what}${alone ? ' alone' : ''}`); return ', 2 tags'; } }), said = () => log.splice(0).join(' | ');
+  Object.assign(globalThis, page);
+  globalThis.fetch = url => new Promise(ok => waits.push(() => ok(new Response(new Uint8Array(+url.slice(1)), { status: url === 'p404' ? 404 : 200, headers: { 'content-type': url === 'p7' ? 'text/html' : 'image/png' } }))));
+  const run = async (p, go) => { const done = send(p, go); waits.splice(0).forEach(w => w()); await done; return said(); };
+  try {
+    assert.equal(await run(pic(5), 'img2img both'), 'show create | mode img2img | write both | picture 5 | landed Start image set: Image → Image, 2 tags'); // the mode first: each one keeps its own prompt
+    assert.equal(await run(pic(5), 'txt2img words'), 'show create | mode txt2img | write words alone');
+    assert.equal(await run(pic(5), 'video pic'), 'show create | mode video | video takes a picture | picture 5 | landed Start image set: Video');
+    assert.equal(await run(pic(5), 'pnginfo pic'), 'show pnginfo | png info 5 Danbooru'); assert.equal(await run(pic(5), 'pose pic'), 'pose 5');
+    assert.equal(await run({ ...pic(5), stop: 'Select some tags first' }, 'img2img both'), 'say Select some tags first'); assert.match(await run({ ...pic(5), stop: 'x' }, 'img2img pic'), /picture 5/);
+    for (const bad of [404, 7]) assert.match(await run(pic(bad), 'inpaint pic'), /^show create \| mode inpaint \| say That picture could not be fetched[^|]*$/); // gone, or a web page instead of a picture
+    assert.match(await run(pic(404), 'img2img both'), /write both \| say The tags went in, but the picture could not be fetched[^|]*$/); // the words are in the prompt: said
+    { const slow = send(pic(5), 'img2img pic'); start = { dropped: true }; waits.splice(0).forEach(w => w()); await slow; assert.equal(said(), 'show create | mode img2img'); assert.ok(start.dropped); } // a start image put in while it was loading stays
+    const a = send(pic(5), 'img2img pic'), b = send(pic(6), 'inpaint pic'), [slow, quick] = waits.splice(0); quick(); await b; slow(); await a;
+    assert.equal(said(), 'show create | mode img2img | show create | mode inpaint | picture 6 | landed Start image set: Inpaint'); // the newest Send counts, also when an older picture arrives last
+  } finally { globalThis.fetch = realFetch; for (const k of Object.keys(page)) delete globalThis[k]; }
+  // PNG Info gets CivitAI's own list of what a picture used: every strength stays, and a LoRA without a fingerprint too
+  const meta = { prompt: 'a girl', steps: 20, Model: 'illu', 'Model hash': 'd463b3a7de', resources: [{ name: 'Mika_v2', type: 'lora', weight: 0.8, hash: 'aa11bb22cc' }, { name: 'Plain', type: 'lora', weight: 0.4 }, { type: 'lora', hash: 'cc33' }],
+    civitaiResources: [{ type: 'lora', weight: 0.6, modelVersionId: 222 }] }, text = metaToInfotext(meta), used = missingOf(text, infotextToForm(metaParts(meta)), [], [], meta);
+  assert.deepEqual(used.filter(r => r.kind === 'lora').map(r => [r.name, r.weight, r.hash, r.versionId]).sort(), [['', undefined, 'cc33', 0], ['', 0.6, '', 222], ['Mika_v2', 0.8, 'aa11bb22cc', 0], ['Plain', 0.4, '', 0]]);
+  for (const odd of [{ resources: 'x', civitaiResources: 3 }, { resources: [null, 5], hashes: 'x' }]) missingOf('', infotextToForm(''), [], [], odd);
+  // the other places CivitAI keeps them in (ComfyUI pictures), with a folder, a file ending or the strength elsewhere; an empty file's fingerprint is none
+  const comfy = { prompt: 'a, <lora:folder/Mika.safetensors:0.5>', steps: 9, Model: 'made.safetensors', VAE: 'mika_vae.safetensors', hashes: { model: 'abcdef0123', vae: '0123456789', 'LORA:Slide_v1': '72497bc941' }, resources: [{ name: 'folder/Mika.safetensors', type: 'lora', weight: 0.5 }, { name: 'made', type: 'model' }],
+    additionalResources: [{ name: 'krea2\\Ink_K2.safetensors', type: 'lora', strength: 0.9 }], 'Lora_0 Model name': 'Slide_v1.safetensors', 'Lora_0 Strength model': '-1.3', 'Lora_0 Model hash': '72497bc941', 'Lora weights': { Bloom: '0.44' }, 'Model hash': 'abcdef0123' };
+  const rows = picResources(comfy), said3 = rows.filter(r => r.kind === 'lora').map(r => [r.name, r.weight]).sort();
+  assert.deepEqual(said3, [['Bloom', 0.44], ['Ink_K2', 0.9], ['Mika', 0.5], ['Slide_v1', -1.3]]); assert.equal(rows.filter(r => r.kind === 'ckpt').length, 1); assert.deepEqual(rows.filter(r => r.kind === 'other').map(r => [r.name, r.hash]), [['mika_vae', '0123456789']]);
+  assert.deepEqual(picResources({ hashes: { vae: 'e3b0c44298' }, resources: [{ type: 'lora' }], additionalResources: 'x', 'Lora weights': 'y' }), []); assert.equal(picResources({ resources: [{ name: 'Detail / Glow', type: 'lora' }] })[0].name, 'Detail / Glow'); // a title, not a file
+  // a tag with a folder or ending gets the name Forge knows (exact names and aliases stay); what is here under that name is not missing; a strength nobody says is told
+  const mine = [{ name: 'other', alias: 'Mika' }, { name: 'Mika', alias: '' }, { name: 'long_name', alias: 'short' }], as = t => infotextToForm(t + '\nSteps: 9, Sampler: Euler, Seed: 1', { loras: mine }), guessed = [];
+  assert.equal(as('a <lora:folder/Mika.safetensors:0.5> <lora:Mika:1> <lora:short:0.3> <lora:mika:0.2> <lora:gone/x:1>').form.prompt, 'a <lora:Mika:0.5> <lora:Mika:1> <lora:short:0.3> <lora:Mika:0.2> <lora:gone/x:1>');
+  assert.deepEqual(missingOf('', infotextToForm(metaParts(comfy), { loras: mine }), [], ['Mika', 'slide_V1'], comfy).filter(r => r.kind === 'lora').map(r => r.name).sort(), ['Bloom', 'Ink_K2']);
+  assert.equal(fixLoraNames('a <lora:krea2/Ink_K2.safetensors:0.9>', [{ name: 'Ink_K2', installedName: 'ink' }, { name: 'x', installedName: 'x', weight: 0.2 }, { name: 'y', installedName: 'y' }], guessed), 'a <lora:ink:0.9>, <lora:x:0.2>, <lora:y:1>'); assert.deepEqual(guessed, ['y']);
+  // Forge off: nobody knows what is here, so nothing is called missing
+  const off = infotextToForm('a <lora:folder/Mika.safetensors:1>\nSteps: 9, Sampler: Euler, Seed: 1, Model: made'), here = infotextToForm('a <lora:x:1>\nSteps: 9, Sampler: Euler, Seed: 1, Model: made', { loras: mine, models: [{ title: 'y', model_name: 'y' }] });
+  assert.deepEqual([off.loras[0].installed, off.checkpoint.found, off.form.prompt], [null, null, 'a <lora:folder/Mika.safetensors:1>']); assert.deepEqual([here.loras[0].installed, here.checkpoint.found], [false, false]);
+  // an installed checkpoint's type is what its file says, not a guess (but one Forge has)
+  const typed = (arch, more) => infotextToForm('a\nSteps: 9, Sampler: Euler, Seed: 1, Model: made, Module 1: qwen_image_vae, Module 2: qwen_3_06b', { models: [{ title: 'made.safetensors', model_name: 'made', filename: 'f' }], typeOf: m => m.filename === 'f' ? arch : '?', ...more }).form.arch;
+  assert.deepEqual([typed('anima'), typed(''), typed('anima', { archs: ['xl', 'qwen'] }), typed('anima', { opts: { forge_checkpoint_xl: 'made.safetensors' } })], ['anima', 'qwen', 'qwen', 'xl']);
+  // two LoRAs whose names differ only in capitals: the one written exactly so, as Forge looks it up. Named with a folder in the hashes too: one chip
+  for (const [tag, loras] of [['mika', [{ name: 'mika_v5', alias: 'Mika' }, { name: 'mika_v6', alias: 'mika' }]], ['mika', [{ name: 'Mika' }, { name: 'mika_v6', alias: 'mika' }]], ['Mika', [{ name: 'mika' }, { name: 'Mika' }]]])
+    assert.equal(infotextToForm(`a <lora:${tag}:1>\nSteps: 9, Sampler: Euler, Seed: 1`, { loras }).form.prompt, `a <lora:${tag}:1>`);
+  assert.deepEqual(infotextToForm('a <lora:sub/Mika:1>\nSteps: 9, Sampler: Euler, Seed: 1, Lora hashes: "sub/Mika: 7c6bad76eb54"', { loras: mine }).loras, [{ name: 'Mika', weight: 1, installed: true }]);
+  // a LoRA only the hires pass used stays in the hires prompt
+  assert.equal(fixLoraNames('a <lora:Mika:1>', [{ name: 'glow', installedName: 'Glow' }, { name: 'x', installedName: 'x', weight: 0.2 }], guessed, 'b <lora:sub/glow:0.6>'), 'a <lora:Mika:1>, <lora:x:0.2>'); assert.deepEqual(guessed, ['y']);
+  // the model type by its own name, then its text encoder: Wan's VAE goes with Krea and Qwen too
+  assert.equal(guessArch('qwen_image_2512', ['qwen_2.5_vl_7b', 'wan_2.1_vae']), 'qwen'); assert.equal(guessArch('mystery', ['umt5_xxl', 'some_vae']), 'wan'); assert.equal(guessArch('mystery', ['wan_2.1_vae', 'qwen_image_vae']), ''); assert.equal(guessArch('madeAnimeXL_v1', ['sdxl_vae']), 'xl', 'the other VAEs tell'); assert.equal(guessArch('mix', ['krea2RealVae_v10', 'qwen3VLInstruct4b']), 'krea'); assert.equal(guessArch(undefined), '');
+  const krea = 'a\nSteps: 8, Sampler: Euler, CFG scale: 1, Seed: 1, Model: made_up_mix, Module 1: wan_2.1_vae, Module 2: qwen3vl_4b_fp8_scaled'; assert.equal(infotextToForm(krea).wan, false); assert.equal(infotextToForm(krea, { models: [{ title: 'x', model_name: 'x' }] }).wan, false);
+  // a video model's settings, told by its text encoder when Forge is off or its checkpoint has an odd name; a picture's never are
+  const wan = (t, ctx) => infotextToForm(t, ctx).wan, clip = 'a girl walks\nSteps: 8, Sampler: Euler, CFG scale: 1, Seed: 1, Size: 640x480, Model: smoothMixWan22_i2vHigh, Module 1: umt5_xxl_fp8_e4m3fn_scaled, Module 2: vae_21';
+  const pic1 = 'a girl\nSteps: 28, Sampler: Euler a, CFG scale: 5, Seed: 1, Size: 832x1216, Model: illu';
+  assert.equal(wan(clip), true); assert.equal(wan(clip, { models: [{ title: 'smoothMixWan22_i2vHigh.safetensors', model_name: 'smoothMixWan22_i2vHigh' }], modules: [] }), true);
+  assert.equal(wan(pic1), false); assert.equal(wan(pic1, { models: [{ title: 'illu.safetensors', model_name: 'illu' }] }), false); assert.equal(wan('only a prompt'), undefined);
+  // one picture asked for by its number: CivitAI wraps its settings once more than in the feed
+  const one = m => slimPage({ items: [{ id: 5, url: 'https://image.civitai.com/a.jpeg', type: 'image', nsfwLevel: 1, meta: m }] }).items[0]?.meta;
+  assert.deepEqual(one({ id: 5, meta: { prompt: 'a', steps: 20, comfy: '{}' } }), { prompt: 'a', steps: 20 }); assert.deepEqual(one({ prompt: 'a', steps: 20 }), { prompt: 'a', steps: 20 });
+  console.log('send ok');
+}
 // batch 11: model sizes and last used (models.mjs), Get what's missing in PNG Info (missing.js, civitai.mjs pickFile)
 {
   const { scan, usedKeys, seedUse, noteUse } = await import('./models.mjs');
   const { jsonAfter, infoMeta, missingOf } = await import('./public/missing.js');
-  const { pickFile, setup } = await import('./civitai.mjs');
+  const { pickFile, folderOf, setup } = await import('./civitai.mjs');
   { // what server.mjs hands over: a note inside that line once cut off all that came after it, and the quiet defaults hid it
     const src = fs.readFileSync(new URL('./server.mjs', import.meta.url), 'utf8'), at = src.indexOf('= civitaiSetup({'), call = src.slice(at, src.indexOf('});', at)).replace(/\/\/.*$/gm, '');
     assert.deepEqual(['getKey', 'listModels', 'canAuto', 'incognito', 'cacheFile'].filter(k => !new RegExp(`\\b${k}:`).test(call)), [], 'server.mjs gives civitai.mjs all it needs');
@@ -2782,7 +2851,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     const civ = 'a girl\nSteps: 20, Sampler: Euler, CFG scale: 7, Civitai resources: [{"type":"checkpoint","modelVersionId":123},{"type":"lora","weight":0.8,"modelVersionId":456}], Civitai metadata: {}';
     assert.deepEqual(infoMeta(civ).civitaiResources.map(r => r.modelVersionId), [123, 456]);
     const a1111 = 'a <lora:Mika:1>\nSteps: 20, Sampler: Euler, CFG scale: 7, Model: m, Hashes: {"model": "abcdef0123", "lora:Mika": "def012345678", "vae": "0123456789"}';
-    assert.deepEqual(infoMeta(a1111).resources, [{ type: 'vae', name: '', hash: '0123456789' }]); assert.equal(infoMeta(a1111).hashes['lora:Mika'], 'def012345678');
+    assert.ok(picResources(infoMeta(a1111)).some(r => r.kind === 'other' && r.hash === '0123456789'), 'the VAE too'); assert.equal(infoMeta(a1111).hashes['lora:Mika'], 'def012345678');
 
     const read = (text, loras = []) => infotextToForm(text, { models: [{ title: 'anima.safetensors [1111111111]', model_name: 'anima', hash: '1111111111' }], loras });
     const short = list => list.map(r => [r.kind, r.name, r.versionId, r.hash]);
@@ -2794,6 +2863,8 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     const tagged = 'x, <lora:Nohash:0.5>\nSteps: 2, Sampler: Euler, CFG scale: 7, Model: elsewhere';
     assert.deepEqual(short(missingOf(tagged, read(tagged), [])).sort(), [['ckpt', 'elsewhere', 0, ''], ['lora', 'Nohash', 0, '']], 'no fingerprint: still listed, to be searched for');
 
+    for (const [name, type, model, sizeKB, want] of [['qwen_image_vae.safetensors', 'Model', 'Checkpoint', 247000, 'VAE'], ['mixBakedVAE.safetensors', 'Model', 'Checkpoint', 2.08e6, 'Stable-diffusion'], ['mix.safetensors', 'Model', 'Checkpoint', 9e5, 'Stable-diffusion'], ['x.safetensors', 'VAE', 'Checkpoint', 3e5, 'VAE'],
+      ['vaeStyle.safetensors', 'Model', 'LORA', 2e5, 'Lora'], ['x.zip', 'Model', 'Workflows', 1, undefined]]) assert.equal(folderOf({ name, type, sizeKB }, model), want, name);
     const files = [{ id: 1, hashes: { AutoV3: 'AAAAAAAAAAAA' } }, { id: 2, primary: true, hashes: { SHA256: 'BBBBBBBBBBBB99' } }, { id: 3, hashes: { AutoV3: '7C6BAD76EB54' } }];
     assert.equal(pickFile(files, '7c6bad76eb54').id, 3, 'AutoV3'); assert.equal(pickFile(files, 'bbbbbbbbbbbb').id, 2, 'start of SHA256');
     assert.equal(pickFile(files, 'ffffffff').id, 2, 'else the main file'); assert.equal(pickFile([{ id: 9 }]).id, 9);
@@ -2801,7 +2872,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
     // the resources route names the file and its Forge folder, which is what Download sends on (CivitAI is stood in for)
     const https = (await import('node:https')).default, real = https.get, { Readable } = await import('node:stream');
     https.get = (u, o, cb) => {
-      const res = Object.assign(Readable.from([Buffer.from(JSON.stringify({ id: 62833, modelId: 58390, name: 'v1', model: { name: 'Detail', type: 'LORA' },
+      const res = Object.assign(Readable.from([Buffer.from(JSON.stringify({ items: [{ id: 1, name: 'Made', type: 'Checkpoint', modelVersions: [{ id: 2, name: 'v1', files: [['made.safetensors', 6.6e6], ['qwen_image_vae.safetensors', 247000]].map(([name, sizeKB], i) => ({ id: i + 3, name, sizeKB, type: 'Model' })) }] }], id: 62833, modelId: 58390, name: 'v1', model: { name: 'Detail', type: 'LORA' },
         files: [{ id: 44319, name: 'add_detail.safetensors', sizeKB: 36000, type: 'Model', primary: true, hashes: { AutoV3: '7C6BAD76EB54' } }] }))]), { statusCode: 200, headers: {} });
       queueMicrotask(() => cb(res)); return { on() {}, setTimeout() {} };
     };
@@ -2809,6 +2880,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
       const route = setup({ forgeDir: () => tmp, forge: async () => [], getKey: () => '', cacheFile: path.join(tmp, 'civ.json') });
       const [r] = (await route(new URL('http://x/studio/civitai/resources'), { method: 'POST' }, JSON.stringify({ items: [{ hash: '7c6bad76eb54' }] }))).items;
       assert.deepEqual([r.file, r.folder, r.versionId], [{ id: 44319, name: 'add_detail.safetensors', sizeKB: 36000 }, 'Lora', 62833]);
+      const [m] = (await route(new URL('http://x/studio/civitai/models?q=made'), { method: 'GET' })).items; assert.deepEqual([m.folder, m.versions[0].files.map(f => f.folder)], ['Stable-diffusion', ['Stable-diffusion', 'VAE']], 'a model page names the folder of each file');
     } finally { https.get = real; }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   console.log('batch 11 ok');

@@ -72,19 +72,19 @@ export const TOURS = {
     { at: '#coEmote', title: 'Emote or sticker', text: 'Makes the square sizes Discord or Twitch need, with a white sticker edge if you like.' },
   ],
   pnginfo: [
-    { at: '#piDrop', title: 'PNG Info', text: 'Drop a picture made by Forge, Studio, A1111 or CivitAI to read the settings stored inside it.' },
+    { at: '#piDrop', title: 'PNG Info', text: 'Drop a picture made by Forge, Studio, A1111 or CivitAI to read the settings stored inside it. Pictures in the CivitAI and Danbooru tabs get here with **Send**.' },
     { at: '#piUseAll', title: 'Use them', text: '**Use all settings** puts its prompt, model and settings into Create. **Describe this picture** writes tags for a picture that has none.' },
   ],
   civitai: [
     { at: '#cvKind', title: 'Models or pictures', text: '**Models** to download checkpoints and LoRAs; **Pictures** to see what people made, with the settings they shared.' },
     { at: '#cvQuery', title: 'Search', text: 'Search by name, then narrow it down by type, cost and license.' },
     { at: '#cvBaseBtn', title: 'Base model', text: 'Pick the kind of model you use (Illustrious, SDXL, Pony…): a LoRA only works with its own kind.' },
-    { at: '#cvGrid', title: 'Results', text: '**Installed** marks what you already have. Open a card to read about it, then **Download** puts the file in the right Forge folder.' },
+    { at: '#cvGrid', title: 'Results', text: '**Installed** marks what you already have. Open a card to read about it, then **Download** puts the file in the right Forge folder. **Send** on a picture puts it or its prompt into Create or PNG Info.' },
     { at: '#cvNsfw', title: 'SFW or NSFW', text: 'Whether mature pictures show at all. They stay blurred until you click them.' },
   ],
   danbooru: [
     { at: '#dbQuery', title: 'Search by tag', text: 'Danbooru sorts pictures by tags, the same words many anime models learned. Two tags at once without an account.' },
-    { at: '#dbGrid', title: 'Pictures', text: 'Click one to see all its tags, keep the ones you want and **Send** them to your prompt, or send the picture itself to Create.' },
+    { at: '#dbGrid', title: 'Pictures', text: 'Click one to see all its tags, keep the ones you want and **Send** them to your prompt, or send the picture itself to Create or PNG Info.' },
   ],
   extbrowse: [
     { at: '#exQuery', title: 'Extensions', text: 'Add-ons for Forge: new tools and settings. Search them here.' },

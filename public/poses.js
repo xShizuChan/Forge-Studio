@@ -427,7 +427,8 @@ function setup() {
     ref = url; const img = $('#poseRefImg');
     img.hidden = !url; if (url) img.src = url; $('#poseRefDrop').classList.toggle('has', !!url); $('#poseRefMap').hidden = true; drawHow();
   }
-  const readFile = file => { if (!file?.type.startsWith('image/')) return toast('That is not an image', 'bad'); const r = new FileReader(); r.onload = () => setRef(r.result); r.readAsDataURL(file); };
+  let refs = 0; // only the newest picture counts
+  const readFile = file => { if (!file?.type.startsWith('image/')) return toast('That is not an image', 'bad'); const my = ++refs, r = new FileReader(); r.onload = () => { if (my === refs) setRef(r.result); }; r.readAsDataURL(file); };
   $('#poseRefDrop').addEventListener('change', e => readFile(e.target.files[0]));
   $('#poseRefDrop').addEventListener('dragover', e => e.preventDefault());
   $('#poseRefDrop').addEventListener('drop', e => {
@@ -525,5 +526,6 @@ function setup() {
   })();
 
   // "Pose" under the preview / in an open image: that picture as the pose reference.
-  window.Poses = { openCopy: url => { open('copy'); fetch(url).then(r => r.blob()).then(readFile); }, drawPreview: drawJob, refresh: () => { editing = null; render(); } };
+  // src: its address, or a picture still on its way (send.js; nothing when it could not be fetched, and send.js said so)
+  window.Poses = { openCopy: async src => { open('copy'); setRef(null); const my = ++refs, pic = typeof src === 'string' ? await (await fetch(src)).blob() : await src; if (pic && my === refs) readFile(pic); }, drawPreview: drawJob, refresh: () => { editing = null; render(); } };
 }

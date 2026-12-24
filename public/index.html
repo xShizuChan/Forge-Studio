@@ -1978,14 +1978,16 @@
 <!-- Gallery: right-click (or long-press) a picture → everything you can do with it (app.js galMenu) -->
 <div class="card libmenu galmenu" id="galMenu" popover data-tint="gallery" aria-label="Picture actions"></div>
 
-<!-- Danbooru (danbooru.js): one post big with its tags; the Send to… menu; tag suggestions for the search box -->
+<!-- Danbooru and CivitAI: a picture's Send menu (send.js fills it and gives it the tab's color) -->
+<div class="card libmenu sendpop" id="sendPop" popover aria-label="Send to"></div>
+
+<!-- Danbooru (danbooru.js): one post big with its tags; tag suggestions for the search box -->
 <dialog id="dbDlg" class="drawer" aria-label="Danbooru post" data-tint="danbooru">
   <div class="sheethead"><div class="cvdtitle"><b id="dbdName"></b><span class="hint" id="dbdBy"></span></div>
     <a class="mini" id="dbdLink" target="_blank" rel="noopener noreferrer">Open on Danbooru</a>
     <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="sheetbody" id="dbdBody"></div>
 </dialog>
-<div class="card libmenu sendpop" id="dbSendPop" popover data-tint="danbooru" aria-label="Send to Create"></div>
 <div class="card libmenu wikipop" id="dbWikiPop" popover="manual" data-tint="danbooru" role="tooltip"></div> <!-- danbooru.js: what a tag means -->
 <div class="card libmenu tagpop" id="dbTagPop" popover data-tint="danbooru" aria-label="Tag suggestions"></div>
 

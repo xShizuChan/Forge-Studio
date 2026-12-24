@@ -49,6 +49,9 @@ export function safeName(name, type) {
   if (!stem || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(stem)) stem = '_' + stem;
   return stem.slice(0, 150) + ext;
 }
+// Forge's folder for a file. A VAE goes into VAE, also one that CivitAI files under a checkpoint (Qwen's and Wan's are). By its name and
+// size there: a checkpoint with a VAE baked in often says so in its name too, but is never that small.
+export const folderOf = (f, type) => f.type === 'VAE' || (type === 'Checkpoint' && /vae/i.test(f.name) && f.sizeKB < 1.5e6) ? 'VAE' : FOLDERS[type];
 // The file of a version that a picture's fingerprint names (any of CivitAI's hashes, or the start of its SHA256), else its main one.
 export function pickFile(files = [], hash = '') {
   const h = String(hash).toUpperCase(), sha = f => String(f.hashes?.SHA256 || '').toUpperCase();
@@ -86,7 +89,8 @@ export const nsfwNum = v => [1, 2, 4, 8, 16, 32].includes(v) ? v : Object.hasOwn
 // workflow copies (big, and nothing here reads them).
 export function slimPic(i) {
   if (!i || i.type !== 'image' || !allowedUrl(i.url)) return null;
-  const st = i.stats || {}, meta = i.meta && typeof i.meta === 'object' ? Object.fromEntries(Object.entries(i.meta).filter(([k]) => !/^(comfy|workflow)$/i.test(k))) : null;
+  const st = i.stats || {}, m = i.meta?.meta || i.meta, // one picture asked for by its number: CivitAI wraps its settings once more
+    meta = m && typeof m === 'object' ? Object.fromEntries(Object.entries(m).filter(([k]) => !/^(comfy|workflow)$/i.test(k))) : null;
   return { id: i.id, url: i.url, w: i.width || 0, h: i.height || 0, nsfwLevel: nsfwNum(i.nsfwLevel), user: i.username || '',
     likes: (st.likeCount || 0) + (st.heartCount || 0) + (st.laughCount || 0) + (st.cryCount || 0), meta };
 }
@@ -224,14 +228,14 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
   const remark = (m, have) => { for (const v of m.versions || []) for (const f of v.files || []) f.installed = onDisk(have, f, m.type); m.installed = (m.versions || []).some(v => (v.files || []).some(f => f.installed)); return m; };
 
   // Only what the page shows, with mature pictures left out unless asked for, and each file marked if it's on disk.
-  const slimImg = i => ({ url: i.url, type: i.type, nsfwLevel: nsfwNum(i.nsfwLevel), w: i.width, h: i.height });
+  const slimImg = i => ({ id: i.id, url: i.url, type: i.type, nsfwLevel: nsfwNum(i.nsfwLevel), w: i.width, h: i.height });
   function slim(m, mature, have) {
     const versions = (m.modelVersions || []).map(v => ({
       id: v.id, name: v.name, baseModel: v.baseModel, publishedAt: v.publishedAt, trainedWords: v.trainedWords || [], description: v.description || '',
       downloads: v.stats?.downloadCount || 0,
       paid: v.paidAccess?.permanent ? 'paid' : v.paidAccess ? 'early' : '', paidUntil: (!v.paidAccess?.permanent && v.paidAccess?.endsAt) || null, // CivitAI: Buzz needed; early access turns free at paidUntil
       images: (v.images || []).filter(i => mature || !isMature(i)).map(slimImg),
-      files: (v.files || []).filter(f => safeName(f.name, m.type)).map(f => ({ id: f.id, name: f.name, sizeKB: f.sizeKB, type: f.type, primary: !!f.primary,
+      files: (v.files || []).filter(f => safeName(f.name, m.type)).map(f => ({ id: f.id, name: f.name, sizeKB: f.sizeKB, type: f.type, folder: folderOf(f, m.type), primary: !!f.primary,
         format: f.metadata?.format, fp: f.metadata?.fp, size: f.metadata?.size, sha256: f.hashes?.SHA256 || '', installed: onDisk(have, f, m.type),
         scan: f.virusScanResult === 'Danger' || f.pickleScanResult === 'Danger' ? 'danger' : '' })),
     }));
@@ -253,7 +257,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
     const v = await getJson(`${API}model-versions/${versionId}`, getKey());
     const f = (v.files || []).find(x => x.id === fileId); if (!f) throw new Error('That file is not in this version');
     if (f.virusScanResult === 'Danger' || f.pickleScanResult === 'Danger') throw new Error('CivitAI flagged this file as unsafe');
-    const sub = f.type === 'VAE' ? 'VAE' : FOLDERS[v.model?.type];
+    const sub = folderOf(f, v.model?.type);
     if (!sub) throw new Error(`Studio can't put a ${v.model?.type || 'file of this type'} into Forge`);
     const wild = sub === 'wildcards';
     const ext = path.extname(f.name), stem = saveAs ? String(saveAs).trim().replace(new RegExp(ext.replace(/\./g, '\\.') + '$', 'i'), '') : '';
@@ -370,7 +374,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
 
   // ---------- routes under /studio/civitai/ ----------
   const PARAMS = { query: 1, types: 1, baseModels: 1, sort: 1, period: 1, cursor: 1, checkpointType: 1 };
-  const PIC_PARAMS = { sort: 1, period: 1, cursor: 1, modelId: 1, modelVersionId: 1, username: 1 };
+  const PIC_PARAMS = { sort: 1, period: 1, cursor: 1, modelId: 1, modelVersionId: 1, username: 1, imageId: 1 };
   // One resource of a feed picture ({ versionId } or { hash }) as CivitAI knows it, and whether it is on disk: installedName is the
   // name Forge knows it by (a LoRA's <lora:…> name). files: the version's file names without ending (a prompt's tag may use one).
   async function resource(it, have) {
@@ -383,7 +387,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
     const sha = files.map(f => (f.hashes?.SHA256 || '').toUpperCase()).find(x => x && have.bySha.has(x)), on = files.find(f => onDisk(have, f, type));
     const get = pickFile(files, h), usable = !!get && !!safeName(get.name, type); // the one to download, and where it goes
     return { modelId: v.modelId, versionId: v.id, name: v.model?.name || '', version: v.name || '', type, baseModel: v.baseModel || '', installed: !!(sha || on),
-      ...(usable && { file: { id: get.id, name: get.name, sizeKB: get.sizeKB }, folder: get.type === 'VAE' ? 'VAE' : FOLDERS[type] || '' }),
+      ...(usable && { file: { id: get.id, name: get.name, sizeKB: get.sizeKB }, folder: folderOf(get, type) || '' }),
       installedName: sha ? have.bySha.get(sha) : on ? stem(safeName(on.name, type)) : '', files: files.map(f => stem(f.name)).filter(Boolean) };
   }
   route.busy = () => !!busy; // server.mjs: no rename while files are being read

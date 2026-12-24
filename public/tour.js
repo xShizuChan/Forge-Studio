@@ -96,7 +96,7 @@ export const TOURS = {
     { at: '#learnBody', title: 'Each lesson', text: 'Read, watch or listen. Buttons in a lesson set things up in Create for you, so you can try it right away.' },
   ],
   settings: [
-    { at: '#stabs', title: 'Settings', text: '**General**, **Saving & privacy** (where pictures go, incognito, backups), **Appearance** (themes and colors), **Forge**, **Models & CivitAI**, and **About** for updates.' },
+    { at: '#stabs', title: 'Settings', text: '**General**, **Saving & privacy** (where pictures go, incognito, backups), **Appearance** (themes and colors), **Forge**, **Models & CivitAI**, and **About & updates**.' },
     { at: '#sWelcome', title: 'Set-up guide', text: 'Runs the first-start guide again: Forge’s folder, the save folder and a first picture.' },
   ],
 };

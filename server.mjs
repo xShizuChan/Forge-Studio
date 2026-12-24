@@ -1821,6 +1821,8 @@ export function newerVersion(latest, current) {
   return false;
 }
 const updatesOn = () => !!UPDATE_REPO && data.settings.updates !== false;
+// The version in Studio's folder: after an update it is newer than the running one (VERSION) until Studio restarts.
+const installedVersion = () => { try { return /^export const VERSION = '([\w.-]+)'/m.exec(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8'))?.[1] || VERSION; } catch { return VERSION; } };
 let lastTry = 0; // a failed daily check is tried again after an hour at the earliest
 // api.github.com only (the host is fixed here); status 200 only, no redirect followed, 300 KB and 8 s at most.
 function latestRelease() {
@@ -1856,12 +1858,13 @@ function gitClean() {
 }
 // GET /studio/update (checks first when the stored answer is older than a day) and POST { op: 'check' } (force).
 async function updateState(force) {
-  if (!updatesOn()) return { current: VERSION, repo: !!UPDATE_REPO, enabled: false };
+  const installed = installedVersion();
+  if (!updatesOn()) return { current: VERSION, installed, repo: !!UPDATE_REPO, enabled: false };
   let c = data.settings.updateCheck?.repo === UPDATE_REPO ? data.settings.updateCheck : null;
   if (force || (!(Date.now() - Date.parse(c?.at) < 864e5) && Date.now() - lastTry > 36e5))
     try { c = await checkUpdate(); } catch (e) { if (force) throw e; if (!e.noRelease) console.warn('Update check failed:', e.message); } // no release yet: nothing to say
-  return { current: VERSION, repo: true, enabled: true, canPull: isGit() ? gitClean() : true, zip: !isGit(),
-    ...(c && { latest: { tag: c.tag, name: c.name, notes: c.notes, url: c.url, published: c.published }, newer: newerVersion(c.tag, VERSION), checked: c.at }) };
+  return { current: VERSION, installed, repo: true, enabled: true, canPull: isGit() ? gitClean() : true, zip: !isGit(),
+    ...(c && { latest: { tag: c.tag, name: c.name, notes: c.notes, url: c.url, published: c.published }, newer: newerVersion(c.tag, installed), checked: c.at }) };
 }
 // POST { op: 'pull' }: git pull --ff-only in Studio's folder (a git copy), else the newest release's zip over it (zipUpdate).
 async function pullUpdate() {
@@ -1985,6 +1988,7 @@ async function forgeUpdateState(force) {
   let c = data.settings.forgeUpdateCheck; if (typeof c?.dir !== 'string' || !sameDir(c.dir, dir)) c = null;
   if (!forgePulling && (force || (!(Date.now() - Date.parse(c?.at) < 864e5) && Date.now() - forgeTry > 36e5)))
     try { c = await (forgeChecking ||= checkForge(dir).finally(() => { forgeChecking = null; })); } catch (e) { if (force) throw e; console.warn('Forge update check failed:', e.message); }
+  if (c?.behind && !force && !forgePulling) { const n = await gitIn(dir, ['rev-list', '--count', 'HEAD..@{u}']); if (n.code === 0) c = { ...c, behind: parseInt(n.out, 10) || 0 }; } // Forge may have been updated outside Studio since that check
   return { enabled: true, git: true, ...(c && { branch: c.branch, upstream: !!c.upstream, hash: c.upstream, behind: c.behind, log: c.log, checked: c.at }) };
 }
 // POST { op: 'pull' }: a Forge that Studio started is stopped, updated and started again (also when the pull fails).

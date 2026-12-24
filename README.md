@@ -84,12 +84,13 @@ The left sidebar has four **starter presets** (SDXL / Illustrious / NoobAI, SD 1
 
 ## Updating
 
-- Settings → About and updates checks GitHub for a new release once a day (switch **Check for updates** off to stop that). When there is one, a banner at the top says so: **What's new** shows the release notes, **Update** updates right away (also in the notes, and in Settings → About).
+- **Settings → About & updates** is the one place for updates. It lists the two programs, Forge Studio and Forge, each with its own state and Update button; **Check now** checks both. Once a day Studio checks by itself (switch **Check for updates** off to stop that).
+- When there is a new Studio release, a banner at the top says so: **What's new** shows the release notes, **Update** updates right away (also in the notes, and **Update Studio** in Settings).
 - **Zip copy:** Update downloads the release's zip and puts it over Studio's folder. Your own data (`studio-data.json`, see below), unsaved pictures, backups and backgrounds are not in the zip, so they are kept. Or do the same by hand: download the zip and unzip it over the old folder.
 - **git copy:** if your copy has no changes of your own, Update runs `git pull --ff-only`. Otherwise run `git pull` yourself.
-- Restart Studio after an update (Update offers it; **Restart Studio** is also in the Forge menu at the top).
-- **Patch notes**: Help (**?** at the top) → **What’s new**, or Settings → About and updates → **Patch notes**, shows the notes of every version, newest first, each change marked New, Fixed or Better (the buttons at the top show only one kind). It opens by itself once after an update.
-- **Forge itself:** Studio also checks Forge Neo's GitHub once a day (if Forge is a git copy, as the installer makes it). When there is an update, the banner says so: **What's new** lists the changes, **Update** (or **Update Forge** in Settings → Forge) stops Forge, updates it and starts it again. Changes of your own to Forge's files (`webui-user.bat`, say) are set aside for the update and put back after it. A file that only differs in Windows line endings (opened and saved by some program) counts as unchanged. If one of your changes does not fit the new version, the new file is used and your version is kept in git's stash (`git stash list` in Forge's folder); Studio tells you which file.
+- Restart Studio after an update (Update offers it; **Restart Studio** is also in the Forge menu at the top, and in Settings → About & updates until it's done).
+- **Patch notes**: Help (**?** at the top) → **What’s new**, or Settings → About & updates → **Patch notes**, shows the notes of every version, newest first, each change marked New, Fixed or Better (the buttons at the top show only one kind). It opens by itself once after an update.
+- **Forge itself:** Studio also checks Forge Neo's GitHub once a day (if Forge is a git copy, as the installer makes it). When there is an update, the banner says so: **What's new** lists the changes, **Update** (or **Update Forge** in Settings → About & updates) stops Forge, updates it and starts it again. Changes of your own to Forge's files (`webui-user.bat`, say) are set aside for the update and put back after it. A file that only differs in Windows line endings (opened and saved by some program) counts as unchanged. If one of your changes does not fit the new version, the new file is used and your version is kept in git's stash (`git stash list` in Forge's folder); Studio tells you which file.
 
 ## FAQ and troubleshooting
 
@@ -147,9 +148,9 @@ cd "path\to\Forge Studio"
 node server.mjs
 ```
 
-**First start:** a fresh install (no `studio-data.json` yet) opens a short welcome guide: find Forge's folder, pick a save folder, make a first picture. **Skip** shows it again next time; select **Don't show this again** to stop it. It never opens by itself once you have your own data, and Settings → About and updates → **Open the welcome guide** brings it back.
+**First start:** a fresh install (no `studio-data.json` yet) opens a short welcome guide: find Forge's folder, pick a save folder, make a first picture. **Skip** shows it again next time; select **Don't show this again** to stop it. It never opens by itself once you have your own data, and Settings → About & updates → **Open the welcome guide** brings it back.
 
-**Version and updates:** Settings → About and updates shows the version. Studio asks GitHub (`api.github.com` only) for the newest release of `xShizuChan/Forge-Studio` once a day, or when you press **Check now**; switch **Check for updates** off to stop that. Nothing about you or your PC is sent. A newer release shows a slim bar at the top of the page; its ✕ hides it until the next version, and Settings → About keeps offering the update. If this folder is a git copy with no changes of your own, **Update now** runs `git pull --ff-only`; otherwise you get the release page. Nothing is downloaded or replaced by itself.
+**Version and updates:** Settings → About & updates shows the version. Studio asks GitHub (`api.github.com` only) for the newest release of `xShizuChan/Forge-Studio` once a day, or when you press **Check now**; switch **Check for updates** off to stop that. Nothing about you or your PC is sent. A newer release shows a slim bar at the top of the page; its ✕ hides it until the next version, and Settings → About & updates keeps offering the update. A git copy with changes of your own gets the release page instead of an Update button. Nothing is downloaded or replaced by itself.
 
 ## Using it
 

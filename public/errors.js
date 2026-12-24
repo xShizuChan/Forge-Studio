@@ -9,7 +9,7 @@ const RULES = [
     ['It is still starting, or it was closed. Studio carries on by itself when it is back.'], { offline: true }],
   [all(/Failed to fetch|NetworkError/i), 'Studio itself isn’t running', ['Its window was closed: start Forge Studio again.'], { offline: true, studio: true }],
   [all(/Forge 404/), 'This Forge runs without its API', ['Start it with --api (Studio’s launchers do).']],
-  [all(/KeyError/, /anima_do_reference/), 'Your Forge is too old for this', ['Changing a picture in words needs a Forge from August 2026 or newer: open Settings → Forge, press Check now under Forge updates, then try again.']],
+  [all(/KeyError/, /anima_do_reference/), 'Your Forge is too old for this', ['Changing a picture in words needs a Forge from August 2026 or newer: open Settings → About & updates, press Check now, update Forge, then try again.']],
   [all(/controlnet/i, /not found|missing|unrecognized|no model/i), 'ControlNet has no model that fits', ['Pick a model in the ControlNet unit made for this checkpoint’s type, or switch the unit off.']],
   [all(/sampler|scheduler/i, /not found|bad/i), 'Forge doesn’t know that sampler', ['Pick another one in Sampling.']],
   [all(/upscaler/i, /not found|could not find/i), 'Forge doesn’t know that upscaler', ['Pick another one in Hires fix.']],

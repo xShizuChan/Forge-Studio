@@ -79,6 +79,33 @@ export function closeDue({ open, hadPage, emptySince, now, generating }) {
   const since = emptySince || now;
   return { emptySince: since, due: now - since >= CLOSE_AFTER && (!generating || now - since >= CLOSE_AFTER + BUSY_WAIT) };
 }
+// The pages that are open. say(): hello, ping (every 20 s on screen) or sleep (hidden) from a page, bye when it goes (pagehide). line():
+// the page holds GET /studio/alive open; Windows closes that the moment the browser or window goes, even when the bye never comes. But the
+// browser also cuts it while the page stays (Escape or Stop while a link loads, its network helper restarting), so without a bye the page
+// counts for PAGE_TTL more: an open page has a new line or a ping by then (app.js), a browser that is gone does not.
+export function pageBook(clock = Date.now) {
+  const pages = new Map(), gone = new Set(); // id → { at, sleep, live }; gone: said bye or lost its line
+  let had = false, since = 0, until = 0;
+  const full = id => pages.size >= 100 && !pages.has(id);
+  const put = (id, more) => { gone.delete(id); pages.set(id, { ...pages.get(id), at: clock(), ...more }); had = true; };
+  return {
+    full, count: () => pages.size,
+    open: id => { const p = pages.get(id); return !!p && !gone.has(id) && (!!p.live || pageOpen(p, clock())); },
+    say(id, state, ago) { // ago: with a bye, how long ago (ms) the browser asked about leaving with unsaved pictures; none when it did not
+      if (state === 'bye') { pages.delete(id); if (gone.size > 500) gone.clear(); gone.add(id); until = ago >= 0 ? clock() - ago : 0; }
+      else if (!full(id) && !(state === 'sleep' && gone.has(id))) put(id, { sleep: state === 'sleep' }); // a closing page says sleep too, and that may come last
+    },
+    line(id, conn) { // → what to call when it closes
+      put(id, { live: conn });
+      return () => { if (pages.get(id)?.live === conn) { pages.set(id, { at: clock() }); gone.add(id); } }; // not after a bye, nor when a newer line is open
+    },
+    due(generating) { // → { due, until }; until: when the user was asked about the unsaved pictures as the last page closed; 0: not asked; null: that page went without a bye (a crash)
+      const now = clock(); for (const [id, p] of pages) if (!p.live && !pageOpen(p, now)) { pages.delete(id); until = null; }
+      const r = closeDue({ open: pages.size, hadPage: had, emptySince: since, now, generating }); since = r.emptySince;
+      return { due: r.due, until };
+    },
+  };
+}
 const inside = (dir, f) => typeof f === 'string' && f.toLowerCase().startsWith(path.win32.resolve(dir).toLowerCase() + '\\');
 const same = (a, b) => typeof a === 'string' && !!b && path.win32.resolve(a).toLowerCase() === path.win32.resolve(b).toLowerCase();
 // A process from the list below that is a Forge of this folder: launch.py on its command line, and its program in the folder, or

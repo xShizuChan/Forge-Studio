@@ -37,7 +37,7 @@ let mode = MODES[store.get('mode')] ? store.get('mode') : 'txt2img';
 // What went wrong, as an Error: the server's own words, or that it is older than this page (updated, not restarted yet: it has no such address).
 const apiError = (r, j) => Object.assign(new Error(j.error || j.detail || (r.status === 404 && new URL(r.url).pathname.startsWith('/studio/') ? 'Restart Studio once to finish this update, then try again (the button is in the Forge menu at the top)' : `${r.status} ${r.statusText}`)), { status: r.status, body: j });
 async function api(path, opts = {}) {
-  const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json' }, body: opts.body && JSON.stringify(opts.body) });
+  const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', ...opts.headers }, body: opts.body && JSON.stringify(opts.body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw apiError(r, j);
   return j;
@@ -647,7 +647,7 @@ const FORGE_TEXT = { ready: 'Forge is running', starting: 'Forge is starting…'
   external: 'Forge is running (started outside Studio)', 'needs-setup': 'Forge is not installed yet' };
 const SETUP_TEXT = 'Start Forge once with its own webui-user.bat (in Forge’s folder) so it can install itself, close it, then press Start here.';
 function bannerText(why) { // [text, (unused), Show log button]: starting Forge is the header's power button
-  if (why === 'studio') return ['Studio’s own program is not running: its window was closed. Start Forge Studio again (the desktop shortcut); this page reconnects by itself.'];
+  if (why === 'studio') return ['Studio’s own program is not running. Start Forge Studio again (the desktop shortcut); this page reconnects by itself.'];
   const i = forgeInfo, code = i.exit !== null && i.exit !== undefined ? ` (exit code ${i.exit})` : '';
   return {
     starting: ['Forge is starting, about half a minute… The first picture after a start takes longer: the model loads then.'],
@@ -730,11 +730,13 @@ async function watchGpu() {
 // ---------- which pages are open (server.mjs /studio/page): started by the desktop shortcut, closing the last one ends Studio ----------
 // hello when loaded or visible again, ping every 20 s while visible, sleep when hidden (a hidden tab keeps counting), bye when it goes.
 const PAGE_ID = crypto.randomUUID();
-const sayPage = state => { try { navigator.sendBeacon('/studio/page', JSON.stringify({ id: PAGE_ID, state })); } catch {} }; // a beacon still goes out while the tab closes
+const sayPage = (state, more) => { try { navigator.sendBeacon('/studio/page', JSON.stringify({ id: PAGE_ID, state, ...more })); } catch {} }; // a beacon still goes out while the tab closes
 document.addEventListener('visibilitychange', () => sayPage(document.hidden ? 'sleep' : 'hello'));
-// The open line (server.mjs /studio/alive): closing the window or the whole browser closes it at once, even when no bye gets out.
-let alive = null; const keepAlive = () => { try { if (!alive || alive.readyState === 2) alive = new EventSource('/studio/alive?id=' + PAGE_ID); } catch {} };
-addEventListener('pagehide', () => { sayPage('bye'); alive?.close(); });
+// The open line (server.mjs /studio/alive): closing the window or the whole browser closes it at once, even when no bye gets out. The browser
+// opens it again by itself after most breaks, but not after it cut the page's requests off (readyState 2, see askFor): then the page does.
+let alive = null; const keepAlive = () => { try { if (!alive || alive.readyState === 2) { alive = new EventSource('/studio/alive?id=' + PAGE_ID); alive.onerror = () => { if (alive.readyState === 2) setTimeout(keepAlive, 1000); }; } } catch {} };
+let askedAt = 0; // when the browser asked about leaving with unsaved pictures (beforeunload): only those are deleted when Studio closes (server.mjs clearUnsaved)
+addEventListener('pagehide', () => { sayPage('bye', askedAt && { ago: Date.now() - askedAt }); alive?.close(); });
 addEventListener('pageshow', e => { if (e.persisted) { sayPage('hello'); keepAlive(); } }); // back from the browser's page cache
 keepAlive();
 setInterval(() => { if (!document.hidden) sayPage('ping'); }, 20e3);
@@ -796,14 +798,15 @@ async function forgeOp(op, value, force) { // start, stop, restart, args, reveal
   finally { forgeBusy = false; drawForgeRun(); watchForge(); }
 }
 async function forgeStart() { if (await forgeOp('start')) toast(forgeInfo.state === 'external' ? 'A Forge is already running: Studio uses that one' : forgeInfo.state === 'needs-setup' ? SETUP_TEXT : 'Starting Forge…'); }
-const busyAsk = what => ask(`A picture is being made. ${what} Forge now? The picture is lost.`, { title: `${what} Forge?`, ok: what, danger: true });
-const trainAsk = what => ask(`A LoRA is being trained. ${what} Studio now? The training stops and nothing is added to Forge.`, { title: `${what} Studio?`, ok: what, danger: true });
+const LOSE = ' Unsaved pictures are deleted, as when Studio closes.';
+const busyAsk = (what, more = '') => ask(`A picture is being made. ${what} Forge now? The picture is lost.${more}`, { title: `${what} Forge?`, ok: what, danger: true });
+const trainAsk = (what, more = '') => ask(`A LoRA is being trained. ${what} Studio now? The training stops and nothing is added to Forge.${more}`, { title: `${what} Studio?`, ok: what, danger: true });
 // Stop, Restart, Quit while a picture is being made, in this tab or another (the server then answers 'busy'), or while a LoRA trains
 // (Quit and Restart of Studio: 'training'): ask, then send force.
-async function askFirst(what, go) {
-  if (running && !await busyAsk(what)) return false;
+async function askFirst(what, go, more) {
+  if (running && !await busyAsk(what, more)) return false;
   const r = await go(!!running);
-  return r === 'busy' || r === 'training' ? await (r === 'training' ? trainAsk : busyAsk)(what) && await go(true) === true : r;
+  return r === 'busy' || r === 'training' ? await (r === 'training' ? trainAsk : busyAsk)(what, more) && await go(true) === true : r;
 }
 $('#sForgeStart').onclick = forgeStart;
 $('#bannerClose').onclick = () => { bannerHid = $('#forgeBannerText').textContent; $('#forgeBanner').hidden = true; };
@@ -837,18 +840,18 @@ $('#sShortcut').onclick = async () => {
 };
 // Restart Studio: the server ends with code 75 and its .bat starts it again (Forge too); this page reloads once the new one answers.
 async function restartStudio(asked) {
-  if (!running && !asked && !await ask('Restart Studio? Forge restarts with it. Unsaved pictures are deleted, as when Studio closes.', { title: 'Restart Studio?', ok: 'Restart' })) return;
+  if (!running && !asked && !await ask('Restart Studio? Forge restarts with it.' + LOSE, { title: 'Restart Studio?', ok: 'Restart' })) return;
   const go = async force => { try { await api('/studio/restart', { method: 'POST', body: { force } }); } catch (e) { if (e.body?.busy) return e.body.training ? 'training' : 'busy'; toast(e.message, 'bad'); return false; } return true; };
-  if (!await askFirst('Restart', go)) return;
+  if (!await askFirst('Restart', go, LOSE)) return;
   toast('Restarting Studio…'); const was = D.boot;
   for (let i = 0; i < 120; i++) { await new Promise(r => setTimeout(r, 1000)); try { if ((await api('/studio/forge')).boot !== was) return location.reload(); } catch {} }
   toast('Studio did not come back. Start it again from the desktop shortcut.', 'bad');
 }
 $('#sRestart').onclick = () => restartStudio();
 $('#sQuit').onclick = async () => {
-  if (!running && !await ask('Quit Studio and the Forge it started? Unsaved pictures are deleted, as when Studio closes.', { title: 'Quit Studio?', ok: 'Quit' })) return;
+  if (!running && !await ask('Quit Studio and the Forge it started?' + LOSE, { title: 'Quit Studio?', ok: 'Quit' })) return;
   const quit = async force => { try { await api('/studio/quit', { method: 'POST', body: { force } }); } catch (e) { if (e.body?.busy) return e.body.training ? 'training' : 'busy'; } return true; };
-  if (await askFirst('Quit', quit)) toast('Studio has ended. You can close this tab.');
+  if (await askFirst('Quit', quit, LOSE)) toast('Studio has ended. You can close this tab.');
 };
 
 // ---------- presets & prompt library, each with folders ----------
@@ -1410,6 +1413,17 @@ const generate = async () => {
   if (bad.length && !await ask(`${bad.map(n => n.replace(/\.[^.]+$/, '')).join(' and ')} ${bad.length > 1 ? 'are' : 'is'} made for another type of model than ${f.checkpoint.replace(/\.[^.]+$/, '')} (${archLabel(modelCat(lists.models.find(m => m.title.replace(/ \[[0-9a-f]+\]$/, '') === f.checkpoint)?.filename).arch)}). Pictures usually come out as a blurry mess. Pick the matching VAE and text encoder in Model.`, { title: 'These files don’t match', ok: 'Make it anyway' })) return;
   const job = shot(); if (job) window.CkptMem?.remember(job.form); start(job);
 };
+// One picture or clip of a job. The browser can cut a running request off while Studio goes on with it (Escape or Stop while a link loads,
+// its network helper restarting): "Failed to fetch". Asked again with the same key, Studio answers with that same picture (server.mjs sameJob).
+async function askFor(job) {
+  job.key ||= crypto.randomUUID(); // a job that goes back to the queue meanwhile keeps it
+  for (let n = 1; ; n++) try { const made = await api(job.url, { method: 'POST', body: job.body, headers: { 'x-job': job.key } }); job.key = ''; return made; }
+  catch (e) {
+    let boot = ''; for (let i = 0; i < 3 && !boot && !e.status && n < 5; i++) { await new Promise(r => setTimeout(r, 700)); boot = await api('/studio/forge').then(f => f.boot, () => ''); }
+    if (stopReq && !e.status) return []; // Stop was pressed meanwhile: nothing more is asked for
+    if (!boot || boot !== D.boot) throw e; // Studio's own answer, Studio is gone, or a new one that knows nothing of it
+  }
+}
 async function run(job, queued) {
   running = job; busy = true; stopReq = false; pinned = false; liveBtn(); if (!job.noRecent) addRecentPrompt(job.form, job.body.priv);
   const p = job.body.payload; // what needed Forge's lists: VAE / text encoder paths, and Video's speed LoRA and Wan LoRAs (none for an upscale)
@@ -1425,7 +1439,7 @@ async function run(job, queued) {
       // this round ends in the gallery even when the page goes away meanwhile; the answer comes first (a restart may have given the job away)
       if (!await qRound(job, job.done + 1)) { gone = true; break; }
       if (p) p.seed = window.Video.seedFor(job.seed, job.done * job.per); // an empty box is Random, like -1
-      const entries = await api(job.url, { method: 'POST', body: job.body }); qWaitTold = false;
+      const entries = await askFor(job); qWaitTold = false;
       for (const en of entries) {
         en.secs = Math.round((Date.now() - tImg) / 100) / 10; D.history.unshift(en); job.onEntry?.(en); lastSeed = en.seed; made++; showResult(en);
         if (!isVid(en) && !up && !stopReq && await checkBroken(en, job)) fix = true; // a stopped picture is half-made noise on purpose
@@ -1848,11 +1862,14 @@ function announce(msg) {
 for (const [target, ev] of [[window, 'focus'], [document, 'visibilitychange']]) target.addEventListener(ev, () => { if (!busy && !away()) document.title = 'Forge Studio'; });
 
 // ---------- preview, recent strip, saving ----------
-const unsaved = () => D.history.filter(h => h.saved === false); // auto-save off: kept in Studio's "unsaved" folder until it restarts
+const unsaved = () => D.history.filter(h => h.saved === false); // auto-save off: kept in Studio's "unsaved" folder until it is closed
 // Closing or reloading the tab with unsaved pictures or work that would be lost: the browser asks first (in its own words). Lost: jobs
 // that live in this page only (and every job when the kept ones belong to another tab). A running round ends in the gallery anyway.
 const workLost = () => !qReady || qHeld ? !!(running || queue.length) : queue.some(j => !forDisk(j)) || (!!running && !forDisk(running));
-addEventListener('beforeunload', e => { if (unsaved().length || workLost()) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', e => {
+  askedAt = unsaved().length && navigator.userActivation?.hasBeenActive ? Date.now() : 0; // a page nobody clicked or typed in: the browser closes it without asking
+  if (unsaved().length || workLost()) { e.preventDefault(); e.returnValue = ''; }
+});
 function showResult(en) {
   if (!pinned) shown = en; stripItems = [en, ...stripItems.filter(x => x !== en)].slice(0, 30);
   drawImages();
@@ -2817,7 +2834,7 @@ async function updateStudio() { // the banner's Update, or Update now in the not
   finally { updating = false; }
 }
 async function finishUpdate() { // the restart that starts the new version, at once or later (the button in Settings)
-  const n = unsaved().length, lose = n ? ` ${n === 1 ? 'Your unsaved picture is' : `Your ${n} unsaved pictures are`} deleted then: save ${n === 1 ? 'it' : 'them'} first to keep ${n === 1 ? 'it' : 'them'}.` : '';
+  const n = unsaved().length, lose = n ? ` ${n === 1 ? 'Your unsaved picture is' : `Your ${n} unsaved pictures are`} deleted then: save ${n === 1 ? 'it' : 'them'} first to keep ${n === 1 ? 'it' : 'them'}.` : LOSE; // another tab may have some
   if (!forgeInfo.restartable) return ask('Updated. Close Studio and start it again to finish.' + lose, { title: 'Updated', ok: 'OK' });
   if (await ask('Updated. Restart Studio now to finish? Forge restarts with it.' + lose, { title: 'Updated', ok: 'Restart now' })) restartStudio(true);
 }
@@ -3220,7 +3237,7 @@ addEventListener('DOMContentLoaded', async () => {
   applyLayout(); setPanel(FIRST_LOOK ? 'simple' : undefined);
   try { D = await api('/studio/data'); } catch (e) { return toast('Could not load your Studio data: ' + e.message, 'bad'); }
   setIncog(D.incognito); // before the form is written: in incognito the page stores nothing from here on
-  if (D.notice) toast(D.notice, 'bad'); // the data file could not be read at start (server.mjs loadData)
+  if (D.notice) toast(D.notice, 'bad'); // the data file could not be read at start (server.mjs loadData), or a crash left unsaved pictures
   applyBackground(); renderPresets(); renderPrompts(); window.Cards?.render(); syncAutoSave();
   // Settings > When Studio opens: continue (the remembered form, mode and recent pictures) or start blank. Blank only
   // changes what is on screen; the gallery, presets and prompt library are untouched, and the form is remembered again from here.

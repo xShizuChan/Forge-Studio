@@ -7,7 +7,7 @@ const RULES = [
   [all(/out of memory|OutOfMemoryError|Allocation on device/i), 'Your graphics card ran out of memory', OOM],
   [(t, st) => st === 502 || /Can't reach Forge|ECONNREFUSED|ECONNRESET|socket hang up/i.test(t), 'Forge isn’t answering',
     ['It is still starting, or it was closed. Studio carries on by itself when it is back.'], { offline: true }],
-  [all(/Failed to fetch|NetworkError/i), 'Studio itself isn’t running', ['Its window was closed: start Forge Studio again.'], { offline: true, studio: true }],
+  [all(/Failed to fetch|NetworkError/i), 'No connection to Studio', ['The page connects again by itself. If it doesn’t, start Forge Studio again (the desktop shortcut).'], { offline: true, studio: true }],
   [all(/Forge 404/), 'This Forge runs without its API', ['Start it with --api (Studio’s launchers do).']],
   [all(/KeyError/, /anima_do_reference/), 'Your Forge is too old for this', ['Changing a picture in words needs a Forge from August 2026 or newer: open Settings → About & updates, press Check now, update Forge, then try again.']],
   [all(/controlnet/i, /not found|missing|unrecognized|no model/i), 'ControlNet has no model that fits', ['Pick a model in the ControlNet unit made for this checkpoint’s type, or switch the unit off.']],

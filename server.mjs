@@ -1530,7 +1530,7 @@ async function renameModel({ rel, name }) {
   if (making()) no('Wait until the picture is finished, then rename');
   if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
   if (renaming) no(busyMsg());
-  if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
+  if (civitai.busy()) no('Studio is looking your models up on CivitAI: try again in a few minutes');
   renaming = true; // before any await: one rename at a time, and no generation starts meanwhile
   try {
     const models = path.join(forgeDir(), 'models'), cache = path.join(ROOT, 'model-cache.json'), cats = scanModels(models, cache, extraModelDirs());
@@ -1606,7 +1606,7 @@ async function deleteModel({ rel }) {
   if (making()) no('Wait until the picture is finished, then delete');
   if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
   if (renaming) no(busyMsg());
-  if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
+  if (civitai.busy()) no('Studio is looking your models up on CivitAI: try again in a few minutes');
   renaming = true; // one file at a time, and no generation starts meanwhile
   try {
     const models = path.join(forgeDir(), 'models'), cache = path.join(ROOT, 'model-cache.json'), cats = scanModels(models, cache, extraModelDirs());
@@ -1704,21 +1704,21 @@ async function setBackground(req) {
 }
 
 // ---------- CivitAI browser (civitai.mjs). The API key stays here: the page only learns whether one is set ----------
-// The checkpoints and LoRAs the "new version" check looks at: size and time (a changed file is hashed again), the sidecar's
-// civitai block (Studio's downloads), and Forge's own hash of a checkpoint when it has one.
+// The checkpoints and LoRAs the "new version" check and the trigger word look-up go through: size and time (a changed file is hashed again),
+// the sidecar's civitai block (Studio's downloads), whether it has trigger words, and Forge's own hash of a checkpoint when it has one.
 async function civitaiModels() {
   const models = path.join(forgeDir(), 'models'), shas = {};
   try { for (const m of await forge('GET', '/sdapi/v1/sd-models')) if (m.sha256 && m.filename) shas[path.resolve(m.filename).toLowerCase()] = m.sha256; } catch {} // Forge off: Studio hashes
   return Object.values(scanModels(models, path.join(ROOT, 'model-cache.json'), extraModelDirs())).filter(c => c.kind === 'ckpt' || c.kind === 'lora').flatMap(c => {
-    const file = path.win32.isAbsolute(c.rel) ? path.resolve(c.rel) : path.join(models, ...c.rel.split('/')); let st, side = null; // --ckpt-dirs / --lora-dirs: rel is the full path
+    const file = path.win32.isAbsolute(c.rel) ? path.resolve(c.rel) : path.join(models, ...c.rel.split('/')); let st, j = null; // --ckpt-dirs / --lora-dirs: rel is the full path
     try { st = fs.statSync(file); } catch { return []; }
-    try { side = JSON.parse(fs.readFileSync(file.replace(/\.[^.\\/]+$/, '.json'), 'utf8'))?.civitai || null; } catch {}
-    return [{ rel: c.rel, file, size: st.size, mtime: st.mtimeMs, side, sha: shas[file.toLowerCase()] }];
+    try { j = JSON.parse(fs.readFileSync(file.replace(/\.[^.\\/]+$/, '.json'), 'utf8')); } catch {}
+    return [{ rel: c.rel, kind: c.kind, file, size: st.size, mtime: st.mtimeMs, side: j?.civitai || null, words: !!String(j?.['activation text'] || '').trim(), sha: shas[file.toLowerCase()] }];
   });
 }
 // getKey: a key says who you are, so none goes out in incognito.
 const civitai = civitaiSetup({ forgeDir, forge, getKey: () => incog ? '' : data.settings.civitaiKey || '', listModels: civitaiModels, canAuto: () => !incog && data.settings.civitaiUpdates === true,
-  incognito: () => !!incog, cacheFile: path.join(ROOT, 'civitai-cache.json') });
+  incognito: () => !!incog, cacheFile: path.join(ROOT, 'civitai-cache.json'), mayWrite: f => modelDirTarget(f), blocked: () => renaming ? busyMsg() : '' });
 // The prompt helper (ollama.mjs): Ollama on 127.0.0.1 only; installing it and downloading a model only when the user asks.
 const ollama = ollamaSetup({ settings: () => data.settings });
 // What is in each gallery picture (picindex.mjs): tags from the WD14 Tagger, look-alike and exact fingerprints, the LoRA dataset export.
@@ -1756,7 +1756,7 @@ function startMerge(body) {
   if (making()) no('Wait until the picture is finished, then merge');
   if (forgePulling || forgeCtl.busy()) no('Forge is starting, stopping or updating: try again in a moment');
   if (renaming) no(busyMsg());
-  if (civitai.busy()) no('Studio is checking CivitAI for new versions: try again in a few minutes');
+  if (civitai.busy()) no('Studio is looking your models up on CivitAI: try again in a few minutes');
   const dir = forgeDir(), models = path.join(dir, 'models');
   const plan = planMerge(scanModels(models, path.join(ROOT, 'model-cache.json'), extraModelDirs()), models, body);
   const { py } = forgePy();

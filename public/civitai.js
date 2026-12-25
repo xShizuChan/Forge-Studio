@@ -274,10 +274,11 @@ function setup() {
     body.querySelectorAll('.cvstrip .thumb').forEach((b, i) => b.classList.toggle('on', i === pic)); stripTo(body.querySelector('.cvstrip'), body.querySelector('.cvstrip .thumb.on'));
     preload(v); snap();
   }
+  const wordsOf = v => v.said ? v.said.words : v.trainedWords.flatMap(w => w.split(',')).map(w => w.trim()).filter(Boolean); // said: what the description says, sent when the creator's list is empty
   function drawModel() {
     const m = open, v = m.versions[ver], imgs = v.images, img = imgs[pic], body = $('#cvdBody');
     const to = [...new Set(v.files.map(fl => fl.folder || m.folder).filter(Boolean))]; // a VAE has a folder of its own (an older server names only the model's)
-    const words = v.trainedWords.flatMap(w => w.split(',')).map(w => w.trim()).filter(Boolean);
+    const words = wordsOf(v);
     body.innerHTML =
       stageHtml(v) +
       (imgs.length > 1 ? `<div class="strip cvstrip">${imgs.map((x, i) => `<button class="thumb${i === pic ? ' on' : ''}" data-goto="${i}" aria-label="Picture ${i + 1}">${x.type === 'video' ? `<span class="cvnone">▶</span>` : `<img loading="lazy" class="${hidden(x) ? 'blur' : ''}" src="${esc(thumb(x.url, 160))}" alt="">`}</button>`).join('')}</div>` : '') +
@@ -285,7 +286,7 @@ function setup() {
       (m.license ? `<p class="hint cvlic" title="What the maker allows, as set on CivitAI">License: ${licenseWords(m.license)}</p>` : '') +
       (m.versions.length > 1 ? `<span class="lbl">Version</span><select id="cvdVer">${m.versions.map((x, i) => `<option value="${i}"${i === ver ? ' selected' : ''}>${esc(x.name)} · ${esc(x.baseModel)}${x.publishedAt ? ' · ' + day(x.publishedAt) : ''}${x.files.some(f => f.installed) ? ' · installed' : ''}${x.paid === 'paid' ? ' · paid' : x.paid ? ' · early access' : ''}</option>`).join('')}</select>` +
         (baseList(m).length > 1 ? `<p class="hint">This page has one file per base model (${esc(baseList(m).join(', '))}). Pick the version for the kind of model you use: a file made for one kind does not work with another.</p>` : '') : '') +
-      (words.length ? `<div class="fieldhead"><span>Trigger words</span><button class="mini" id="cvdAddWords">+ Add to prompt</button><button class="mini" id="cvdCopyWords">${icon('copy')}Copy</button></div><div class="chips">${words.map(w => `<button class="chip" data-word="${esc(w)}" title="Copy">${esc(w)}</button>`).join('')}</div>` : '') +
+      (words.length ? `<div class="fieldhead"><span>Trigger words</span>${v.said ? '<span class="hint">read from the description</span>' : ''}<button class="mini" id="cvdAddWords">+ Add to prompt</button><button class="mini" id="cvdCopyWords">${icon('copy')}Copy</button></div><div class="chips">${words.map(w => `<button class="chip" data-word="${esc(w)}" title="Copy">${esc(w)}</button>`).join('')}</div>` : v.said?.none ? '<div class="fieldhead"><span>Trigger words</span><span class="hint">The creator says it needs none</span></div>' : '') +
       `<div class="fieldhead"><span>Files</span><span class="hint">${to.length ? `go to Forge's ${esc(to.join(' and '))} folder${to.length > 1 ? 's' : ''}` : ''}</span></div>` +
       `<div class="cvfiles">${v.files.map(fl => fileRow(m, v, fl)).join('') || '<p class="hint">No downloadable model file in this version.</p>'}</div>` +
       `<div id="cvdEx"></div>` +
@@ -344,7 +345,7 @@ function setup() {
     const ms = t.closest('[data-msend]'); if (ms) return sendShown(ms, v.images[pic]);
     if (t.closest('.cvstage') && !t.closest('button') && v.images[pic] && hidden(v.images[pic])) { revealed.add(v.images[pic].url); return drawPic(); }
     const w = t.closest('[data-word]'); if (w) return copy(w.dataset.word, 'Trigger word');
-    const words = v.trainedWords.flatMap(x => x.split(',')).map(x => x.trim()).filter(Boolean).join(', ');
+    const words = wordsOf(v).join(', ');
     if (t.closest('#cvdCopyWords')) return copy(words, 'Trigger words');
     if (t.closest('#cvdAddWords')) { const p = $('#prompt'); p.selectionStart = p.selectionEnd = p.value.length; insertAt(p, (p.value.trim() && !/[,\s]$/.test(p.value) ? ', ' : '') + words); return landed('#prompt', 'Trigger words added to the prompt'); } // the model stays open: a green toast
     if (t.closest('#cvdUsePrompt')) { const m = $('#cvdEx')._meta; window.Undo?.mark('Used a CivitAI example prompt'); writeForm({ prompt: m.prompt, ...(m.negativePrompt !== undefined && { negative: m.negativePrompt }) }); $('#cvDlg').close(); show('create'); return landed('#prompt', 'Prompt loaded'); }

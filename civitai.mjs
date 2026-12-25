@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
+import { listed, saidWords, wordsOf, findWords } from './triggerwords.mjs';
 
 const API = 'https://civitai.com/api/v1/';
 // Where each CivitAI model type goes inside Forge (relative to FORGE_DIR\models; wildcards go to Dynamic Prompts' folder).
@@ -96,25 +97,26 @@ export function slimPic(i) {
 }
 
 // ---------- CivitAI requests ----------
-function get(u, key, hops = 0) { // GET with redirects checked hop by hop; the key goes to civitai.com only, as a header
+function get(u, key, hops = 0, body) { // GET (POST with a body: JSON text) with redirects checked hop by hop; the key goes to civitai.com only, as a header
   return new Promise((ok, bad) => {
     if (!allowedUrl(u)) return bad(new Error('Not a CivitAI address'));
     const host = new URL(u).hostname.toLowerCase();
-    const req = https.get(u, { headers: { 'user-agent': 'ForgeStudio/1.0', accept: '*/*', ...(key && host === 'civitai.com' && { authorization: `Bearer ${key}` }) } }, res => {
+    const req = https[body ? 'request' : 'get'](u, { ...(body && { method: 'POST' }), headers: { 'user-agent': 'ForgeStudio/1.0', accept: '*/*', ...(body && { 'content-type': 'application/json' }), ...(key && host === 'civitai.com' && { authorization: `Bearer ${key}` }) } }, res => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
         if (hops >= 5) return bad(new Error('Too many redirects'));
         let next; try { next = new URL(res.headers.location, u).href; } catch { return bad(new Error('CivitAI sent a bad redirect')); }
-        return get(next, key, hops + 1).then(ok, bad);
+        return get(next, key, hops + 1, body).then(ok, bad);
       }
       ok(Object.assign(res, { req }));
     });
     req.on('error', bad);
     req.setTimeout(30000, () => req.destroy(new Error('CivitAI did not answer in time')));
+    if (body) req.end(body);
   });
 }
-async function getJson(u, key) {
-  const res = await get(u, key), chunks = [];
+async function getJson(u, key, body) {
+  const res = await get(u, key, 0, body), chunks = [];
   for await (const c of res) chunks.push(c);
   const text = Buffer.concat(chunks).toString('utf8');
   let j; try { j = JSON.parse(text); } catch { j = null; }
@@ -202,7 +204,7 @@ export function creatorOf(v) {
   const n = notesFrom(v), c = n && Object.fromEntries(['sampler', 'steps', 'cfg', 'clip'].filter(k => n[k]).map(k => [k, n[k]]));
   return c && Object.keys(c).length ? { creator: c } : {};
 }
-export function setup({ forgeDir, forge, getKey, listModels = async () => [], canAuto = () => false, incognito = () => false, cacheFile }) {
+export function setup({ forgeDir, forge, getKey, listModels = async () => [], canAuto = () => false, incognito = () => false, cacheFile, mayWrite = () => false, blocked = () => '' }) {
   const dirOf = sub => sub === 'wildcards' ? path.join(forgeDir(), 'extensions', 'sd-dynamic-prompts', 'wildcards') : path.join(forgeDir(), 'models', sub);
   let disk = null;
   // { names: Map(lower-case file name → bytes), shas: Set(upper-case sha256), bySha: Map(sha → the model file's name without ending) };
@@ -230,8 +232,9 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
   // Only what the page shows, with mature pictures left out unless asked for, and each file marked if it's on disk.
   const slimImg = i => ({ id: i.id, url: i.url, type: i.type, nsfwLevel: nsfwNum(i.nsfwLevel), w: i.width, h: i.height });
   function slim(m, mature, have) {
-    const versions = (m.modelVersions || []).map(v => ({
+    let about; const versions = (m.modelVersions || []).map(v => ({
       id: v.id, name: v.name, baseModel: v.baseModel, publishedAt: v.publishedAt, trainedWords: v.trainedWords || [], description: v.description || '',
+      ...(FOLDERS[m.type] === 'Lora' && !listed(v).length && { said: saidWords(v.description, about ||= saidWords(m.description)) }), // the list is empty: what the text says
       downloads: v.stats?.downloadCount || 0,
       paid: v.paidAccess?.permanent ? 'paid' : v.paidAccess ? 'early' : '', paidUntil: (!v.paidAccess?.permanent && v.paidAccess?.endsAt) || null, // CivitAI: Buzz needed; early access turns free at paidUntil
       images: (v.images || []).filter(i => mature || !isMature(i)).map(slimImg),
@@ -271,6 +274,8 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
     const url = f.downloadUrl || v.downloadUrl; if (!allowedUrl(url)) throw new Error('Not a CivitAI download address');
     const j = { id: ++seq, name, model: v.model?.name || '', folder: sub, dir, dest, part: dest + '.part', url, sha: (f.hashes?.SHA256 || '').toUpperCase(),
       total: Math.round((f.sizeKB || 0) * 1024), got: 0, speed: 0, state: 'waiting', v, mature: !!mature };
+    // The model's text, for its trigger words: asked for now, so that it is mostly here before the file is. hurry() goes on without it.
+    if (sub === 'Lora' && !listed(v).length) j.about = new Promise(ok => { j.hurry = () => ok(''); cached(`${API}models/${v.modelId}`).then(m => ok(m.description), j.hurry); });
     jobs.set(j.id, j); pump();
     return view(j);
   }
@@ -299,6 +304,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
         }
       }, out);
       if (!out.closed) await new Promise(ok => out.once('close', ok)); // the file must be closed before it is renamed
+      const late = setTimeout(() => j.hurry?.(), 5000); await j.about; clearTimeout(late); // the page reads its lists again as soon as it hears "done": the words must be there then
       if (j.state !== 'downloading') throw new Error('Canceled');
       if (expect && j.got !== expect) throw new Error('The download stopped early');
       const sum = hash.digest('hex').toUpperCase();
@@ -329,15 +335,20 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
   }
 
   // Next to the model: <name>.json (Forge's "edit metadata" format, plus a civitai block) and <name>.preview.<ext>.
+  const pageOf = v => `https://civitai.com/models/${v.modelId}?modelVersionId=${v.id}`;
+  const sideFor = (v, sha, { words, from }) => ({
+    description: `${v.model?.name || ''}${v.name ? ` (${v.name})` : ''}`.trim(), 'sd version': sdVersion(v.baseModel),
+    'activation text': words.join(', '), 'preferred weight': 0, 'negative text': '',
+    notes: `From CivitAI: ${pageOf(v)}${from === 'text' ? '\nThe trigger words were read from its description.' : ''}`,
+    civitai: { modelId: v.modelId, modelVersionId: v.id, baseModel: v.baseModel, type: v.model?.type, sha256: sha, ...creatorOf(v) },
+  });
   async function extras(j) {
     const v = j.v, stem = j.dest.slice(0, -path.extname(j.dest).length);
     const side = stem + '.json';
-    if (!fs.existsSync(side)) fs.writeFileSync(side, JSON.stringify({
-      description: `${v.model?.name || ''}${v.name ? ` (${v.name})` : ''}`.trim(), 'sd version': sdVersion(v.baseModel),
-      'activation text': (v.trainedWords || []).flatMap(w => w.split(',')).map(w => w.trim()).filter(Boolean).join(', '), 'preferred weight': 0, 'negative text': '',
-      notes: `From CivitAI: https://civitai.com/models/${v.modelId}?modelVersionId=${v.id}`,
-      civitai: { modelId: v.modelId, modelVersionId: v.id, baseModel: v.baseModel, type: v.model?.type, sha256: j.sha, ...creatorOf(v) },
-    }, null, 4), { flag: 'wx' });
+    if (!fs.existsSync(side)) {
+      const w = j.about ? wordsOf(v, await j.about) : { words: listed(v) };
+      fs.writeFileSync(side, JSON.stringify(sideFor(v, j.sha, w), null, 4), { flag: 'wx' });
+    }
     const img = (v.images || []).find(i => i.type === 'image' && (j.mature || !isMature(i)));
     if (!img || !allowedUrl(img.url)) return;
     const res = await get(img.url.replace(/\/original=true\//, '/width=768/'));
@@ -352,7 +363,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
 
   function cancel(id) {
     const j = jobs.get(Number(id)); if (!j) return;
-    if (j.state === 'waiting' || j.state === 'downloading') { j.state = 'canceled'; j.res?.destroy(new Error('Cancelled')); }
+    if (j.state === 'waiting' || j.state === 'downloading') { j.state = 'canceled'; j.hurry?.(); j.res?.destroy(new Error('Cancelled')); }
     else jobs.delete(j.id); // a finished row: "clear"
   }
 
@@ -370,6 +381,50 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       const files = await listModels(); busy.total = files.length;
       await checkUpdates({ files, cache: c, ask, hash: hashFile, wait: () => new Promise(ok => setTimeout(ok, 1000)), save: saveUpd, progress: i => { busy.done = i; } });
     } catch (e) { c.error = e.message; } finally { busy = null; saveUpd(); }
+  }
+
+  // ---------- trigger words for the LoRAs that have none saved (Browse LoRAs, "Find trigger words…"), only when asked for ----------
+  // Only the files' fingerprints are sent, without the key. Nothing is written until the user has seen the words (saveWords).
+  let look = null; // the last look-up: { busy, done, total, error, found (triggerwords.mjs findWords) }
+  const sideOf = f => f.replace(/\.[^.\\/]+$/, '.json'), nameOf = f => path.basename(f).replace(/\.[^.]+$/, '');
+  async function wordless() { // [the ones to look up, how many more sit outside Forge's own folders: Browse doesn't read what is saved there]
+    const all = (await listModels()).filter(f => f.kind === 'lora' && !f.words), mine = all.filter(f => mayWrite(sideOf(f.file)));
+    return [mine, all.length - mine.length];
+  }
+  async function findRun() {
+    const my = look = { busy: true, done: 0, total: 0, error: '', found: [] };
+    try {
+      const [files] = await wordless(); my.total = files.length;
+      my.found = await findWords({ files, cache: loadUpd(), hash: hashFile, save: saveUpd, progress: i => { my.done = i; }, stopped: () => look !== my || incognito(),
+        versionsOf: async shas => { const r = await getJson(API + 'model-versions/by-hash', '', JSON.stringify(shas)); return Array.isArray(r) ? r : []; },
+        modelsOf: async ids => (await getJson(`${API}models?${new URLSearchParams({ ids: ids.join(','), limit: '100', nsfw: 'true' })}`)).items || [] });
+    } catch (e) { my.error = e.message; } finally { my.busy = false; }
+  }
+  // A .json that would lose something by being written again is left alone: not UTF-8, not one object, a whole number too big for JavaScript.
+  const whole = buf => {
+    const j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buf), (k, v) => { if (Number.isInteger(v) && !Number.isSafeInteger(v)) throw new Error('too big'); return v; });
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object'); return j;
+  };
+  function putWords(f, words) { // into the LoRA's .json: made when there is none, else only what is missing in it is filled in
+    if (!f || !fs.existsSync(f.file)) throw new Error('the file is gone');
+    const side = sideOf(f.file), name = path.basename(side), tmp = side + '.tmp'; let old = {};
+    if (!mayWrite(side)) throw new Error('it is in a folder outside Forge’s own');
+    if (words.length > 20000) throw new Error('that is too much text');
+    if (fs.existsSync(side)) try { old = whole(fs.readFileSync(side)); } catch { throw new Error(`${name} can’t be read, so it was left alone`); }
+    const has = String(old['activation text'] || '').trim(); if (has === words) return;
+    if (has) throw new Error('it has other trigger words by now');
+    const it = look?.found.find(x => x.f.file === f.file && x.f.size === f.size && x.f.mtime === f.mtime), from = words === it?.words.join(', ') ? it.from : ''; // what CivitAI said about this very file
+    try { fs.writeFileSync(tmp, JSON.stringify({ ...(it?.v && sideFor(it.v, it.sha, { words: [], from })), ...old, 'activation text': words }, null, 4)); fs.renameSync(tmp, side); }
+    catch (e) { fs.rmSync(tmp, { force: true }); throw new Error(`${name} can’t be written (${e.code || e.message})`); }
+  }
+  async function saveWords(items) { // the files are looked for again: Studio may have been started again since the look-up
+    const files = new Map((await listModels()).filter(f => f.kind === 'lora').map(f => [f.rel, f])), failed = []; let saved = 0;
+    if (blocked()) throw Object.assign(new Error(blocked()), { code: 409 });
+    for (const x of Array.isArray(items) ? items : []) {
+      const words = String(x?.words || '').split(/[,\n]/).map(w => w.replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim()).filter(Boolean).join(', '); if (!words) continue; // a new line is a comma too
+      try { putWords(files.get(x.rel), words); saved++; } catch (e) { failed.push({ rel: x.rel, why: e.message }); }
+    }
+    disk = null; return { saved, failed };
   }
 
   // ---------- routes under /studio/civitai/ ----------
@@ -390,7 +445,7 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       ...(usable && { file: { id: get.id, name: get.name, sizeKB: get.sizeKB }, folder: folderOf(get, type) || '' }),
       installedName: sha ? have.bySha.get(sha) : on ? stem(safeName(on.name, type)) : '', files: files.map(f => stem(f.name)).filter(Boolean) };
   }
-  route.busy = () => !!busy; // server.mjs: no rename while files are being read
+  route.busy = () => !!busy || !!look?.busy; // server.mjs: no rename while files are being read
   route.forget = () => { disk = null; }; // server.mjs: a model file was deleted or renamed, so the disk scan is stale
   return route;
   async function route(url, req, body) {
@@ -446,6 +501,16 @@ export function setup({ forgeDir, forge, getKey, listModels = async () => [], ca
       const list = JSON.parse(body || '{}').items; if (!Array.isArray(list)) throw Object.assign(new Error('Nothing to look up'), { code: 400 });
       const have = await installed();
       return { items: await Promise.all(list.slice(0, 20).map(it => resource(it, have))) };
+    }
+    if (p === 'words') { // GET: how many LoRAs have none, the running look-up or what it found; POST { op: 'find' | 'stop' | 'save', items: [{ rel, words }] }
+      const b = req.method === 'POST' ? JSON.parse(body || '{}') : {};
+      if (b.op === 'stop') { look = null; return { ok: true }; } // in incognito too
+      if (incognito()) throw Object.assign(new Error('Off while incognito: the words are saved next to your LoRAs'), { code: 409 });
+      if (b.op === 'find') { if (!look?.busy) findRun(); return { ok: true }; }
+      if (b.op === 'save') return saveWords(b.items);
+      if (look?.busy) return { busy: true, done: look.done, total: look.total };
+      const [mine, outside] = await wordless();
+      return { missing: mine.length, outside, error: look?.error || '', found: (look?.found || []).map(x => ({ rel: x.f.rel, name: nameOf(x.f.file), words: x.words.join(', '), from: x.from, none: x.none, url: x.v ? pageOf(x.v) : '' })) };
     }
     if (p === 'enums') return cached(`${API}enums`, 864e5);
     if (p === 'have' && req.method === 'POST') { const have = await installed(), list = JSON.parse(body); return (Array.isArray(list) ? list : []).filter(m => m && typeof m === 'object').map(m => remark(m, have)); }

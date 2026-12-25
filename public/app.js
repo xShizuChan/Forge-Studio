@@ -35,7 +35,7 @@ const MODES = { txt2img: 'Text → Image', img2img: 'Image → Image', inpaint: 
 let mode = MODES[store.get('mode')] ? store.get('mode') : 'txt2img';
 
 // What went wrong, as an Error: the server's own words, or that it is older than this page (updated, not restarted yet: it has no such address).
-const apiError = (r, j) => Object.assign(new Error(j.error || j.detail || (r.status === 404 && new URL(r.url).pathname.startsWith('/studio/') ? 'Restart Studio once to finish this update, then try again (the button is in the Forge menu at the top)' : `${r.status} ${r.statusText}`)), { status: r.status, body: j });
+const apiError = (r, j) => Object.assign(new Error((j.error !== 'not found' && j.error) || j.detail || (r.status === 404 && new URL(r.url).pathname.startsWith('/studio/') ? 'Restart Studio once to finish this update, then try again (the button is in the Forge menu at the top)' : `${r.status} ${r.statusText}`)), { status: r.status, body: j });
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', ...opts.headers }, body: opts.body && JSON.stringify(opts.body) });
   const j = await r.json().catch(() => ({}));
@@ -1146,7 +1146,7 @@ function renderNet() {
   for (const it of found) counts[it.cat.arch] = (counts[it.cat.arch] || 0) + 1;
   if (netCat !== 'all' && !(netCat === 'new' ? nNew : netCat === 'fav' ? nFav : counts[netCat])) netCat = 'all';
   $$('#netTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === netTab));
-  $('#netWeight').parentElement.hidden = $('#netMakePv').hidden = netTab !== 'lora';
+  $('#netWeight').parentElement.hidden = $('#netMakePv').hidden = $('#netWords').hidden = netTab !== 'lora';
   // chips: every type with files here, by name; Needs sorting last
   const types = Object.keys(counts).filter(Boolean).sort((a, b) => archLabel(a).localeCompare(archLabel(b)));
   $('#netCats').innerHTML = (!catsKnown() && !nFav) || !found.length ? '' : [['all', 'All', found.length], ...(nFav ? [['fav', 'Favorites', nFav]] : []), ...types.map(a => [a, archLabel(a), counts[a]]), ...(counts[''] ? [['', 'Needs sorting', counts['']]] : []), ...(nNew ? [['new', 'New versions', nNew]] : [])]

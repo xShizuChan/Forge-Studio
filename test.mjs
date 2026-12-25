@@ -2833,7 +2833,7 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
   const { pickFile, folderOf, setup } = await import('./civitai.mjs');
   { // what server.mjs hands over: a note inside that line once cut off all that came after it, and the quiet defaults hid it
     const src = fs.readFileSync(new URL('./server.mjs', import.meta.url), 'utf8'), at = src.indexOf('= civitaiSetup({'), call = src.slice(at, src.indexOf('});', at)).replace(/\/\/.*$/gm, '');
-    assert.deepEqual(['getKey', 'listModels', 'canAuto', 'incognito', 'cacheFile'].filter(k => !new RegExp(`\\b${k}:`).test(call)), [], 'server.mjs gives civitai.mjs all it needs');
+    assert.deepEqual(['getKey', 'listModels', 'canAuto', 'incognito', 'cacheFile', 'mayWrite', 'blocked'].filter(k => !new RegExp(`\\b${k}:`).test(call)), [], 'server.mjs gives civitai.mjs all it needs');
   }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'b11-'));
   try {
@@ -3197,6 +3197,84 @@ async function ownStudio(settings, env, again) { // again: the folder of one tha
   const lines = [], later = [], keep = new Function('EventSource', 'setTimeout', 'PAGE_ID', `${/let alive = null; const keepAlive = .*/.exec(app)[0]}\nreturn keepAlive;`)(class { constructor() { this.readyState = 1; lines.push(this); } }, f => later.push(f), 'x');
   keep(); keep(); lines[0].readyState = 0; lines[0].onerror(); assert.deepEqual([lines.length, later.length], [1, 0], 'the browser opens it again by itself'); lines[0].readyState = 2; lines[0].onerror(); later.pop()(); assert.equal(lines.length, 2, 'cut for good: a new one');
   console.log('batch 20 ok');
+}
+
+{ // batch 21: trigger words from CivitAI (triggerwords.mjs), found for LoRAs that are here (civitai.mjs words) and saved with a download
+  const { saidWords, wordsOf, findWords } = await import('./triggerwords.mjs'), { setup } = await import('./civitai.mjs'), https = (await import('node:https')).default, { Readable } = await import('node:stream');
+  for (const [html, want] of [
+    ['<p><strong>Trigger Word:</strong> <code>mika_v1</code></p><p><strong>Strength:</strong> 0.8</p>', ['mika_v1']], ['<p>Trigger: M1kaStyle,</p><p>Works fine around 1.0-1.3</p>', ['M1kaStyle']],
+    ['<p>The trigger word is <strong>“@MikaStyle” . </strong></p>', ['@MikaStyle']], ['<p>Trigger is:&quot;in the style of mika,&quot;</p>', ['in the style of mika']], ['Trigger word - mk4 (v4+)', ['mk4']],
+    ['触发词：mika,1girl,light blue hair，使用时建议放在开头', ['mika', '1girl', 'light blue hair']], ['需要触发词:@mika<br>krea2版本需要触发词:Mika style. 放在提示词首位', ['@mika', 'Mika style']], ['触发词 / Trigger word：<code>mika_x</code>', ['mika_x']],
+    ['<p>Trigger words:</p><p>Appearance:</p><p>mika (some game), long hair, blue eyes</p><p>Outfit:</p><p>red hoodie, black skirt, boots</p><p>Weight: 0.8, 0.9, 1.0</p>', ['mika (some game)', 'long hair', 'blue eyes', 'red hoodie', 'black skirt', 'boots']],
+    ['<h3>Additional Triggers</h3><p>Rain coat: <code>MikaRain</code></p><p>Armor: <code>MikaArmor outfit</code></p><p>Outfit Controls</p>', ['MikaRain', 'MikaArmor outfit']], ['<p>Trigger</p><p>mkk</p><p>Strength</p><p>0.8</p>', ['mkk']],
+    ['Trigger words — Separated Appearance &amp; Official Outfits<br>Look (always keep): <code>mika, long hair</code>', ['mika', 'long hair']], ['trigger word: mika \\(style\\), rain coat (optional)', ['mika \\(style\\)', 'rain coat']], ['Trigger: &lt;lora:theirs:1&gt;, mika', ['mika']],
+    ['The only trigger word you need for this model is “m1s”.', ['m1s']], ['Select your LoRA and use the triggerword<br>Make sure to change the weight if needed', []], ['The trigger words are in the description of each version', []], ['Trigger words help you to get better hands', []], ['Just a nice style.', []],
+  ]) assert.deepEqual(saidWords(html), { words: want, none: false }, html);
+  for (const html of ['No trigger word needed.', '<b>Trigger Word</b>: none', 'Trigger:NONE | Weight: 0.8～1', "This LoRA doesn't need a trigger word", '暖光细绘 · 无触发词', 'Trigger Word: not needed', 'Trigger words are no longer required!']) assert.deepEqual(saidWords(html), { words: [], none: true }, html);
+  assert.deepEqual(saidWords('Trigger: new', 'Trigger: old').words, ['new'], 'the version’s own text first'); assert.deepEqual(saidWords('No trigger word', 'Trigger: mika').words, ['mika']); assert.deepEqual(saidWords(undefined, null), { words: [], none: false }); assert.deepEqual(saidWords('', saidWords('Trigger: mika')).words, ['mika'], 'one that was read before');
+  { const t0 = Date.now(); for (const s of ['trigger word' + ' '.repeat(5e4) + 'x', '<'.repeat(6e4), 'trigger: ' + '('.repeat(5e4), 'trigger: ' + '“'.repeat(5e4), 'trigger '.repeat(7e3), 'no '.repeat(2e4), '&'.repeat(6e4), ...['’', '/', '触发词 (', '“', '”x'].map(x => ('Trigger:<br>' + x.repeat(3000 / x.length) + 'x<br>').repeat(19))]) saidWords(s, s); assert.ok(Date.now() - t0 < 2000, 'quick on any text'); }
+  assert.deepEqual(wordsOf({ trainedWords: ['mika, blue hair', 'mika', '<lora:theirs:1>'], description: 'Trigger: other' }), { words: ['mika', 'blue hair'], from: 'list', none: false });
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'b21-')), lora = path.join(tmp, 'models', 'Lora'), sha = c => c.repeat(64), real = [https.get, https.request], asked = [], at = n => path.join(lora, n + '.safetensors'), json = n => JSON.parse(fs.readFileSync(path.join(lora, n + '.json'), 'utf8'));
+  const ver = (id, c, more) => ({ id, modelId: id * 10, name: 'v' + id, baseModel: 'Anima', model: { name: 'Model ' + id, type: 'LORA' }, trainedWords: [], files: [{ id, name: `dl${id}.safetensors`, primary: true, sizeKB: 1, downloadUrl: 'https://civitai.com/api/download/models/' + id, hashes: { SHA256: c } }], ...more });
+  const vers = [ver(1, sha('A'), { trainedWords: ['mika, rain coat'] }), ver(2, sha('B'), { description: '<p>Trigger: mika_two</p>' }), ver(3, sha('C')), ver(4, sha('D')), ver(5, sha('A'))], texts = { 30: 'Trigger word: <code>mika_three</code>', 40: 'No trigger word needed', 60: 'Trigger word: mika_six' };
+  let down = false, file = Buffer.from('a lora'), then = () => {};
+  const answer = (u, o, body) => { asked.push([o.method || 'GET', u, body, o.headers.authorization]); then(u); const id = +/(\d+)$/.exec(u)?.[1];
+    if (/models\/70$/.test(u)) return [200, JSON.stringify({ id: 70, name: 'm', type: 'LORA', description: 'Trigger: mika_seven', modelVersions: [ver(71, '', { trainedWords: ['listed'] }), ver(72, '')] })];
+    return down ? [503, '{"error":"busy"}'] : /\/download\//.test(u) ? [200, file] : /by-hash$/.test(u) ? [200, JSON.stringify(vers.filter(v => JSON.parse(body).includes(v.files[0].hashes.SHA256)))] : /model-versions\/[68]$/.test(u) ? [200, JSON.stringify(ver(id, ''))]
+      : /models\?/.test(u) ? [200, JSON.stringify({ items: new URL(u).searchParams.get('ids').split(',').map(i => ({ id: +i, description: texts[i] || '' })) })] : [200, JSON.stringify({ id, description: texts[id] || '' })]; };
+  const fakeReq = (u, o, cb) => { const go = body => { const [statusCode, b] = answer(u, o, body); setTimeout(() => cb(Object.assign(Readable.from([Buffer.from(b)]), { statusCode, headers: {} })), /models\/60$/.test(u) ? 80 : /models\/80$/.test(u) ? 1500 : 0); }; if (o.method !== 'POST') go(); return { on() {}, setTimeout() {}, destroy() {}, end: go }; };
+  try {
+    fs.mkdirSync(lora, { recursive: true }); https.get = https.request = fakeReq;
+    for (const n of ['one', 'two', 'three', 'four', 'mine', 'broken', 'named', 'late', 'away']) fs.writeFileSync(at(n), n);
+    fs.writeFileSync(path.join(lora, 'two.json'), JSON.stringify({ description: 'my note', 'activation text': ' ', 'preferred weight': 0.7, extra: [1] })); fs.writeFileSync(path.join(lora, 'broken.json'), '{ broken'); fs.writeFileSync(path.join(lora, 'named.json'), JSON.stringify({ 'activation text': 'named' }));
+    const shas = { one: 'A', two: 'B', three: 'C', four: 'D', mine: 'E', broken: 'A', late: 'B', away: 'A' }; let incog = false, held = '', gate;
+    const listModels = async () => (await gate, fs.readdirSync(lora)).filter(f => /\.safetensors$/.test(f)).map(f => { const n = f.slice(0, -12), st = fs.statSync(path.join(lora, f)); let j = null; try { j = json(n); } catch {} return { rel: 'Lora/' + f, kind: 'lora', file: path.join(lora, f), size: st.size, mtime: st.mtimeMs, side: j?.civitai || null, words: !!String(j?.['activation text'] || '').trim(), sha: shas[n] && sha(shas[n]) }; });
+    const make = () => setup({ forgeDir: () => tmp, forge: async () => [], getKey: () => 'the-key', listModels, incognito: () => incog, cacheFile: path.join(tmp, 'civ.json'), mayWrite: f => !/away/.test(f), blocked: () => held }); let route = make();
+    const get = () => route(new URL('http://x/studio/civitai/words'), { method: 'GET' }), post = b => route(new URL('http://x/studio/civitai/words'), { method: 'POST' }, JSON.stringify(b)), run = async () => { await post({ op: 'find' }); assert.ok(route.busy(), 'no renames meanwhile'); for (let i = 0; i < 100; i++) { const s = await get(); if (!s.busy) return s; await new Promise(r => setTimeout(r, 5)); } };
+    assert.deepEqual([(await get()).missing, (await get()).outside], [7, 1], 'named has its words, away is in a folder outside Forge');
+    down = true; assert.match((await run()).error, /503/); assert.deepEqual((await get()).found, []); down = false; asked.length = 0;
+    const s = await run(), by = n => s.found.find(x => x.name === n), show = n => [by(n).words, by(n).from, by(n).none]; assert.equal(s.error, ''); assert.equal(route.busy(), false);
+    assert.deepEqual([show('one'), show('two'), show('three'), show('four'), show('mine')], [['mika, rain coat', 'list', false], ['mika_two', 'text', false], ['mika_three', 'text', false], ['', '', true], ['', '', false]], 'the list, the version’s text, the model’s text; on two pages: the one with a list');
+    assert.equal(by('three').url, 'https://civitai.com/models/30?modelVersionId=3'); assert.equal(by('mine').url, '', 'not on CivitAI');
+    assert.deepEqual(asked.map(a => a[0]), ['POST', 'GET'], 'two requests for all of them'); assert.deepEqual(JSON.parse(asked[0][2]).sort(), ['A', 'B', 'C', 'D', 'E'].map(sha)); assert.ok(asked.every(a => !a[3]), 'without the key');
+    fs.writeFileSync(path.join(lora, 'late.json'), JSON.stringify({ 'activation text': 'typed meanwhile' })); held = 'busy'; await assert.rejects(post({ op: 'save', items: [] }), /busy/); held = '';
+    const r = await post({ op: 'save', items: [...s.found.filter(x => x.words).map(x => ({ rel: x.rel, words: x.words })), { rel: by('mine').rel, words: ' my  own\n,words,\n' }, { rel: by('four').rel, words: '  ' }, { rel: 'Lora/../../x.safetensors', words: 'x' }] });
+    const why = r => r.failed.map(f => [path.basename(f.rel).split('.')[0], f.why]);
+    assert.equal(r.saved, 4); assert.deepEqual(why(r).sort(), [['broken', 'broken.json can’t be read, so it was left alone'], ['late', 'it has other trigger words by now'], ['x', 'the file is gone']]); assert.equal(fs.readFileSync(path.join(lora, 'broken.json'), 'utf8'), '{ broken', 'left alone');
+    const two = json('two'); assert.deepEqual([two['activation text'], two.description, two['preferred weight'], two.extra, two.civitai.sha256], ['mika_two', 'my note', 0.7, [1], sha('B')], 'only the empty words are filled in');
+    assert.deepEqual([json('one')['sd version'], json('one').description, json('mine'), json('late')], ['anima', 'Model 1 (v1)', { 'activation text': 'my own, words' }, { 'activation text': 'typed meanwhile' }]); assert.ok(!fs.existsSync(path.join(lora, 'four.json'))); assert.deepEqual(fs.readdirSync(lora).filter(f => /tmp/.test(f)), []);
+    assert.equal((await get()).missing, 2, 'four and broken are left'); incog = true; await assert.rejects(get(), /incognito/); await assert.rejects(post({ op: 'find' }), /incognito/); incog = false;
+    // incognito or a stop in the middle: nothing more is sent, and it is over
+    for (const [when, sent] of [['list', 0], ['by-hash', 1]]) for (const end of [() => { incog = true; }, () => post({ op: 'stop' })]) {
+      asked.length = 0; let open; if (when === 'list') gate = new Promise(ok => { open = ok; }); then = u => { if (u.endsWith(when)) end(); }; await post({ op: 'find' }); if (open) { end(); open(); gate = null; }
+      for (let i = 0; i < 100 && (route.busy() || asked.length < sent); i++) await new Promise(r => setTimeout(r, 2)); await new Promise(r => setTimeout(r, 10)); assert.deepEqual([asked.length, route.busy()], [sent, false], when); then = () => {}; await post({ op: 'stop' }); incog = false;
+    }
+    // Studio started again while the window was open: what was typed is saved all the same. The same words again are no failure
+    route = make(); const save = (n, words) => post({ op: 'save', items: [{ rel: `Lora/${n}.safetensors`, words }] }); assert.equal((await save('four', 'typed')).saved, 1); assert.deepEqual(json('four'), { 'activation text': 'typed' }); assert.equal((await save('four', 'typed')).saved, 1);
+    // what can't be written again as it was stays as it is: another text encoding, a number too big for JavaScript, a file that may not be written; and nothing is cut off
+    const long = Array.from({ length: 900 }, (_, i) => 'word' + i).join(', '), texts2 = { latin: Buffer.from('{"notes":"caf\xe9","activation text":""}', 'latin1'), big: Buffer.from('{"id":12345678901234567890}'), list: Buffer.from('[1]'), locked: Buffer.from('{}') };
+    for (const [n, b] of Object.entries(texts2)) { fs.writeFileSync(at(n), n); fs.writeFileSync(path.join(lora, n + '.json'), b); } fs.chmodSync(path.join(lora, 'locked.json'), 0o444);
+    for (const [n, b] of Object.entries(texts2)) { assert.match(why(await save(n, 'mika'))[0]?.[1] || '', n === 'locked' ? /can’t be written/ : /left alone/, n); assert.ok(fs.readFileSync(path.join(lora, n + '.json')).equals(b), n); } fs.chmodSync(path.join(lora, 'locked.json'), 0o666);
+    fs.writeFileSync(at('long'), 'x'); assert.match(why(await save('long', 'word, '.repeat(9000)))[0][1], /too much/); await save('long', long); assert.equal(json('long')['activation text'], long); assert.deepEqual(fs.readdirSync(lora).filter(f => /tmp/.test(f)), []);
+    { const c = {}; let n = 0; const f = { file: at('one'), size: 1, mtime: 1 }, go = () => findWords({ files: [f, { ...f, file: 'gone' }], cache: c, hash: async p => { n++; if (p === 'gone') throw new Error('no'); return 'aa'; }, versionsOf: async () => [], modelsOf: async () => [] }); assert.deepEqual((await go()).map(x => x.sha), ['AA', '']); await go(); assert.equal(n, 3, 'a file is read once; one that can’t be read is tried again');
+      for (const files of [[f], [f, { ...f, file: 'next' }]]) { n = 0; assert.deepEqual([await findWords({ files, cache: {}, hash: async () => { n++; return 'aa'; }, versionsOf: async () => assert.fail('asks nothing'), modelsOf: async () => [], stopped: () => n > 0 }), n], [[], 1], 'stopped while a file was read'); } }
+    { const say = new Function(`${/const apiError = .*/.exec(fs.readFileSync(path.join(import.meta.dirname, 'public/app.js'), 'utf8'))[0]}\nreturn (status, error) => apiError({ status, url: 'http://x/studio/civitai/words' }, { error }).message;`)();
+      assert.match(say(404, 'not found'), /Restart Studio once/, 'an older Studio, still running, has no such address'); assert.equal(say(404, 'The clip is gone'), 'The clip is gone'); }
+    { // a model's page: said only for the version without a list, and what the page makes of it
+      const page = new Function(`${/const wordsOf = .*/.exec(fs.readFileSync(path.join(import.meta.dirname, 'public/civitai.js'), 'utf8'))[0]}\nreturn wordsOf;`)(), m = await route(new URL('http://x/studio/civitai/model/70?mature=0'), { method: 'GET' });
+      assert.deepEqual(m.versions.map(v => [v.said, page(v)]), [[undefined, ['listed']], [{ words: ['mika_seven'], none: false }, ['mika_seven']]]); assert.deepEqual(page({ trainedWords: ['<lora:theirs:1>'], said: { words: ['mika'], none: false } }), ['mika']); }
+    // a download: with an empty list the words come from the model's text, and they are there as soon as the page hears "done", also when that text comes late
+    await route(new URL('http://x/studio/civitai/download'), { method: 'POST' }, JSON.stringify({ versionId: 6, fileId: 6 })); const jobs = () => route(new URL('http://x/studio/civitai/downloads'), { method: 'GET' });
+    for (let i = 0; i < 200 && !['done', 'failed'].includes((await jobs())[0].state); i++) await new Promise(r => setTimeout(r, 2)); assert.equal((await jobs())[0].state, 'done', (await jobs())[0].error); assert.equal(json('dl6')['activation text'], 'mika_six'); assert.match(json('dl6').notes, /read from its description/);
+    // canceled while only that text is still missing: over at once, nothing left behind, so the same file can be had again
+    for (const what of ['canceled', 'and once more']) {
+      const at8 = async () => (await jobs()).find(j => j.id === id), id = (await route(new URL('http://x/studio/civitai/download'), { method: 'POST' }, JSON.stringify({ versionId: 8, fileId: 8 }))).id;
+      for (let i = 0; i < 200 && (await at8()).got !== file.length; i++) await new Promise(r => setTimeout(r, 2)); await new Promise(r => setTimeout(r, 30)); assert.deepEqual([(await at8()).state, (await at8()).error], ['downloading', undefined], what);
+      await route(new URL('http://x/studio/civitai/cancel'), { method: 'POST' }, JSON.stringify({ id })); await new Promise(r => setTimeout(r, 100)); assert.equal((await at8()).state, 'canceled'); assert.deepEqual(fs.readdirSync(lora).filter(f => /dl8/.test(f)), [], what);
+    }
+  } finally { [https.get, https.request] = real; fs.rmSync(tmp, { recursive: true, force: true }); }
+  console.log('batch 21 ok');
 }
 
 { // the extension panels (public/extensions.js, app.js): with every state of an extension and of Forge, the words are true and there is a way on

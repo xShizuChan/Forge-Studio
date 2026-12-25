@@ -1277,6 +1277,7 @@
     <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="netSearch" type="search" placeholder="Search names and trigger words…" aria-label="Search"></label>
     <label class="netw" title="A weight for every LoRA you click now. Empty: each LoRA's own weight (the pencil), else the file's suggestion, else 1">Weight<input type="range" id="netWeightR" min="0" max="2" step="0.05" aria-label="LoRA weight"><input type="number" id="netWeight" step="0.05" min="-2" max="3" placeholder="auto"><button class="mini" id="netAuto" type="button" title="Empty the box: each LoRA's own weight">Auto</button></label>
     <button class="ghost sm" id="netMakePv" title="Makes one picture for each LoRA that has no preview, with the settings on screen, and sets it as the preview">Make missing previews…</button>
+    <button class="ghost sm" id="netWords" title="Looks on CivitAI for the trigger words of the LoRAs that have none saved">Find trigger words…</button>
     <button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
   </div>
   <div class="sheetbody"><div class="chips netcats" id="netCats" role="group" aria-label="Model type"></div><div id="netGrid" class="netgrid"></div></div>
@@ -1296,10 +1297,17 @@
     <div class="fieldhead lblrow"><span class="lbl">Tags added with it</span><button type="button" class="mini" id="leAll">All</button><button type="button" class="mini" id="leNone">None</button></div>
     <div class="checks" id="leTags"></div>
     <p class="hint">None selected: only the &lt;lora&gt; tag goes in and you write the rest yourself.</p>
-    <label class="lbl" for="leExtra">Other tags to add</label><input id="leExtra" placeholder="comma separated, optional" autocomplete="off">
+    <label class="lbl" for="leExtra">Your own words to add</label><input id="leExtra" placeholder="comma separated, optional" autocomplete="off">
     <label class="switchrow" id="leNegRow"><span><b>Also add its negative words</b><span class="hint" id="leNegText"></span></span><input type="checkbox" class="switch" id="leNeg"></label>
     <div class="row"><button class="primary" value="save">Save</button><button class="ghost" value="cancel" formnovalidate>Cancel</button></div>
   </form>
+</dialog>
+
+<!-- Trigger words from CivitAI for the LoRAs that have none saved (lorapick.js) -->
+<dialog id="twDlg" class="sheet" aria-labelledby="twTitle" data-tint="model">
+  <div class="sheethead"><h2 id="twTitle">Find trigger words</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="sheetbody" id="twBody"></div>
+  <div class="sheetfoot row"><button class="ghost" data-close>Close</button><span id="twFoot"></span></div>
 </dialog>
 
 <!-- New model files whose type Studio couldn't read (app.js askSorting) -->

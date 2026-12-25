@@ -1,10 +1,10 @@
 // Forge Studio: Talking avatar (Vary menu → A talking avatar…). Two changes in words (edit.js) close the eyes and open the mouth of a picture;
 // of each only that spot goes into the picture, so nothing else moves between the frames. With the background cut out that makes the four
 // pictures an avatar app needs (still, blink, talking, talking and blinking). A module loaded after app.js and edit.js (uses $, api, toast,
-// start, queue, running, shown, lbItems, lbIndex, stillUrl, fileName, canRedo, listed, mode, cutModel); the helpers at the top touch no DOM (test.mjs).
+// start, queue, running, shown, lbItems, lbIndex, stillUrl, fileName, canRedo, listed, mode, fill, CUT_MODELS, cutModel); the helpers at the top touch no DOM (test.mjs).
 import { middle, whose } from './edit.js';
 import { dilate } from './inpaint.js';
-import { alphaBox, tidyAlpha } from './emote.js';
+import { alphaBox } from './emote.js';
 
 // Cells that hang together: one of them at least hi, the others at least lo (and inside, when given) → [{ cells, x, y (its middle), w, sum }], biggest first.
 function groups(d, cols, rows, hi, lo, inside = () => true) {
@@ -52,9 +52,9 @@ export function spotMask(cells, cols, rows, grow = 2) { const m = new Uint8Array
 if (globalThis.document) setup();
 
 function setup() {
-  const dlg = $('#avDlg'), cv = $('#avPic'), say = $('#avSay'), go = $('#avGo'), cut = $('#avCut'), ckpt = $('#avCkpt'), E = () => window.Edit;
+  const dlg = $('#avDlg'), cv = $('#avPic'), say = $('#avSay'), go = $('#avGo'), cut = $('#avCut'), by = $('#avCutBy'), ckpt = $('#avCkpt'), E = () => window.Edit;
   const NAMES = ['1 still', '2 blink', '3 talking', '4 talking and blinking'];
-  let av = null; // the picture on show: { h, pic, busy, eyes, mouth (canvases with only that spot), shut (the mouth one is the closed mouth: it was open), alpha, frames }
+  let av = null; // the picture on show: { h, pic, busy, eyes, mouth (canvases with only that spot), shut (the mouth one is the closed mouth: it was open), alone (without its background), frames }
   const made = new Map(); // the last four of this visit by their picture's file, as they were left: big canvases, so not more
   let mic = null, asking = false, raf = 0, talk = 0, blink = 0, nextBlink = 0, fake = 0, on = -1; // talk, blink, fake: until when (performance.now()); on: the frame on the canvas
 
@@ -72,7 +72,7 @@ function setup() {
       }, 400);
     }, bad);
   });
-  async function make(a) { // → { eyes, mouth, shut, alpha, note }: an avatar made before stays until all of it is there
+  async function make(a) { // → { eyes, mouth, shut, alone, note }: an avatar made before stays until all of it is there
     const who = whose(a.h.prompt), W = a.pic.width, H = a.pic.height;
     const layer = (c, cells) => { // in the tone right around the spot: a patch of skin that is only a little lighter would flicker
       const mask = spotMask(cells, c.cols, c.rows), rim = spotMask(cells, c.cols, c.rows, 4).map((v, i) => v && !mask[i]);
@@ -88,22 +88,20 @@ function setup() {
     const opens = ['Opening the mouth', `Open ${who} mouth.`, -0.5], closes = ['Closing the mouth', `Close ${who} mouth.`, 0.5]; // no change when it opens: it is open in the picture already
     const mouth = await step(2, [opens, closes, opens, closes], (c, by) => mouthOf(c.d, c.cols, c.rows, eyes.found, c.ch[1].map((v, i) => (v + c.ch[2][i]) * by))); // an open mouth is darker or redder than skin
     if (!mouth) throw new Error('Could not find the mouth. It works best when the face is large and seen from the front.');
-    let note = '', alpha = null; a.step = 'Cutting out the background…'; a.now = ''; if (!a.h.cutout) alpha = await outline(a.pic).catch(e => { note = /no background remover/i.test(e.message) ? 'The background stays: this Forge has no background remover. The Cutout tab can install it.' : 'The background stays: ' + e.message; return null; });
-    return { eyes: layer(eyes.c, eyes.found.cells), mouth: layer(mouth.c, mouth.found.cells), shut: mouth.by > 0, alpha, note };
+    let note = '', alone = null; a.step = 'Cutting out the background…'; a.now = ''; if (!a.h.cutout) alone = await without(a).catch(e => { note = /no background remover/i.test(e.message) ? 'The background stays: this Forge has no background remover. The Cutout tab can install it.' : 'The background stays: ' + e.message; return null; });
+    return { eyes: layer(eyes.c, eyes.found.cells), mouth: layer(mouth.c, mouth.found.cells), shut: mouth.by > 0, alone, note };
   }
-  // The picture's outline (the background remover chosen in Studio), without specks: a canvas that is solid where the character is.
-  async function outline(pic) {
-    const c = E().canvas(pic.width, pic.height, pic), { image } = await api('/studio/rembg-any', { method: 'POST', body: { image: c.toDataURL('image/png'), model: cutModel() } });
-    const o = E().canvas(c.width, c.height, await E().load(image)), x = o.getContext('2d'), d = x.getImageData(0, 0, o.width, o.height), a = new Uint8Array(o.width * o.height);
-    for (let i = 0; i < a.length; i++) a[i] = d.data[i * 4 + 3]; tidyAlpha(a, o.width, o.height); for (let i = 0; i < a.length; i++) d.data[i * 4 + 3] = a[i];
-    x.putImageData(d, 0, 0); return o;
+  // The picture without its background (the background remover chosen in Studio): its edges have none of the background's color left.
+  async function without(a) {
+    const { pic } = a, model = cutModel(); if (model === 'birefnet-general' && !store.get('birefnetOk')) toast('The first time, Forge downloads this background remover (about 1 GB), so it can take a few minutes');
+    const { image } = await api('/studio/rembg-any', { method: 'POST', body: { image: E().canvas(pic.width, pic.height, pic).toDataURL('image/png'), model } });
+    if (model === 'birefnet-general') store.set('birefnetOk', '1'); a.by = model; return E().canvas(pic.width, pic.height, await E().load(image));
   }
   function frames(a) { // still, blink, talking, both: all cut to the same box, so they sit exactly on each other
     const W = a.pic.width, H = a.pic.height, open = !!a.shut;
     const all = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([eyes, talks]) => {
-      const c = E().canvas(W, H, a.pic), x = c.getContext('2d'); x.globalCompositeOperation = 'source-atop'; // a see-through picture keeps its outline
-      if (eyes) x.drawImage(a.eyes, 0, 0); if (!!talks !== open) x.drawImage(a.mouth, 0, 0);
-      if (a.alpha && cut.checked) { x.globalCompositeOperation = 'destination-in'; x.drawImage(a.alpha, 0, 0); } return c;
+      const c = E().canvas(W, H, a.alone && cut.checked ? a.alone : a.pic), x = c.getContext('2d'); x.globalCompositeOperation = 'source-atop'; // only on the character
+      if (eyes) x.drawImage(a.eyes, 0, 0); if (!!talks !== open) x.drawImage(a.mouth, 0, 0); return c;
     });
     const b = alphaBox(E().pixels(all[0]), W, H); if (!b) return all;
     return all.map(c => { const o = E().canvas(b.w, b.h); o.getContext('2d').drawImage(c, -b.x, -b.y); return o; });
@@ -112,7 +110,7 @@ function setup() {
   // ---------- the window ----------
   function draw() {
     const a = av; if (!a) return; const has = !!a.frames;
-    $('#avHave').hidden = !has; $('#avMore').hidden = has || ckpt.options.length < 2; $('#avAgain').hidden = !has; $('#avAgain').disabled = a.busy; $('#avCutRow').hidden = !a.alpha;
+    $('#avHave').hidden = !has; $('#avMore').hidden = has || ckpt.options.length < 2; $('#avAgain').hidden = !has; $('#avAgain').disabled = a.busy; $('#avCutRow').hidden = !a.alone; $('#avCutWith').hidden = !a.alone || !cut.checked; if (!(by.disabled = !!a.busy)) by.value = a.by || cutModel();
     go.textContent = has ? 'Download the 4 pictures' : 'Make it talk'; go.disabled = a.busy || !(has || E().ready('av')); $('#avMic').textContent = mic ? 'Stop the microphone' : 'Test with my microphone'; on = -1;
     if (has) { if (!raf) raf = requestAnimationFrame(loop); } else { cv.width = a.pic.width; cv.height = a.pic.height; cv.getContext('2d').drawImage(a.pic, 0, 0); }
   }
@@ -135,7 +133,7 @@ function setup() {
       if (dlg.open) return; av = a; say.textContent = a.end || ''; E().fillCkpt(ckpt, $('#avMore'), h);
       made.delete(h.file); made.set(h.file, a); for (const [k, v] of made) if (made.size > 4 && v !== a && !v.busy) made.delete(k);
     }
-    E().ready('av'); draw(); dlg.showModal(); draw();
+    fill(by, CUT_MODELS, av.by || cutModel()); E().ready('av'); draw(); dlg.showModal(); draw();
   }
 
   // ---------- alive: it blinks by itself and opens its mouth when it hears you ----------
@@ -161,6 +159,11 @@ function setup() {
   };
   $('#avFake').onclick = () => { hush(); fake = performance.now() + 6000; draw(); };
   cut.onchange = () => { if (av?.frames) { av.frames = frames(av); draw(); } };
+  by.onchange = async () => { // only the cutout again, with another background remover
+    const a = av; store.set('cutModel', by.value); if (!a?.alone || a.busy) return; a.busy = true; say.textContent = a.end = 'Cutting out the background…'; draw();
+    try { a.alone = await without(a); a.frames = frames(a); a.end = 'Cut out again.'; } catch (e) { a.end = 'The cutout stays as it was: ' + e.message; }
+    a.busy = false; if (av === a) { say.textContent = a.end; draw(); }
+  };
   ckpt.onchange = () => store.set('edCkpt', ckpt.value);
   $('#avAgain').onclick = run;
   go.onclick = () => {

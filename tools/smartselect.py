@@ -1,12 +1,12 @@
 # Forge Studio: the Background remover's helper. Runs in Forge's own Python (its venv has onnxruntime, numpy, PIL, and rembg once
 # extinstall.mjs put it there), started by smartselect.mjs on first use and stopped after 10 idle minutes. Models stay loaded meanwhile, so
 # only the first picture waits for one (Forge's own /rembg loads the model again for every picture). One JSON line in, one out:
-#   {"op": "remove", "path": "...", "model": "birefnet-general"} -> the picture with its background removed: a PNG, base64
+#   {"op": "remove", "path": "...", "model": "birefnet-general"} -> the picture with its background removed (edges.py cleans its edges): a PNG, base64
 #   {"op": "image", "path": "..."}            -> smart select: reads the picture and works out its "embedding" once (the slow part)
 #   {"op": "point", "x": 12, "y": 34}         -> the region under that point: a white PNG, see-through outside it, base64
 # Smart select is SAM (Segment Anything, ViT-B, quantized) through rembg's own model files. All models are kept in Forge's
 # models\u2net folder (U2NET_HOME) and downloaded there the first time.
-import sys, json, io, base64
+import sys, os, json, io, base64
 
 INPUT = (684, 1024)  # rembg's SAM input size (height, width)
 
@@ -22,21 +22,27 @@ def png(im):
 def main():
     out({"ready": True})
     sam = rem = None  # (encoder, decoder); (model name, session): loaded on first use
-    emb = size = matrix = None
+    emb = size = matrix = None; here = os.path.dirname(os.path.abspath(__file__))
     for line in sys.stdin:
         line = line.strip().lstrip('﻿')
         if not line: continue
         try:
             q = json.loads(line)
             import numpy as np
-            from PIL import Image
+            from PIL import Image, ImageOps
             if q.get("op") == "remove":
                 from rembg import new_session, remove
                 import onnxruntime as ort
                 if not rem or rem[0] != q["model"]:
                     o = ort.SessionOptions(); o.enable_cpu_mem_arena = False  # memory back after each picture (BiRefNet: ~1.3 GB held, not ~15)
                     rem = None; rem = (q["model"], new_session(q["model"], sess_opts=o))
-                out({"image": png(remove(Image.open(q["path"]), session=rem[1]))})
+                im = ImageOps.exif_transpose(Image.open(q["path"])).convert("RGBA"); mask = remove(im, session=rem[1], only_mask=True); rgba, m = np.array(im), np.array(mask)
+                try:
+                    if here not in sys.path: sys.path.append(here); sys.dont_write_bytecode = True  # python -I leaves the folder out; no __pycache__ in Studio
+                    from edges import cutout; rgba = cutout(rgba, m)
+                except Exception:  # out of memory, no OpenCV: the model's outline as it is
+                    rgba[..., 3] = (rgba[..., 3].astype(np.uint16) * m + 127) // 255; rgba[rgba[..., 3] == 0] = 0
+                out({"image": png(Image.fromarray(rgba))})
             elif q.get("op") == "image":
                 from rembg.sessions.sam import SamSession, warp_affine
                 if not sam:

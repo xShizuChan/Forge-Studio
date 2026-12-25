@@ -1565,12 +1565,12 @@
 <dialog id="spotDlg" class="sheet" aria-labelledby="spotTitle" data-tint="gallery">
   <div class="sheethead"><h2 id="spotTitle">Fix a spot</h2><button class="icon ghost" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="sheetbody">
-    <p class="hint">Draw a circle around the part that went wrong. You can circle more than one.</p>
+    <p class="hint">Draw a circle around each part that went wrong (one part at a time comes out sharper).</p>
     <div class="spotview"><img id="spotImg" alt="The picture to fix"><canvas id="spotCv"></canvas></div>
     <label><span class="lbl">What is wrong with it? (optional)</span><input id="spotText" maxlength="200" placeholder="such as: six fingers, or: the eyes look in two directions"></label>
     <p class="hint" id="spotPlan" aria-live="polite"></p>
   </div>
-  <div class="sheetfoot row"><button class="ghost" id="spotClear">Clear the circles</button><button class="ghost" data-close>Cancel</button><button class="primary" id="spotGo" disabled>Fix it</button></div>
+  <div class="sheetfoot row"><button class="ghost" id="spotUndo" title="Takes back the last circle  ( Ctrl+Z )"><svg class="i"><use href="#i-undo"/></svg>Undo</button><button class="ghost" id="spotClear" title="Removes every circle">Clear all</button><button class="ghost" data-close>Cancel</button><button class="primary" id="spotGo" disabled>Fix it</button></div>
 </dialog>
 <!-- Say what to change (edit.js): the picture, the words, and what became of it -->
 <dialog id="editDlg" class="sheet" aria-labelledby="edTitle" data-tint="gallery">
@@ -1600,6 +1600,7 @@
     <div id="avHave" hidden>
       <div class="row tight"><button class="ghost sm" type="button" id="avMic">Test with my microphone</button><button class="ghost sm" type="button" id="avFake">Test without one</button></div>
       <label class="switchrow" id="avCutRow"><span><b>Cut out the background</b><span class="hint">So your stream or game shows behind it.</span></span><input type="checkbox" class="switch" id="avCut" checked></label>
+      <label id="avCutWith"><span class="lbl">Cut out with (try another one if the edges look wrong)</span><select id="avCutBy"></select></label>
       <details class="more"><summary>How to use it in a stream</summary>
         <p class="hint" id="avHow">Download gives you four pictures: eyes open or closed, mouth open or closed. Free avatar apps such as Veadotube mini take exactly these four, listen to your microphone and show the right one. Then add that app’s window to OBS. The sound of the test here stays on this PC and is not recorded.</p></details>
     </div>
@@ -1626,7 +1627,7 @@
         <label class="lvslide"><span>Light</span><input type="range" id="lv_glow" min="0" max="100"></label>
         <button class="ghost sm" type="button" id="lvPaint" title="Paint over hair, a skirt, grass or a flag, and the wind moves it">Paint the wind…</button>
         <div id="lvBrushRow" hidden>
-          <div class="row tight"><button class="chip" type="button" data-b="paint">Paint</button><button class="chip" type="button" data-b="erase">Erase</button><button class="ghost sm" type="button" id="lvClear">Clear all</button><button class="primary sm" type="button">Done</button></div>
+          <div class="row tight"><button class="chip" type="button" data-b="paint">Paint</button><button class="chip" type="button" data-b="erase">Erase</button><button class="ghost sm" type="button" id="lvUndo" title="Takes back the last stroke  ( Ctrl+Z )">Undo</button><button class="ghost sm" type="button" id="lvClear">Clear all</button><button class="primary sm" type="button">Done</button></div>
           <label class="lvslide"><span>Brush</span><input type="range" id="lvSize" min="2" max="30" value="9"></label>
         </div></fieldset>
       <button class="ghost sm" type="button" id="lvAgain" title="Uses the best background remover. Good for photos, and when the edge of the character looks wrong. It takes up to a minute" hidden>Find the character more carefully</button>
@@ -1819,7 +1820,7 @@
     <span><kbd>Q</kbd></span><span>The queue list</span>
     <span><kbd>[</kbd><kbd>]</kbd></span><span>Inpaint: smaller or bigger brush</span>
     <span><kbd>B</kbd><kbd>P</kbd><kbd>E</kbd><kbd>H</kbd></span><span>Inpaint: mask brush, color brush, eraser, move</span>
-    <span><kbd>Ctrl</kbd><kbd>Z</kbd><kbd>Y</kbd></span><span>Inpaint: undo, redo</span>
+    <span><kbd>Ctrl</kbd><kbd>Z</kbd><kbd>Y</kbd></span><span>Inpaint: undo, redo. Ctrl+Z also takes back a circle in Fix a spot and a stroke in Paint the wind</span>
     <span><kbd>F</kbd></span><span>Inpaint: fit the picture</span>
     <span><kbd>Ctrl</kbd><kbd>V</kbd></span><span>Paste a picture as the start image</span>
     <span><kbd>T</kbd></span><span>Light, dark or black</span>

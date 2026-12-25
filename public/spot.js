@@ -46,7 +46,7 @@ if (globalThis.document) setup();
 
 function setup() {
   const dlg = $('#spotDlg'), img = $('#spotImg'), cv = $('#spotCv'), ctx = cv.getContext('2d'), text = $('#spotText'), plan = $('#spotPlan'), go = $('#spotGo');
-  let h = null, src = null, own = null, fam = '', loops = [], drawing = null, color = '', pid = null; // pid: the pointer drawing now (a second finger is ignored)
+  let h = null, src = null, own = null, fam = '', loops = [], past = [], drawing = null, color = '', pid = null; // past: the circles before each step (Undo); pid: the pointer drawing now (a second finger is ignored)
 
   const at = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
   function draw() {
@@ -57,7 +57,7 @@ function setup() {
       if (l !== drawing) { ctx.closePath(); ctx.globalAlpha = 0.35; ctx.fill(); }
       ctx.globalAlpha = 1; ctx.stroke();
     }
-    go.disabled = !loops.length; $('#spotClear').disabled = !loops.length;
+    go.disabled = $('#spotClear').disabled = !loops.length; $('#spotUndo').disabled = !past.length;
     showPlan();
   }
   function showPlan() {
@@ -69,15 +69,19 @@ function setup() {
   }
   const biggest = () => loops.map(loopBox).reduce((a, b) => b.w * b.h > a.w * a.h ? b : a);
 
+  const set = list => { past.push(loops); loops = list; drawing = null; draw(); };
+  const undo = () => { if (drawing || !past.length) return; loops = past.pop(); draw(); };
   cv.addEventListener('pointerdown', e => {
     if (e.button !== 0 || !src || drawing) return;
     try { cv.setPointerCapture(e.pointerId); } catch {} pid = e.pointerId; drawing = [at(e)]; draw();
   });
   cv.addEventListener('pointermove', e => { if (drawing && e.pointerId === pid) { drawing.push(at(e)); draw(); } });
-  const end = e => { if (!drawing || e.pointerId !== pid) return; loops.push(spotLoop(drawing, cv.width, cv.height)); drawing = null; draw(); };
+  const end = e => { if (!drawing || e.pointerId !== pid) return; set([...loops, spotLoop(drawing, cv.width, cv.height)]); };
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   text.addEventListener('input', showPlan);
-  $('#spotClear').onclick = () => { loops = []; draw(); };
+  $('#spotClear').onclick = () => set([]);
+  $('#spotUndo').onclick = undo;
+  addEventListener('keydown', e => { if (dlg.open && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !e.target.closest?.('input, textarea')) { e.preventDefault(); undo(); } });
 
   async function open(pic) {
     if (!canRedo(pic)) return;
@@ -85,7 +89,7 @@ function setup() {
     try { src = await window.Inpaint.read(stillUrl(pic)); } catch { return toast('Could not read that picture', 'bad'); }
     h = pic; const r = window.PngInfo.formOf(h.infotext || '');
     own = { ...r.form, ...(!r.form.checkpoint && h.model && { checkpoint: h.model }) }; fam = family({ ...readForm(), ...own });
-    img.src = src.url; cv.width = src.w; cv.height = src.h; loops = []; drawing = null; text.value = '';
+    img.src = src.url; cv.width = src.w; cv.height = src.h; loops = []; past = []; drawing = null; text.value = '';
     const probe = document.createElement('i'); probe.style.color = 'var(--accent)'; dlg.append(probe); color = getComputedStyle(probe).color; probe.remove(); // the theme's accent, as the canvas can read it
     dlg.showModal(); fit(); draw();
   }

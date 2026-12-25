@@ -1,7 +1,6 @@
 // Forge Studio: living pictures. One still picture that moves and loops: the camera drifts, the character breathes, wind goes through the hair, and
 // petals, leaves, snow or rain fall. No model draws anything: a shader moves the picture's own pixels. "A living picture…" in the Vary menus.
 // A module after app.js, emote.js and film.js; the helpers at the top touch no DOM (test.mjs).
-import { tidyAlpha } from './emote.js';
 import { makeClip } from './film.js';
 import { fitEven } from './lapse.js';
 
@@ -108,7 +107,7 @@ if (globalThis.document) setup();
 function setup() {
   const dlg = $('#lvDlg'), cv = $('#lvPic'), ink = $('#lvInk'), say = $('#lvSay'), go = $('#lvGo'), E = () => window.Edit, g = cv.getContext('2d'), SLIDES = ['sway', 'wind', 'breathe', 'glow', 'amount'];
   const BEST = 'birefnet-general', made = new Map(); // the last four pictures and what was set for them: file → { h, pic, W, H, sw, sh, cut, bg, wind, S, … }
-  let lv = null, st = null, raf = 0, job = null, brush = '', last = null; // st: the drawing program; job: the clip being made (an AbortController); brush: '' | 'paint' | 'erase'
+  let lv = null, st = null, raf = 0, job = null, brush = '', last = null, finger = 0; // st: the drawing program; job: the clip being made (an AbortController); brush: '' | 'paint' | 'erase'
   const canvas = (w, h, pic) => E().canvas(w, h, pic), ctx = c => c.getContext('2d', { willReadFrequently: true });
 
   // ---------- drawing: the picture through a shader, what falls on top ----------
@@ -203,14 +202,12 @@ void main() {
     a.busy = 'Finding the character…'; draw(); const slow = setTimeout(() => { a.busy += ' This takes longer the first time: the background remover loads its model, or downloads it.'; draw(); }, 12e3);
     try {
       let cut = a.own; if (!cut) cut = canvas(a.W, a.H, await E().load((await api('/studio/rembg-any', { method: 'POST', body: { image: a.pic.toDataURL('image/png'), model } })).image)); a.model = a.own ? '' : model;
-      const x = ctx(cut), d = x.getImageData(0, 0, a.W, a.H), al = new Uint8Array(a.W * a.H); for (let i = 0; i < al.length; i++) al[i] = d.data[i * 4 + 3];
-      tidyAlpha(al, a.W, a.H); for (let i = 0; i < al.length; i++) d.data[i * 4 + 3] = al[i]; x.putImageData(d, 0, 0);
       const { sw, sh } = a, px = E().pixels(canvas(sw, sh, cut)), on = new Uint8Array(sw * sh), off = new Uint8Array(sw * sh); let n = 0, top = sh, low = 0;
       for (let i = 0; i < on.length; i++) { on[i] = px[i * 4 + 3] > 140 ? 1 : 0; off[i] = 1 - on[i]; if (on[i]) { n++; top = Math.min(top, i / sw | 0); low = i / sw | 0; } }
       if (n < on.length * .02 || n > on.length * .97) { a.note = 'No character found, so the picture moves as a whole. With Paint the wind you can still make grass, trees or a flag move.'; return; }
       const dep = depth(on, sw, sh), max = dep.reduce((m, v) => Math.max(m, v), 1), rest = depth(off, sw, sh), w = windOf(px, sw, sh);
       a.bg = behind(a, cut); a.near = rest.map(v => v < sw / 50 ? 1 : 0); a.inside = dep.map(v => 255 * Math.sqrt(v / max)); a.box = [top / sh, (low - top) / sh]; a.cut = cut;
-      if (w && !a.painted) { const y = ctx(a.wind), f = y.createImageData(sw, sh); for (let i = 0; i < w.length; i++) { f.data[i * 4] = f.data[i * 4 + 1] = f.data[i * 4 + 2] = w[i]; f.data[i * 4 + 3] = 255; } y.putImageData(f, 0, 0); }
+      if (w) { const y = ctx(a.wind), f = y.createImageData(sw, sh); for (let i = 0; i < w.length; i++) { f.data[i * 4] = f.data[i * 4 + 1] = f.data[i * 4 + 2] = w[i]; f.data[i * 4 + 3] = 255; } if (a.painted) { for (const p of a.past || []) if (!p[1]) p[0] = f; } else { y.putImageData(f, 0, 0); a.past = []; } }
       a.note = w || a.painted ? '' : 'Studio can’t tell the hair from the rest here. Press Paint the wind and drag over what should move.'; a.map = null; if (lv === a && stage()) use(a);
     } catch (e) {
       a.note = /no background remover/i.test(e.message) ? 'Only the camera and what falls move: this Forge has no background remover, so Studio can’t find the character. The Cutout tab can install it.' : `The character stays part of the background: ${explain(e).title}`;
@@ -222,7 +219,7 @@ void main() {
     const a = lv; if (!a) return; const S = a.S, painting = !!brush;
     for (const b of $$('#lvFx button')) { const y = b.dataset.v === S.fx; b.classList.toggle('on', y); b.setAttribute('aria-pressed', y); }
     for (const k of SLIDES) $(`#lv_${k}`).value = S[k];
-    $('#lvAmountRow').hidden = S.fx === 'none'; $('#lvBreatheRow').hidden = !a.cut; $('#lvMove').disabled = $('#lvAir').disabled = !!job; $('#lvBrushRow').hidden = !painting; $('#lvPaint').hidden = painting; ink.hidden = !painting;
+    $('#lvAmountRow').hidden = S.fx === 'none'; $('#lvBreatheRow').hidden = !a.cut; $('#lvMove').disabled = $('#lvAir').disabled = !!job; $('#lvBrushRow').hidden = !painting; $('#lvPaint').hidden = painting; $('#lvUndo').disabled = !a.past?.length; ink.hidden = !painting;
     for (const b of $$('#lvBrushRow [data-b]')) { b.classList.toggle('on', b.dataset.b === brush); b.setAttribute('aria-pressed', b.dataset.b === brush); }
     $('#lvAgain').hidden = !a.model || a.model === BEST || painting; $('#lvAgain').disabled = !!job || !!a.busy;
     go.textContent = job ? 'Stop' : 'Save the clip'; go.disabled = !job && !!a.busy;
@@ -260,11 +257,14 @@ void main() {
   }
   const pos = e => { const r = ink.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * lv.sw, (e.clientY - r.top) / r.height * lv.sh]; };
   function stroke(p, q) { const x = ctx(lv.wind); x.strokeStyle = brush === 'erase' ? '#000' : '#fff'; x.lineCap = 'round'; x.lineWidth = $('#lvSize').value / 100 * Math.min(lv.sw, lv.sh); x.beginPath(); x.moveTo(...p); x.lineTo(q[0] + .01, q[1]); x.stroke(); lv.painted = true; lv.note = lv.end = ''; show(); }
-  ink.onpointerdown = e => { if (e.button) return; ink.setPointerCapture(e.pointerId); last = pos(e); stroke(last, last); };
-  ink.onpointermove = e => { if (last) { const p = pos(e); stroke(last, p); last = p; } };
-  ink.onpointerup = ink.onpointercancel = () => { last = null; };
+  const keep = () => { const a = lv; (a.past ||= []).push([ctx(a.wind).getImageData(0, 0, a.sw, a.sh), a.painted]); if (a.past.length > 30) a.past.shift(); draw(); }; // before each stroke and Clear all
+  const undo = () => { const p = !last && lv.past?.pop(); if (!p) return; ctx(lv.wind).putImageData(p[0], 0, 0); lv.painted = p[1]; show(); draw(); };
+  addEventListener('keydown', e => { if (dlg.open && brush && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); } });
+  ink.onpointerdown = e => { if (e.button || last) return; ink.setPointerCapture(e.pointerId); keep(); finger = e.pointerId; last = pos(e); stroke(last, last); };
+  ink.onpointermove = e => { if (last && e.pointerId === finger) { const p = pos(e); stroke(last, p); last = p; } };
+  ink.onpointerup = ink.onpointercancel = e => { if (e.pointerId === finger) last = null; };
   $('#lvPaint').onclick = () => { if (lv.S.wind < 10) lv.S.wind = 60; setBrush('paint'); };
-  $('#lvBrushRow').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.b) setBrush(b.dataset.b); else if (b.id === 'lvClear') { ctx(lv.wind).fillRect(0, 0, lv.sw, lv.sh); lv.painted = true; show(); } else setBrush(''); };
+  $('#lvBrushRow').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.b) setBrush(b.dataset.b); else if (b.id === 'lvUndo') undo(); else if (b.id === 'lvClear') { keep(); ctx(lv.wind).fillRect(0, 0, lv.sw, lv.sh); lv.painted = true; show(); } else setBrush(''); };
 
   // ---------- the clip ----------
   go.onclick = async () => {

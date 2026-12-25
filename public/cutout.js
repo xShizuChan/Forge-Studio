@@ -2,7 +2,7 @@
 // /studio/rembg-any, nothing kept on the server); Erase and Restore paint on the result by hand (Restore paints the original back:
 // for a cutout from the gallery that is the picture it was cut from, so even a removed background can come back).
 // Save to gallery sends the edit as a new picture (/studio/sheet with cut), Download saves it as a PNG file.
-import { EMOTES, alphaBox, fitBox, tidyAlpha } from './emote.js';
+import { EMOTES, alphaBox, fitBox } from './emote.js';
 const view = $('#cutout'), cv = $('#coCanvas'), g = cv.getContext('2d'), ring = $('#coRing');
 let orig = null, name = 'cutout', mode = 'erase', undo = [], last = null, busy = false, smartPic = null;
 
@@ -40,7 +40,7 @@ async function removeBg() {
     const { image } = await api('/studio/rembg-any', { method: 'POST', body: { image: src.toDataURL('image/png'), model } });
     const out = await loadImg(image);
     snap(); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, cv.width, cv.height); g.drawImage(out, 0, 0, cv.width, cv.height);
-    tidy(); if (model === 'birefnet-general') store.set('birefnetOk', '1');
+    if (model === 'birefnet-general') store.set('birefnetOk', '1');
     toast('Background removed ✓ Click Keep part or Remove part for anything it got wrong'); drawEmote();
   } catch (e) {
     if (/no background remover/i.test(e.message)) loadExtState();
@@ -48,15 +48,6 @@ async function removeBg() {
   } finally { busy = b.disabled = false; b.textContent = 'Remove background'; }
 }
 
-// Specks of background left floating get removed, pinholes in the subject filled from the original
-function tidy() {
-  const w = cv.width, h = cv.height, d = g.getImageData(0, 0, w, h), a = new Uint8Array(w * h);
-  for (let i = 0; i < a.length; i++) a[i] = d.data[i * 4 + 3];
-  const filled = tidyAlpha(a, w, h), o = filled.length ? orig.getContext('2d').getImageData(0, 0, w, h).data : null;
-  for (const i of filled) for (let k = 0; k < 3; k++) d.data[i * 4 + k] = o[i * 4 + k];
-  for (let i = 0; i < a.length; i++) d.data[i * 4 + 3] = a[i];
-  g.putImageData(d, 0, 0);
-}
 // Smart select: a click finds the whole part under it (Forge's Python runs SAM; the first use downloads it, about 110 MB):
 // Keep part paints that part back from the original, Remove part rubs it out.
 let smartReady = null;

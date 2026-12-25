@@ -377,9 +377,10 @@ export function setup({ root, unsaved, incogDir, forgeDir, getDir, setDir, forge
     const me = job = { feature: null, step: SAY.prep, t0: Date.now(), part: 0, parts: 1, value: 0, max: 0, stopped: false, live: false, sent: 0 };
     let ws = null, base = null;
     try {
+      const raw = await readCapped(req, BODY_MAX); // first: a request that is cut off while Forge is asked would never end, and block every job after it
       const fp = await Promise.race([forge('GET', '/sdapi/v1/progress?skip_current_image=true'), sleep(3000)]).catch(() => null);
       if (fp?.state?.job_count > 0) later(SAY.forgeBusy); // a picture from Forge's own page, or another program
-      const b = runBody(JSON.parse((await readCapped(req, BODY_MAX)).toString('utf8') || '{}')), feat = FEATURES[b.feature];
+      const b = runBody(JSON.parse(raw.toString('utf8') || '{}')), feat = FEATURES[b.feature];
       me.feature = b.feature; me.video = b.video; // pruneUploads leaves this clip alone
       const { ok, why } = gate(feat, { gpu: await gpu() });
       if (!ok) no(why);

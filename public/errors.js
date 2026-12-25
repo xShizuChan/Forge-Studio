@@ -7,7 +7,7 @@ const RULES = [
   [all(/out of memory|OutOfMemoryError|Allocation on device/i), 'Your graphics card ran out of memory', OOM],
   [(t, st) => st === 502 || /Can't reach Forge|ECONNREFUSED|ECONNRESET|socket hang up/i.test(t), 'Forge isn’t answering',
     ['It is still starting, or it was closed. Studio carries on by itself when it is back.'], { offline: true }],
-  [all(/Failed to fetch|NetworkError/i), 'Studio itself isn’t running', ['Its window was closed: start Forge Studio again.'], { offline: true, studio: true }],
+  [all(/Failed to fetch|NetworkError/i), 'No connection to Studio', ['The page connects again by itself. If it doesn’t, start Forge Studio again (the desktop shortcut).'], { offline: true, studio: true }],
   [all(/Forge 404/), 'This Forge runs without its API', ['Start it with --api (Studio’s launchers do).']],
   [all(/controlnet/i, /not found|missing|unrecognized|no model/i), 'ControlNet has no model that fits', ['Pick a model in the ControlNet unit made for this checkpoint’s type, or switch the unit off.']],
   [all(/sampler|scheduler/i, /not found|bad/i), 'Forge doesn’t know that sampler', ['Pick another one in Sampling.']],

@@ -22,7 +22,7 @@ import { whoIn } from './public/cards.js';
 import { pngChunks } from './public/pnginfo.js';
 import { markBox, stampSpec } from './public/mark.js';
 import { loadTags, searchTags, tagQuery } from './tags.mjs';
-import { makeForge, extraProblem, pageOpen, closeDue, forgePython, parseUserBat } from './forge-proc.mjs';
+import { makeForge, extraProblem, pageBook, forgePython, parseUserBat } from './forge-proc.mjs';
 import { installState, installExtension, installFromIndex, extensionIndex, hasRembg } from './extinstall.mjs';
 import { makeSmart } from './smartselect.mjs';
 
@@ -46,7 +46,7 @@ const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg
 const MEDIA = { ...IMAGES, '.mp4': 'video/mp4' }; // what /studio/file serves: gallery pictures, videos and their exports
 const FFMPEG = process.env.FFMPEG || 'ffmpeg'; // Video mode encodes and exports with ffmpeg from PATH
 const SMI = process.env.NVIDIA_SMI || 'nvidia-smi'; // the graphics card meter in the header reads its numbers from NVIDIA's own program
-export const VERSION = '2.2.3';
+export const VERSION = '2.2.4';
 // Update check: "owner/name" of Studio's GitHub repository (STUDIO_UPDATE_REPO overrides it; set it to "" for no check at all).
 const UPDATE_REPO = (r => /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '')(process.env.STUDIO_UPDATE_REPO ?? 'xShizuChan/Forge-Studio');
 // Forge's folder (read: models, tags, wildcards; written: CivitAI downloads into its model folders, and a model file renamed in Settings → Models). The FORGE_DIR environment
@@ -74,6 +74,7 @@ const extraModelDirs = () => argDirs(`${forgeCtl.info().user || ''} ${data.setti
 // Started by the desktop shortcut ("Start Forge Studio.bat" min): Studio runs in the background with no window, so closing
 // Studio's page is what ends Studio.
 const HIDDEN = process.env.STUDIO_HIDDEN === '1';
+if (HIDDEN) for (const k of ['log', 'warn', 'error']) { const say = console[k]; console[k] = (...a) => say(new Date().toLocaleString('sv'), ...a); } // logs\studio.log says when
 const LAUNCHER = process.env.STUDIO_LAUNCHER === '1'; // started by "Start Forge Studio.bat": exit code 75 makes it start Studio again (Restart Studio)
 const BG = process.env.STUDIO_BG === '1'; // the background copy (below): Restart Studio starts a new one itself
 // "node server.mjs --background" (the .bat's "min"): start this server again with no window and no console, its messages in
@@ -97,7 +98,8 @@ export const backupDay = (d = new Date()) => `${d.getFullYear()}-${two(d.getMont
 const backupKey = n => n.slice(0, -5); // a day's own backup sorts before that day's timed ones
 const backupsByAge = names => names.filter(n => BACKUP_NAME.test(n)).sort((a, b) => backupKey(a) < backupKey(b) ? -1 : 1);
 export const backupsToDrop = (names, keep = 14) => { const b = backupsByAge(names); return b.slice(0, Math.max(0, b.length - keep)); };
-let loadNote = ''; // said once on the page (forPage notice): the data file could not be read at start
+let loadNote = ''; // said on the page when it opens (forPage notice): the data file could not be read at start
+let leftOver = new Set(); // the unsaved pictures from last time (clearUnsaved at start): said the same way for as long as they are unsaved
 function loadData() {
   if (!fs.existsSync(DATA)) fs.copyFileSync(DEFAULTS, DATA);
   const read = f => { const d = JSON.parse(fs.readFileSync(f, 'utf8')); if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('not a data file'); return d; };
@@ -251,7 +253,7 @@ export const localPath = f => typeof f === 'string' && !f.includes('\0') && /^[a
 // Is target inside folder (strings only, no file calls; Windows paths ignore case)? The folder itself is not.
 const within = (folder, target) => { const r = path.win32.relative(folder.toLowerCase(), target.toLowerCase()); return !!r && !r.startsWith('..') && !path.win32.isAbsolute(r); };
 
-// ---------- unsaved images (auto-save off): kept in ./unsaved until Studio restarts, like Forge's gallery ----------
+// ---------- unsaved images (auto-save off): kept in ./unsaved until Studio is closed, like Forge's gallery ----------
 const UNSAVED = path.join(ROOT, 'unsaved');
 const INCOG = path.join(UNSAVED, 'incognito'); // incognito pictures: wiped when Studio closes and again at the next start
 const rm = f => { try { fs.rmSync(f, { force: true, maxRetries: 3 }); } catch (e) { console.error(`Could not delete ${f}: ${e.message}`); } }; // a locked file is left, never fatal
@@ -280,19 +282,30 @@ function wipeIncog() {
   for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(INCOG, n)); else if (/^tmp-/.test(n)) rmTree(path.join(INCOG, n)); else rm(path.join(INCOG, n));
   try { fs.rmdirSync(INCOG); } catch {}
 }
-// At start: delete the files of unsaved gallery entries (and Studio's forge-* temp folders), and the incognito folder.
+// When Studio closes: delete the files of unsaved gallery entries (and Studio's forge-* temp folders), and the incognito folder.
 // An unsaved picture in a manga's panel stays (until you save or delete it), else the panel would be empty after the restart.
-function clearUnsaved() {
+// until (ms): only what was there when the browser asked (pageBook due); a picture that was finished later stays. 0, as at start: nobody
+// was asked (a crash, or a page nobody clicked in), so they all stay and the page says so (leftNote). None given: all (Quit, Restart, the
+// console window). ponytail: the question covers another tab's pictures too; send the page's own count with the bye if that ever matters.
+function clearUnsaved(until = Infinity) {
+  wipeIncog();
   const used = new Set(), walk = n => { if (!n || typeof n !== 'object') return; if (n.pic?.file) used.add(n.pic.file); for (const v of Object.values(n)) if (v && typeof v === 'object' && v !== n.pic) walk(v); };
   for (const b of data.manga || []) for (const pg of b.pages || []) walk(pg.root);
-  const gone = data.history.filter(h => h.saved === false && !(used.has(h.file) && !h.incog));
+  const goes = h => { try { return !localPath(h.file) || fs.statSync(h.file).mtimeMs <= until; } catch (e) { return e.code === 'ENOENT'; } }; // no file, no entry
+  const gone = data.history.filter(h => h.saved === false && (h.incog || !used.has(h.file) && goes(h)));
   data.history = data.history.filter(h => !gone.includes(h));
   for (const h of gone) dropFiles(h);
-  wipeIncog();
   let names = []; try { names = fs.readdirSync(UNSAVED); } catch {}
   for (const n of names) if (/^forge-\d+$/.test(n)) dropForgeTmp(path.join(UNSAVED, n)); else if (/^tmp-/.test(n)) rmTree(path.join(UNSAVED, n));
+  leftOver = new Set(data.history.filter(h => h.saved === false && !used.has(h.file)).map(h => h.file));
   if (gone.length) saveData();
 }
+// Starting and ending go on in any case: another program (a virus scanner, a backup) may hold the data file just now.
+const tidyUp = until => { try { clearUnsaved(until); } catch (e) { console.error('Could not clear the unsaved pictures:', e.message); } };
+const leftNote = () => {
+  const n = leftOver.size && data.history.filter(h => h.saved === false && leftOver.has(h.file)).length;
+  return n ? `${n === 1 ? 'An unsaved picture from last time is' : `${n} unsaved pictures from last time are`} still here (Gallery, Unsaved). Save what you want to keep: the rest goes when you close Studio.` : '';
+};
 // Save into the chosen folder using the name rules (used by auto-save and the Save button). tails: see pickFilename.
 function saveTarget(entry, ext = '.png', tails = [], action = data.settings.replaceAction) {
   const s = data.settings, tok = { date: new Date(entry.time), seed: entry.seed, preset: entry.preset, model: entry.model };
@@ -1559,7 +1572,7 @@ function forgetMissing() {
   console.log(`${gone.length} picture${gone.length > 1 ? 's were' : ' was'} deleted outside Studio: removed from the gallery`);
   return gone.map(h => h.file);
 }
-const forPage = () => ({ ...data, settings: pageSettings(data.settings), ffmpeg: ffmpegOk(), incognito: !!incog, boot: BOOT, saveSuggestion: saveSuggestion(), ...(loadNote && { notice: loadNote }) });
+const forPage = () => ({ ...data, settings: pageSettings(data.settings), ffmpeg: ffmpegOk(), incognito: !!incog, boot: BOOT, saveSuggestion: saveSuggestion(), notice: loadNote || leftNote() || undefined });
 
 // ---------- Forge's folder (Settings → Forge, the welcome guide): settings.forgeDir, set only through POST /studio/forge-dir ----------
 // What is wrong with a folder the user typed ('' = nothing). A local path first (no file call at all for \\server\…), then
@@ -1892,20 +1905,14 @@ async function pullForge() {
 // Settings (read with fallbacks: existing users never got them): forgeAutoStart (true), forgeWebui (false: Forge's API only),
 // forgeArgs (extra options, SERVER_ONLY), onClose ('stop' | 'keep'), openAs ('tab' | 'app').
 const forgeCtl = makeForge({ root: ROOT, dir: () => forgePulling || forgeDir(), url: FORGE, opts: () => ({ extra: data.settings.forgeArgs || '', page: !!data.settings.forgeWebui }) });
-// Open pages: id → { at, sleep, live }. hello / ping / sleep from a page, bye when it goes away (pagehide). live: the page holds
-// GET /studio/alive open; Windows closes that connection the moment the browser or window goes, even when the bye never comes.
-const pages = new Map(), pagesGone = new Set(); // gone: pages that said bye (a closing tab also says sleep, and that may arrive second)
-let hadPage = false, emptySince = 0, quitting = false;
+const pages = pageBook(); let quitting = false; // the open pages: POST /studio/page and GET /studio/alive
 const BUSY = { error: 'A picture is being made (maybe in another tab). Wait until it is finished, or confirm to stop it.', busy: true };
 // Quit and Restart: what is under way, for the page's question (app.js askFirst). A training is a child of Studio: closing Studio ends it.
 const busyNow = () => making() ? BUSY : forgePulling ? { ...BUSY, error: 'Forge is being updated. Wait until it is finished, or confirm to stop it.' }
   : { ...BUSY, training: true, error: 'A LoRA is being trained. Closing Studio stops it, and nothing is added to Forge.' };
 function watchPages() { // HIDDEN only: no page open for a while → Studio was closed
-  const now = Date.now();
-  for (const [id, p] of pages) if (!p.live && !pageOpen(p, now)) pages.delete(id);
-  const r = closeDue({ open: pages.size, hadPage, emptySince, now, generating: making() || !!forgePulling || train.working() || comfy.busy() });
-  emptySince = r.emptySince;
-  if (r.due && data.settings.onClose !== 'keep') quit('its page was closed');
+  const r = pages.due(making() || !!forgePulling || train.working() || comfy.busy());
+  if (r.due && data.settings.onClose !== 'keep') quit(r.until === null ? 'its page went away without closing (the browser crashed or was ended)' : 'its page was closed', 0, r.until || 0);
 }
 // ---------- the saved queue: the page runs the queue; the waiting jobs are kept here, so a reload or a restart finds them ----------
 // queue\<id>.json per job (written once) and queue\index.json = { token, page, startAt, order: [ids], done: { id: rounds started } }.
@@ -1951,7 +1958,7 @@ function qLoad() { // at start: the index, and nothing in the folder that it doe
 // POST { token, page, op, … }, the owner only: put { job } · order { ids } (the jobs kept, in order; any other goes) · drop { ids } ·
 // round { id, done } · clear · at { startAt }.
 function queueRoute(req, url, body) {
-  const seen = id => { const p = pages.get(id); return !!p && (p.live || pageOpen(p, Date.now())); }, alive = id => ownerOpen(qIdx, id, seen(id), Date.now(), qUpAt);
+  const seen = pages.open, alive = id => ownerOpen(qIdx, id, seen(id), Date.now(), qUpAt);
   const b = req.method === 'POST' ? JSON.parse(body || '{}') : { token: url.searchParams.get('token'), page: url.searchParams.get('page') };
   const token = String(b.token || ''), page = String(b.page || ''), one = req.method !== 'POST' && url.searchParams.has('id');
   if (!/^[\w-]{8,64}$/.test(token) || !/^[\w-]{8,64}$/.test(page)) throw Object.assign(new Error('bad page'), { code: 400 });
@@ -1985,12 +1992,12 @@ function queueRoute(req, url, body) {
   qSave(); return { ok: true };
 }
 // End Studio: a Forge it started goes too (it would anyway: Windows ends a non-detached child with its parent).
-async function quit(why, code = 0) {
+async function quit(why, code = 0, until) { // until: see clearUnsaved
   if (quitting) return; quitting = true;
   console.log(`Studio is closing: ${why}`);
   try { if (forgeCtl.managed()) await forgeCtl.stop(); } catch (e) { console.error('Could not stop Forge:', e.message); }
   try { await comfy.stop(); } catch (e) { console.error('Could not stop the video engine:', e.message); }
-  wipeIncog(); pics.flush(); // the last tags of picture search
+  tidyUp(until); pics.flush(); // the last tags of picture search
   if (code === 75 && BG) { server.close(); startBackground({ STUDIO_RESTARTED: '1' }); process.exit(0); } // no .bat to start it again: a new background copy
   process.exit(code);
 }
@@ -2008,6 +2015,16 @@ function makeShortcut() { // tools\make-shortcut.ps1: "Forge Studio" on the desk
 const known = f => localPath(f) && data.history.some(h => h.file === f || h.poster === f || h.exports?.some(x => x.file === f));
 // time: the entry's own time as the page saw it. A file name can be reused after a delete, so a stale tab must not act on the new picture.
 const entryOf = (f, time) => localPath(f) && typeof time === 'string' ? data.history.find(x => x.file === f && x.time === time) : undefined;
+// The page's jobs, by the key it gives each (app.js askFor). The browser can cut a running request off while the page stays ("Failed to
+// fetch", see pageBook): Studio goes on with it, and the page asks again with the same key, so it gets that answer, not a second picture.
+const asked = new Map();
+function sameJob(req, fn) {
+  const key = req.headers['x-job']; if (!/^[\w-]{8,64}$/.test(key || '')) return fn();
+  let p = asked.get(key);
+  if (p) req.resume(); // the same body again
+  else { asked.set(key, p = fn()); p.then(() => setTimeout(() => asked.delete(key), 60e3).unref(), () => asked.delete(key)); }
+  return p;
+}
 function send(res, code, body, type = 'application/json') {
   if (res.headersSent) return res.destroy(); // an error after the answer started: just cut it off
   res.writeHead(code, { 'content-type': type, ...(type === 'application/json' && { 'cache-control': 'no-store' }) }); // no prompts in the browser's cache
@@ -2075,7 +2092,7 @@ export const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/studio/forge' && req.method === 'GET') // the page asks every few seconds
-      return send(res, 200, { up: await forgeUp(), boot: BOOT, ...forgeCtl.info(), extra: data.settings.forgeArgs || '', hidden: HIDDEN, restartable: LAUNCHER || BG, url: FORGE.origin, pages: pages.size, scan: lastScan });
+      return send(res, 200, { up: await forgeUp(), boot: BOOT, ...forgeCtl.info(), extra: data.settings.forgeArgs || '', hidden: HIDDEN, restartable: LAUNCHER || BG, url: FORGE.origin, pages: pages.count(), scan: lastScan });
     if (url.pathname === '/studio/gpu' && req.method === 'GET') { // the header's graphics card meter: { gpu } (null: no answer just now), or { none: true } for good
       const gpu = await gpuInfo();
       return send(res, 200, gpuState.none ? { none: true } : { gpu });
@@ -2101,21 +2118,16 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/studio/forge/log' && req.method === 'GET') // ?lines=200: the tail of logs\forge.log, cleaned
       return send(res, 200, { log: forgeCtl.log(Math.min(1000, Math.max(1, parseInt(url.searchParams.get('lines'), 10) || 200))) });
-    if (url.pathname === '/studio/page' && req.method === 'POST') { // { id, state: hello | ping | sleep | bye }
-      const { id, state } = JSON.parse(await readBody(req));
+    if (url.pathname === '/studio/page' && req.method === 'POST') { // { id, state: hello | ping | sleep | bye, ago (pageBook) }
+      const { id, state, ago } = JSON.parse(await readBody(req));
       if (typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id) || !['hello', 'ping', 'sleep', 'bye'].includes(state)) return send(res, 400, { error: 'bad page' });
-      if (state === 'bye') { pages.delete(id); if (pagesGone.size > 500) pagesGone.clear(); pagesGone.add(id); }
-      else if (pagesGone.has(id) && state !== 'hello') {} // a late sleep or ping of a page that has gone; hello = back from the browser's page cache
-      else if (pages.size < 100 || pages.has(id)) { pagesGone.delete(id); pages.set(id, { ...pages.get(id), at: Date.now(), sleep: state === 'sleep' }); hadPage = true; } // also a page that loaded hidden (only sleep)
-      return send(res, 200, { ok: true });
+      pages.say(id, state, ago); return send(res, 200, { ok: true });
     }
     if (url.pathname === '/studio/alive' && req.method === 'GET') { // a page's open line (EventSource): while it is open, so is the page
       const id = url.searchParams.get('id');
-      if (typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id) || (pages.size >= 100 && !pages.has(id))) return send(res, 400, { error: 'bad page' });
+      if (typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id) || pages.full(id)) return send(res, 400, { error: 'bad page' });
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }); res.write(':\n\n');
-      pagesGone.delete(id); pages.set(id, { ...pages.get(id), at: Date.now(), live: true }); hadPage = true;
-      req.on('close', () => { pages.delete(id); pagesGone.add(id); }); // a reconnect (EventSource does that by itself) adds it again
-      return;
+      req.on('close', pages.line(id, req)); return;
     }
     if (url.pathname === '/studio/restart' && req.method === 'POST') { // Settings → About: the .bat that started Studio starts it again (exit code 75)
       if (!LAUNCHER && !BG) return send(res, 409, { error: 'Studio was not started with “Start Forge Studio.bat” or its desktop shortcut, so it can’t start itself again. Close it and start it again.' });
@@ -2222,11 +2234,11 @@ export const server = http.createServer(async (req, res) => {
       return stream(fs.createReadStream(f), res);
     }
     if (url.pathname === '/studio/generate' && req.method === 'POST')
-      return send(res, 200, await generate(JSON.parse(await readBody(req))));
+      return send(res, 200, await sameJob(req, async () => generate(JSON.parse(await readBody(req)))));
     if (url.pathname === '/studio/rembg-any' && req.method === 'POST') return send(res, 200, await cutoutAny(req));
     if (url.pathname === '/studio/smart' && req.method === 'POST') return send(res, 200, await smartSelect(req));
-    if (url.pathname === '/studio/rembg' && req.method === 'POST') return send(res, 200, await cutout(JSON.parse(await readBody(req))));
-    if (url.pathname === '/studio/upscale' && req.method === 'POST') return send(res, 200, await upscale(JSON.parse(await readBody(req))));
+    if (url.pathname === '/studio/rembg' && req.method === 'POST') return send(res, 200, await sameJob(req, async () => cutout(JSON.parse(await readBody(req)))));
+    if (url.pathname === '/studio/upscale' && req.method === 'POST') return send(res, 200, await sameJob(req, async () => upscale(JSON.parse(await readBody(req)))));
     if (url.pathname === '/studio/sheet' && req.method === 'POST') return send(res, 200, await sheet(req));
     if (url.pathname === '/studio/tags' && req.method === 'GET') { // ?q=long_h&limit=12. Queries are never logged or stored.
       const q = tagQuery(url.searchParams.get('q')), limit = Math.min(30, Math.max(1, parseInt(url.searchParams.get('limit'), 10) || 12)), ix = await tags();
@@ -2297,7 +2309,7 @@ export const server = http.createServer(async (req, res) => {
       saveData(); return send(res, 200, { ok: true, civitaiKeySet: !!key });
     }
     if (url.pathname === '/studio/comfy' || url.pathname.startsWith('/studio/comfy/')) { // comfy.mjs: the video engine's settings, setup, uploads and jobs
-      const out = await comfy.route(url, req);
+      const out = await sameJob(req, () => comfy.route(url, req));
       return out ? send(res, 200, out) : send(res, 404, { error: 'not found' });
     }
     if (url.pathname.startsWith('/studio/civitai/')) {
@@ -2382,11 +2394,11 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   });
   // clear only once we own the port, so a second copy that fails to start can't touch the first one's images
-  // Closing Studio (Ctrl+C, the console window's X, Ctrl+Break, a stop): the incognito pictures go first.
+  // Closing Studio (Ctrl+C, the console window's X, Ctrl+Break, a stop): the unsaved and incognito pictures go first.
   // A Forge that Studio started goes with it (Windows would end it anyway: it is Studio's child).
-  for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} try { comfy.stopSync(); } catch {} wipeIncog(); pics.flush(); process.exit(0); });
+  for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { try { forgeCtl.stopSync(); } catch {} try { comfy.stopSync(); } catch {} tidyUp(); pics.flush(); process.exit(0); });
   server.listen(PORT, '127.0.0.1', () => {
-    clearUnsaved(); qLoad(); train.tidy();
+    tidyUp(0); qLoad(); train.tidy();
     comfy.init().catch(e => console.error('Could not clear the video engine\'s leftovers:', e.message)); // its working folder, and an engine left from a crash
     console.log(`Forge Studio: ${page}  (Forge: ${FORGE.origin})`);
     openPage();

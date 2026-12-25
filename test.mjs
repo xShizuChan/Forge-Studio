@@ -34,7 +34,7 @@ import { speechWhy, findLoras, setLoraWeight, removeLora, tagWord, tagInsert, ta
 import * as GF from './public/galfilter.js';
 import { cardHead, blockText, cardNegative, applyCard, applyNegative, splitParts, findPart, cardFromPresets, isQuality, cleanCard, cleanPreset, readLibrary, sheetCells, whoIn } from './public/cards.js';
 import { parseTagLine, indexTags, searchTags, tagQuery } from './tags.mjs';
-import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, isForge, forgePython, killList, withChildren, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
+import { parseUserBat, extraProblem, forgeArgs, cleanLog, pageOpen, closeDue, pageBook, isForge, forgePython, killList, withChildren, PAGE_TTL, SLEEP_TTL, CLOSE_AFTER, BUSY_WAIT } from './forge-proc.mjs';
 import zlib from 'node:zlib';
 import { EXTENSIONS, extInfo, presentAs, loadErrors, installState, installExtension, mend } from './extinstall.mjs';
 import { autoScripts, argKind, autoArgs, slugOf, compat, worksWith } from './public/autoext.js';
@@ -358,7 +358,7 @@ assert.equal(explainError(new Error('Forge 500: {"errors":"Could not find upscal
 assert.equal(explainError(Object.assign(new Error('RuntimeError'), { status: 500, body: { error: 'RuntimeError', errors: 'controlnet model not found' } })).title, 'ControlNet has no model that fits');
 const own = explainError(new Error('Paint over the part to redo first (mask brush or color brush)'));
 assert.equal(own.title, 'Paint over the part to redo first (mask brush or color brush)'); assert.deepEqual(own.advice, []);
-assert.equal(explainError('TypeError: Failed to fetch').title, 'Studio itself isn’t running'); assert.equal(explainError('TypeError: Failed to fetch').studio, true); // offline: a running job waits for Studio
+assert.equal(explainError('TypeError: Failed to fetch').title, 'No connection to Studio'); assert.equal(explainError('TypeError: Failed to fetch').studio, true); // offline: a running job waits for Studio
 // Incognito: what reaches studio-data.json. Incognito pictures never; while on, the settings from switch-on; presets as they are now.
 const live = { settings: { autoSave: false, startup: 'blank' }, presets: [{ name: 'new' }], history: [{ file: 'a', incog: true }, { file: 'b' }] };
 const disk = forDisk(live, { settings: { autoSave: true, startup: 'continue' } });
@@ -642,6 +642,24 @@ assert.equal(gitWords('warning: something\nfatal: bad thing'), 'fatal: bad thing
   assert.equal(closeDue({ open: 0, hadPage: true, emptySince: now - CLOSE_AFTER, now }).due, true);
   assert.equal(closeDue({ open: 0, hadPage: true, emptySince: now - CLOSE_AFTER, now, generating: 1 }).due, false); // the picture is finished first
   assert.equal(closeDue({ open: 0, hadPage: true, emptySince: now - CLOSE_AFTER - BUSY_WAIT, now, generating: 1 }).due, true); // …for 10 minutes at most
+  { // the open pages, looked at every 2 s as the server does. steps: { second: what happens then } → when Studio closes, and which unsaved pictures go: those from before the user was asked (0 not asked, null a crash)
+    const closes = (steps, till = 200, busy = () => false) => { let s = 0; const b = pageBook(() => s * 1e3); for (; s <= till; s++) { steps[s]?.(b); if (s % 2 === 0) { const r = b.due(busy(s)); if (r.due) return [s, r.until]; } } return 'open'; };
+    const ping = (from, to) => Object.fromEntries(Array.from({ length: Math.floor((to - from) / 20) + 1 }, (_, i) => [from + i * 20, b => b.say('a', 'ping')]));
+    const open = b => { b.say('a', 'hello'); b.cut = b.line('a', {}); }, cut = b => b.cut();
+    assert.equal(closes({}), 'open', 'no page yet'); assert.equal(closes({ 1: open }, 4000), 'open', 'the open line is enough');
+    assert.equal(closes({ ...ping(20, 2000), 1: open, 47: cut }, 2000), 'open', 'the line was cut and never came back, but the page still pings');
+    assert.equal(closes({ 1: open, 47: cut, 48: b => b.line('a', {}) }, 4000), 'open', 'the page opened a new line'); assert.equal(closes({ 1: open, 47: b => { b.line('a', {}); b.cut(); } }, 4000), 'open', 'the new one before the old one ended');
+    assert.equal(closes({ 1: b => { open(b); b.say('a', 'sleep'); }, 47: b => { b.cut(); b.line('a', {}); } }, 4000), 'open', 'a hidden page too');
+    const bye = b => b.say('a', 'bye', 4e3), sleep = b => b.say('a', 'sleep'); // a closing page, the browser asked 4 s before: bye, sleep and the end of its line, in any order
+    for (const all of [[bye, sleep, cut], [sleep, bye, cut], [cut, sleep, bye], [cut, bye, sleep], [sleep, cut, bye], [bye, cut, sleep]]) assert.deepEqual(closes({ 1: open, 47: b => all.forEach(f => f(b)) }), [64, 43e3]);
+    assert.deepEqual([closes({ 1: open, 47: b => b.say('a', 'bye') }), closes({ 1: open, 47: b => b.say('a', 'bye', -5) })], [[64, 0], [64, 0]], 'closed without a question');
+    for (const all of [[cut], [cut, sleep], [sleep, cut]]) assert.deepEqual(closes({ 1: open, 47: b => all.forEach(f => f(b)) }), [124, null], 'the browser crashed: a minute more');
+    const two = b => { open(b); b.other = b.line('b', {}); }; // the last window decides: the other one's question is not about its pictures
+    assert.deepEqual([closes({ 1: two, 47: cut, 150: b => b.say('b', 'bye') }), closes({ 1: two, 47: bye, 60: b => b.other() })], [[166, 0], [136, null]]);
+    assert.deepEqual(closes({ 1: open, 47: bye }, 300, s => s < 100), [100, 43e3], 'the picture is finished first');
+    const b = pageBook(() => 0); open(b); assert.ok(b.open('a')); b.cut(); assert.ok(!b.open('a') && b.count() === 1, 'another tab may take its jobs'); b.say('a', 'ping'); assert.ok(b.open('a'));
+    for (let i = 0; i < 120; i++) b.say('p' + i, 'hello'); assert.deepEqual([b.count(), b.full('new'), b.full('a')], [100, true, false]);
+  }
   const F = 'C:\\Forge';
   assert.equal(isForge({ exe: 'C:\\Forge\\venv\\Scripts\\python.exe', cmd: '"C:\\Forge\\venv\\Scripts\\Python.exe" launch.py' }, F), true);
   assert.equal(isForge({ exe: 'c:\\forge\\VENV\\Scripts\\python.exe', cmd: 'python.exe launch.py --api' }, 'C:\\Forge\\'), true);
@@ -2528,14 +2546,15 @@ assert.match(trainGpuWhy(8, 'xl'), /12 GB or more; yours has 8 GB/); assert.matc
 }
 
 // A Studio of its own for a test: a copy in a temp folder on a free port, without Forge. end() closes it and removes the folder
-async function ownStudio(settings, env) {
-  const { spawn } = await import('node:child_process'), net = await import('node:net'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-route-')), port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-  for (const [d, kind] of [['.', /\.mjs$|^default-data\.json$/], ['public', /\.(m?js|json)$/]]) { fs.mkdirSync(path.join(root, d), { recursive: true }); for (const f of fs.readdirSync(path.join(import.meta.dirname, d))) if (kind.test(f)) fs.copyFileSync(path.join(import.meta.dirname, d, f), path.join(root, d, f)); }
-  fs.writeFileSync(path.join(root, 'studio-data.json'), JSON.stringify({ settings: { saveFolder: path.join(root, 'saved'), autoSave: false, ...settings } }));
+async function ownStudio(settings, env, again) { // again: the folder of one that was stopped, to start it a second time. STUDIO_HIDDEN: as the desktop shortcut starts it, with shorter waits
+  const { spawn } = await import('node:child_process'), net = await import('node:net'), root = again || fs.mkdtempSync(path.join(os.tmpdir(), 'studio-route-')), port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  if (!again) for (const [d, kind] of [['.', /\.mjs$|^default-data\.json$/], ['public', /\.(m?js|json)$/]]) { fs.mkdirSync(path.join(root, d), { recursive: true }); for (const f of fs.readdirSync(path.join(import.meta.dirname, d))) if (kind.test(f)) fs.copyFileSync(path.join(import.meta.dirname, d, f), path.join(root, d, f)); }
+  if (!again) fs.writeFileSync(path.join(root, 'studio-data.json'), JSON.stringify({ settings: { saveFolder: path.join(root, 'saved'), autoSave: false, ...settings } }));
+  if (env?.STUDIO_HIDDEN) { const f = path.join(root, 'forge-proc.mjs'); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('PAGE_TTL = 60e3', 'PAGE_TTL = 3e3').replace('CLOSE_AFTER = 15e3', 'CLOSE_AFTER = 1e3')); }
   const p = spawn(process.execPath, ['server.mjs'], { cwd: root, windowsHide: true, stdio: 'ignore', env: { ...process.env, PORT: port, STUDIO_NO_BROWSER: '1', STUDIO_FORGE_AUTOSTART: '0', STUDIO_UPDATE_REPO: 'off', FORGE_URL: 'http://127.0.0.1:9', FORGE_DIR: path.join(root, 'forge'), ...env } }), gone = new Promise(ok => p.on('close', ok));
-  const end = async () => { p.kill(); await gone; fs.rmSync(root, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); };
+  const stop = () => { p.kill(); return gone; }, end = async () => { await stop(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); };
   for (let i = 0; ; i++) try { await fetch(`http://127.0.0.1:${port}/`); break; } catch (e) { if (i > 100) { await end(); throw e; } await new Promise(ok => setTimeout(ok, 100)); }
-  return { root, port, gone, end };
+  return { root, port, gone, stop, end };
 }
 { // Updates: the version in Studio's folder counts, not the running one; a Forge updated outside Studio isn't behind anymore. Both answers are from today, so nobody asks GitHub
   const { spawnSync } = await import('node:child_process'), git = (cwd, ...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...a], { cwd, windowsHide: true, encoding: 'utf8' });
@@ -2568,6 +2587,51 @@ async function ownStudio(settings, env) {
     } finally { f.closeAllConnections(); f.close(); fs.rmSync(top, { recursive: true, force: true, maxRetries: 9, retryDelay: 100 }); }
   }
   console.log('batch 19 ok');
+}
+{ // A picture whose request the browser cuts off, asked for again as the page does; then a crash, and closing. With a stand-in Forge
+  const http = await import('node:http'), png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='; let made = 0;
+  const f = http.createServer((q, s) => { const pic = q.url === '/sdapi/v1/txt2img', say = o => s.end(JSON.stringify(o)); q.resume().on('end', () => { if (!pic) return say(q.url.endsWith('/options') ? {} : []); made++;
+    setTimeout(say, 700, { images: [png], parameters: {}, info: JSON.stringify({ seed: made, all_seeds: [made], infotexts: [`a cat\nSteps: 1, Seed: ${made}`] }) }); }); }); await new Promise(ok => f.listen(0, '127.0.0.1', ok));
+  const env = { FORGE_URL: `http://127.0.0.1:${f.address().port}` }; let my = await ownStudio({ filenamePattern: '[seed]' }, env);
+  const at = (p, s = my) => `http://127.0.0.1:${s.port}/studio/${p}`, data = async () => (await fetch(at('data'))).json(), left = (s = my) => fs.readdirSync(path.join(s.root, 'unsaved')).filter(n => n.endsWith('.png')).length;
+  const wait = ms => new Promise(ok => setTimeout(ok, ms)), ends = s => Promise.race([s.gone, new Promise((ok, no) => setTimeout(no, 12e3, new Error('Studio did not end')).unref())]);
+  const ask = (key, signal, s) => fetch(at('generate', s), { method: 'POST', signal, headers: { 'content-type': 'application/json', ...(key && { 'x-job': key }) }, body: JSON.stringify({ mode: 'txt2img', payload: { prompt: 'a cat', steps: 1, width: 64, height: 64 } }) });
+  try {
+    const key = crypto.randomUUID(), cutOff = new AbortController(); setTimeout(() => cutOff.abort(), 300); await assert.rejects(ask(key, cutOff.signal)); // cut in the middle
+    const [en] = await (await ask(key)).json(); assert.deepEqual([made, fs.existsSync(en.file), (await data()).history.length], [1, true, 1], 'the same picture, made once'); assert.equal((await (await ask(key)).json())[0].file, en.file, 'also when it was finished meanwhile');
+    await ask(crypto.randomUUID()); await ask(); assert.deepEqual([made, left()], [3, 3], 'another job, or one without a key, is a new picture');
+    await my.stop(); my = await ownStudio({}, env, my.root); let d = await data(); // a crash: nobody was asked about the unsaved pictures
+    assert.deepEqual([d.history.length, d.history.every(h => h.saved === false && fs.existsSync(h.file)), left()], [3, true, 3], 'still there at the next start'); assert.match(d.notice, /^3 unsaved pictures from last time are still here/);
+    fs.rmSync(d.history[0].file); await my.stop(); my = await ownStudio({}, env, my.root); d = await data(); assert.deepEqual([d.history.length, left()], [2, 2], 'one whose file is gone is not listed');
+    await fetch(at('save'), { method: 'POST', body: JSON.stringify(d.history[0]) }); await ask(); d = await data(); assert.equal(d.history.length, 3); assert.match(d.notice, /^An unsaved picture from last time is still here/, 'not the saved one, nor a new one');
+    const held = path.join(my.root, 'studio-data.json.tmp'); fs.mkdirSync(held); // the data file can't be written just now: Studio ends all the same
+    await fetch(at('quit'), { method: 'POST', body: '{"force":true}' }); await ends(my); assert.equal(left(), 0, 'closed by the user: they go');
+    my = await ownStudio({}, { ...env, STUDIO_HIDDEN: '1' }, my.root); d = await data(); assert.deepEqual([d.history.map(h => h.saved), d.notice], [[true], undefined]); // still held: the start goes on, up to the watch over its pages
+    for (const state of ['hello', 'bye']) await fetch(at('page'), { method: 'POST', body: JSON.stringify({ id: key, state }) }); await ends(my);
+    const hidden = async (what, stay, steps) => { // one page, one unsaved picture, then steps; how many pictures are left when Studio has closed itself
+      const s = await ownStudio({}, { ...env, STUDIO_HIDDEN: '1' }), id = crypto.randomUUID(), line = new AbortController(), say = (state, ago) => fetch(at('page', s), { method: 'POST', body: JSON.stringify({ id, state, ago }) });
+      try {
+        await say('hello'); await fetch(at('alive?id=' + id, s), { signal: line.signal }); await (await ask('', undefined, s)).text(); fs.mkdirSync(path.join(s.root, 'unsaved/incognito')); fs.writeFileSync(path.join(s.root, 'unsaved/incognito/1.png'), '');
+        await steps(say, () => line.abort(), s); await ends(s); assert.deepEqual([left(s), fs.existsSync(path.join(s.root, 'unsaved/incognito'))], [stay, false], what);
+      } finally { await s.end(); }
+    };
+    await Promise.all([
+      hidden('the page goes on without its line, then it is closed with the question: a picture finished after that stays', 1, async (say, cut, s) => {
+        cut(); for (let i = 0; i < 8; i++) { await wait(1000); await say('ping'); } // a rejected ping: Studio closed itself with its page open
+        const more = ask('', undefined, s); await wait(200); await say('bye', 0); await more; }),
+      hidden('the browser crashed', 1, async (say, cut) => cut()), hidden('closed without a question', 1, async (say, cut) => { await say('bye'); cut(); }), hidden('closed with the question', 0, async (say, cut) => { cut(); await say('bye', 0); }),
+    ]);
+  } finally { await my.end(); f.closeAllConnections(); f.close(); }
+  // The page's side (app.js): a picture is asked for again with the same key while Studio still answers, else the error goes on to run(); and the open line
+  const app = fs.readFileSync(path.join(import.meta.dirname, 'public/app.js'), 'utf8').replace(/\r\n/g, '\n'), cut = () => new TypeError('Failed to fetch'), up = { boot: 'b' };
+  const go = async (answers, boots, stop) => { const job = { url: 'u', body: {} }, keys = [], api = async (p, o) => { const x = p === 'u' ? (keys.push(o.headers['x-job']), answers.shift()) : boots.shift(); if (x instanceof Error) throw x; return x; };
+    const r = await new Function('api', 'D', 'setTimeout', 'stopReq', `${/async function askFor\(job\) \{[\s\S]*?\n\}/.exec(app)[0]}\nreturn askFor;`)(api, up, f => f(), stop)(job).catch(e => e.message); return [r, keys.length, new Set(keys).size, !!job.key]; };
+  assert.deepEqual(await go([cut(), cut(), ['pic']], [cut(), up, up]), [['pic'], 3, 1, false]); assert.deepEqual(await go([Object.assign(new Error('no'), { status: 500 })], [], true), ['no', 1, 1, true], 'Studio said no');
+  for (const boots of [[cut(), cut(), cut()], [{ boot: 'c' }]]) assert.deepEqual(await go([cut()], boots), ['Failed to fetch', 1, 1, true], 'Studio is gone, or was started again: the job waits, with its key');
+  assert.deepEqual(await go([cut()], [up], true), [[], 1, 1, true], 'Stop was pressed'); assert.deepEqual((await go(Array.from({ length: 9 }, cut), Array(9).fill(up))).slice(0, 2), ['Failed to fetch', 5], 'it ends');
+  const lines = [], later = [], keep = new Function('EventSource', 'setTimeout', 'PAGE_ID', `${/let alive = null; const keepAlive = .*/.exec(app)[0]}\nreturn keepAlive;`)(class { constructor() { this.readyState = 1; lines.push(this); } }, f => later.push(f), 'x');
+  keep(); keep(); lines[0].readyState = 0; lines[0].onerror(); assert.deepEqual([lines.length, later.length], [1, 0], 'the browser opens it again by itself'); lines[0].readyState = 2; lines[0].onerror(); later.pop()(); assert.equal(lines.length, 2, 'cut for good: a new one');
+  console.log('batch 20 ok');
 }
 
 { // the extension panels (public/extensions.js, app.js): with every state of an extension and of Forge, the words are true and there is a way on
